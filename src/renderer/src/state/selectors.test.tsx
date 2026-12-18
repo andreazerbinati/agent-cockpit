@@ -1,0 +1,231 @@
+import { describe, expect, it } from 'vitest'
+import type { ItemClass, Project, Snapshot } from '@shared/model'
+import { testSnapshot, P } from '../test/fixtures'
+import {
+  DEFAULT_SHOWN_CLASSES,
+  buildOverview,
+  classCountsOfBranches,
+  countProject,
+  filterBranches,
+  groupSessionsByProject,
+  matchesQuery,
+  oldestLocalRead,
+  oldestMergeRequestRead,
+  openMergeRequests,
+  projectProblems,
+  readFailure,
+  sortBranches,
+  summarize
+} from './selectors'
+
+const snapshot = testSnapshot(1_800_000_000_000)
+
+function projectOf(path: string) {
+  const project = snapshot.projects.find((p) => p.id === path)
+  if (!project) throw new Error(`no project ${path}`)
+  return project
+}
+
+describe('counts', () => {
+  it('counts one project', () => {
+    const sessions = groupSessionsByProject(snapshot.sessions).get(P.alpha) ?? []
+    const counts = countProject(projectOf(P.alpha), sessions)
+    expect(counts.sessions).toEqual({ waiting: 1, running: 1, idle: 0, total: 2 })
+    expect(counts.extraWorktrees).toBe(2)
+    expect(counts.dirtyWorktrees).toBe(1)
+    expect(counts.unmergedBranches).toBe(2)
+    expect(counts.classes).toEqual({ pending: 1, review: 1, safe: 1, keep: 1 })
+    expect(counts.stashes).toBe(1)
+    expect(counts.openMergeRequests).toBe(1)
+  })
+
+  it('counts a detached worktree once and leaves a branch worktree to its branch', () => {
+    const base = projectOf(P.alpha)
+    const detached = {
+      ...base.worktrees[0]!,
+      path: '/tmp/detached',
+      branch: null,
+      detached: true,
+      unmerged: true,
+      verdict: { class: 'review' as const, reason: 'detached-local-commits' }
+    }
+    const counts = countProject({ ...base, worktrees: [...base.worktrees, detached] }, [])
+    expect(counts.classes.review).toBe(2)
+    expect(counts.classes.keep).toBe(1)
+    expect(counts.unmergedBranches).toBe(3)
+  })
+
+  it('summarizes the sessions and the active projects', () => {
+    expect(summarize(snapshot)).toEqual({ waiting: 1, running: 2, idle: 2, activeProjects: 4, problems: 1 })
+  })
+
+  it('lists each open merge request once', () => {
+    expect(openMergeRequests(projectOf(P.alpha)).map((m) => m.iid)).toEqual([12])
+  })
+})
+
+describe('overview', () => {
+  it('splits active and quiet projects and keeps sessions outside projects apart', () => {
+    const overview = buildOverview(snapshot)
+    // delta is not active but its read failed, so it is listed with the active ones.
+    expect(overview.active.map((r) => r.project.name)).toEqual(['alpha', 'bravo', 'foxtrot', 'charlie', 'delta'])
+    expect(overview.quiet.map((r) => r.project.name)).toEqual(['echo'])
+    expect(overview.outside.map((s) => s.id)).toEqual(['local_x1'])
+  })
+
+  it('puts waiting first, then running, then the most recent activity', () => {
+    const names = buildOverview(snapshot).active.map((r) => r.project.name)
+    expect(names.slice(0, 2)).toEqual(['alpha', 'bravo'])
+    expect(names.indexOf('foxtrot')).toBeLessThan(names.indexOf('charlie'))
+  })
+
+  it('orders the sessions of a project: waiting, running, idle', () => {
+    const alpha = buildOverview(snapshot).active[0]!
+    expect(alpha.sessions.map((s) => s.state)).toEqual(['waiting', 'running'])
+  })
+
+  it('filters on names, branches and session titles, all terms required', () => {
+    expect(buildOverview(snapshot, 'bravo').active.map((r) => r.project.name)).toEqual(['bravo'])
+    expect(buildOverview(snapshot, 'SPIKE/cache').active.map((r) => r.project.name)).toEqual(['alpha'])
+    expect(buildOverview(snapshot, 'config loader').active.map((r) => r.project.name)).toEqual(['bravo'])
+    expect(buildOverview(snapshot, 'alpha loader').active).toEqual([])
+    const none = buildOverview(snapshot, 'zzz')
+    expect(none.active.length + none.quiet.length + none.outside.length).toBe(0)
+    expect(none.filtered).toBe(true)
+  })
+
+  it('filters the sessions outside projects too', () => {
+    expect(buildOverview(snapshot, 'scratch pad').outside).toHaveLength(1)
+    expect(buildOverview(snapshot, 'bravo').outside).toHaveLength(0)
+  })
+
+  it('matches every project on an empty query', () => {
+    const row = buildOverview(snapshot).active[0]!
+    expect(matchesQuery(row, '   ')).toBe(true)
+  })
+})
+
+function withProject(id: string, change: (p: Project) => Project): Snapshot {
+  return { ...snapshot, projects: snapshot.projects.map((p) => (p.id === id ? change(p) : p)) }
+}
+
+describe('read failure', () => {
+  const echo = projectOf(P.echo)
+
+  it('is null for a project that was read', () => {
+    expect(readFailure(echo)).toBeNull()
+  })
+
+  it('points to the earlier successful read when only the error is there', () => {
+    const failure = readFailure({ ...echo, local: { state: 'failed', error: 'boom' } })
+    expect(failure).toEqual({ message: 'boom', earlierReadAt: echo.readAt })
+  })
+
+  it('has no earlier read when the failed read gave the data', () => {
+    const failure = readFailure({
+      ...echo,
+      local: { state: 'failed', error: 'boom' },
+      notes: [{ code: 'read-failed', detail: 'git status exited with code 128' }]
+    })
+    expect(failure).toEqual({ message: 'boom', earlierReadAt: null })
+  })
+
+  it('still fails while the project is read again with the earlier error', () => {
+    expect(readFailure({ ...echo, local: { state: 'reading', error: 'boom' } })?.earlierReadAt).toBe(echo.readAt)
+  })
+
+  it('takes the message from the note, then falls back to a fixed text', () => {
+    const noted = { ...echo, notes: [{ code: 'read-failed', detail: 'git status exited with code 128' }] }
+    expect(readFailure(noted)?.message).toBe('git status exited with code 128')
+    expect(readFailure({ ...noted, notes: [{ code: 'read-failed' }] })?.message).toBe('The local read failed')
+    expect(readFailure({ ...echo, local: { state: 'failed', error: null } })?.message).toBe('The local read failed')
+  })
+})
+
+describe('project problems', () => {
+  it('has none for a healthy project', () => {
+    expect(projectProblems(projectOf(P.alpha))).toEqual([])
+  })
+
+  it('lists read, fetch and merge request problems in that order', () => {
+    const project: Project = {
+      ...projectOf(P.echo),
+      local: { state: 'failed', error: 'not a git repository' },
+      network: {
+        ...projectOf(P.echo).network,
+        fetchError: 'could not resolve host',
+        mergeRequestsError: 'glab: 401'
+      }
+    }
+    expect(projectProblems(project)).toEqual([
+      { kind: 'read', message: 'not a git repository' },
+      { kind: 'fetch', message: 'could not resolve host' },
+      { kind: 'merge-requests', message: 'glab: 401' }
+    ])
+  })
+
+  it('counts a read that failed without a message', () => {
+    const project: Project = { ...projectOf(P.echo), local: { state: 'failed', error: null } }
+    expect(projectProblems(project).map((p) => p.kind)).toEqual(['read'])
+  })
+
+  it('lists a quiet project with a problem among the active ones, and counts it in the summary', () => {
+    const quiet = projectOf(P.echo)
+    expect(quiet.active).toBe(false)
+    const failing = withProject(P.echo, (p) => ({
+      ...p,
+      network: { ...p.network, fetchError: 'could not resolve host' }
+    }))
+    const overview = buildOverview(failing)
+    expect(overview.active.map((r) => r.project.name)).toContain('echo')
+    expect(overview.quiet).toEqual([])
+    expect(overview.summary.problems).toBe(2)
+    expect(overview.summary.activeProjects).toBe(4)
+    expect(overview.active.find((r) => r.project.name === 'echo')!.project.active).toBe(false)
+  })
+})
+
+describe('data age', () => {
+  it('takes the oldest read, leaving a failed project out of the local one', () => {
+    const delta = projectOf(P.delta)
+    expect(oldestLocalRead({ ...snapshot, projects: [{ ...delta, readAt: 1 }, ...snapshot.projects.filter((p) => p.id !== P.delta)] })).toBe(
+      Math.min(...snapshot.projects.filter((p) => p.id !== P.delta).map((p) => p.readAt))
+    )
+  })
+
+  it('leaves out a failed project that is being read again, whose readAt is an old one', () => {
+    const others = snapshot.projects.filter((p) => p.id !== P.delta)
+    const rereading = { ...projectOf(P.delta), local: { state: 'reading' as const, error: 'x' }, readAt: 1 }
+    expect(oldestLocalRead({ ...snapshot, projects: [rereading, ...others] })).toBe(
+      Math.min(...others.map((p) => p.readAt))
+    )
+  })
+
+  it('takes the oldest merge request read among projects that have one', () => {
+    const reads = snapshot.projects.flatMap((p) => (p.mergeRequestData ? [p.mergeRequestData.readAt] : []))
+    expect(oldestMergeRequestRead(snapshot.projects)).toBe(Math.min(...reads))
+    expect(oldestMergeRequestRead([projectOf(P.echo)])).toBeNull()
+  })
+})
+
+describe('branches', () => {
+  const branches = projectOf(P.alpha).branches
+
+  it('counts branches by class', () => {
+    expect(classCountsOfBranches(branches)).toEqual({ pending: 1, review: 1, safe: 1, keep: 1 })
+  })
+
+  it('hides safe and keep by default and sorts by class', () => {
+    const shown = filterBranches(branches, new Set<ItemClass>(DEFAULT_SHOWN_CLASSES))
+    expect(shown.map((b) => b.name)).toEqual(['feat/search', 'spike/cache'])
+  })
+
+  it('shows what is asked for', () => {
+    expect(filterBranches(branches, new Set<ItemClass>(['safe', 'keep'])).map((b) => b.name)).toEqual([
+      'fix/typo',
+      'main'
+    ])
+    expect(filterBranches(branches, new Set<ItemClass>())).toEqual([])
+    expect(sortBranches(branches).map((b) => b.verdict.class)).toEqual(['pending', 'review', 'safe', 'keep'])
+  })
+})

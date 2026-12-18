@@ -1,0 +1,349 @@
+import { describe, expect, it } from 'vitest'
+import { act, fireEvent, screen, within } from '@testing-library/react'
+import { useRef, useState } from 'react'
+import type { Project, Snapshot } from '@shared/model'
+import { testSnapshot, P } from '../../test/fixtures'
+import { createFakeApi, type FakeApi } from '../../test/fakeApi'
+import { renderWithApi } from '../../test/render'
+import { Overview, type OverviewUi } from './Overview'
+
+function Harness({ onOpen = () => undefined }: { onOpen?: (id: string) => void }) {
+  const [filter, setFilter] = useState('')
+  const [quietOpen, setQuietOpen] = useState(false)
+  const scrollTopRef = useRef(0)
+  const ui: OverviewUi = { filter, setFilter, quietOpen, setQuietOpen, scrollTopRef }
+  return <Overview ui={ui} onOpenProject={onOpen} />
+}
+
+function FocusHarness({ id }: { id: string }) {
+  const [filter, setFilter] = useState('')
+  const [quietOpen, setQuietOpen] = useState(false)
+  const scrollTopRef = useRef(0)
+  const ui: OverviewUi = { filter, setFilter, quietOpen, setQuietOpen, scrollTopRef }
+  return <Overview ui={ui} onOpenProject={() => undefined} focusProjectId={id} />
+}
+
+async function setup(snapshot: Snapshot = testSnapshot(), onOpen?: (id: string) => void): Promise<FakeApi> {
+  const fake = createFakeApi(snapshot)
+  renderWithApi(<Harness onOpen={onOpen} />, fake)
+  await screen.findByRole('heading', { name: 'Agent Cockpit' })
+  return fake
+}
+
+function withProject(snapshot: Snapshot, id: string, change: (p: Project) => Project): Snapshot {
+  return { ...snapshot, projects: snapshot.projects.map((p) => (p.id === id ? change(p) : p)) }
+}
+
+function rowNames(): string[] {
+  const list = screen.getByRole('region', { name: 'Active projects' })
+  return within(list)
+    .getAllByRole('button', { name: /^Open project / })
+    .map((b) => b.textContent ?? '')
+}
+
+describe('Overview', () => {
+  it('shows one row per active project, waiting first', async () => {
+    await setup()
+    expect(rowNames()).toEqual(['alpha', 'bravo', 'foxtrot', 'charlie', 'delta'])
+  })
+
+  it('has the theme switch in the top bar', async () => {
+    await setup()
+    expect(screen.getByRole('switch', { name: 'Light theme' })).toBeTruthy()
+  })
+
+  it('leads the summary with what waits for the developer', async () => {
+    await setup()
+    expect(screen.getByText('1 session waiting for you')).toBeTruthy()
+    expect(screen.getByText('2 running')).toBeTruthy()
+    expect(screen.getByText('4 active projects')).toBeTruthy()
+    expect(screen.getByText('1 project with errors')).toBeTruthy()
+  })
+
+  it('says so when nothing waits', async () => {
+    const snapshot = testSnapshot()
+    await setup({
+      ...snapshot,
+      sessions: snapshot.sessions.map((s) => (s.state === 'waiting' ? { ...s, state: 'idle' as const } : s))
+    })
+    expect(screen.getByText('Nothing is waiting for you')).toBeTruthy()
+  })
+
+  it('shows the sessions of a row as chips with their state', async () => {
+    await setup()
+    const alpha = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+    expect(within(alpha).getByText('Wire up the search page')).toBeTruthy()
+    expect(within(alpha).getByRole('img', { name: 'Waiting for you' })).toBeTruthy()
+    expect(within(alpha).getByRole('img', { name: 'Running' })).toBeTruthy()
+  })
+
+  it('shows counts for worktrees, classes, stashes and open merge requests', async () => {
+    await setup()
+    const alpha = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+    expect(within(alpha).getByText('1 dirty')).toBeTruthy()
+    expect(within(alpha).getByLabelText('1 Pending')).toBeTruthy()
+    expect(within(alpha).getByLabelText('1 Needs a look')).toBeTruthy()
+    expect(within(alpha).getByLabelText('1 Safe to clean')).toBeTruthy()
+    expect(within(alpha).getByRole('button', { name: /Open merge request 12/ })).toBeTruthy()
+  })
+
+  it('opens a merge request through the API without opening the project', async () => {
+    const opened: string[] = []
+    const fake = await setup(testSnapshot(), (id) => opened.push(id))
+    fireEvent.click(screen.getByRole('button', { name: /Open merge request 12/ }))
+    expect(fake.api.openMergeRequest).toHaveBeenCalledWith(
+      'https://gitlab.example.com/acme/project/-/merge_requests/12'
+    )
+    expect(opened).toEqual([])
+  })
+
+  it('opens the detail of a clicked row', async () => {
+    const opened: string[] = []
+    await setup(testSnapshot(), (id) => opened.push(id))
+    fireEvent.click(screen.getByRole('button', { name: 'Open project bravo' }))
+    expect(opened).toEqual([P.bravo])
+  })
+
+  it('collapses quiet projects under one line and expands them', async () => {
+    await setup()
+    const toggle = screen.getByRole('button', { name: /1 quiet project/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('echo')).toBeNull()
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('echo')).toBeTruthy()
+  })
+
+  it('lists sessions outside projects', async () => {
+    await setup()
+    const section = screen.getByRole('region', { name: 'Sessions outside projects' })
+    expect(within(section).getByText('Scratch pad outside any repo')).toBeTruthy()
+    expect(within(section).getByText('~/Documents/scratch')).toBeTruthy()
+  })
+
+  it('asks the API to refresh when the buttons are pressed', async () => {
+    const fake = await setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(fake.api.refreshLocal).toHaveBeenCalledWith()
+    fireEvent.click(screen.getByRole('button', { name: 'Fetch & merge requests' }))
+    expect(fake.api.refreshNetwork).toHaveBeenCalledWith()
+    expect(screen.getByRole('button', { name: 'Fetch & merge requests' }).title).toMatch(/only action that uses the network/)
+  })
+
+  it('disables Refresh while the snapshot is being read and says so', async () => {
+    await setup({ ...testSnapshot(), reading: true })
+    expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('Reading projects')).toBeTruthy()
+  })
+
+  it('filters the rows and offers to clear a filter without results', async () => {
+    await setup()
+    const filter = screen.getByRole('textbox', { name: 'Filter projects' })
+    fireEvent.change(filter, { target: { value: 'bravo' } })
+    expect(rowNames()).toEqual(['bravo'])
+    fireEvent.change(filter, { target: { value: 'nothing-like-this' } })
+    expect(screen.getByText('No project matches “nothing-like-this”')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear the filter' }))
+    expect(rowNames()).toHaveLength(5)
+  })
+
+  it('focuses the filter on "/"', async () => {
+    await setup()
+    fireEvent.keyDown(window, { key: '/' })
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Filter projects' }))
+  })
+
+  it('marks a project that is being read, fetched or failed to read', async () => {
+    const snapshot = testSnapshot()
+    const projects = snapshot.projects.map((p) => {
+      if (p.id === P.alpha) return { ...p, local: { state: 'reading' as const, error: null } }
+      if (p.id === P.bravo) return { ...p, network: { ...p.network, state: 'refreshing' as const } }
+      if (p.id === P.charlie) return { ...p, local: { state: 'failed' as const, error: 'git exploded' } }
+      return p
+    })
+    await setup({ ...snapshot, projects })
+    expect(within(screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!).getByText('Reading')).toBeTruthy()
+    expect(within(screen.getByRole('button', { name: 'Open project bravo' }).closest('li')!).getByText('Fetching')).toBeTruthy()
+    expect(within(screen.getByRole('button', { name: 'Open project charlie' }).closest('li')!).getByText('Read failed')).toBeTruthy()
+  })
+
+  it('shows the age of the data and the notices', async () => {
+    const snapshot = testSnapshot()
+    await setup({
+      ...snapshot,
+      fromDisk: true,
+      sessionsRead: { readAt: snapshot.generatedAt, storeFound: false, warnings: [] }
+    })
+    expect(screen.getByText(/^Local state read /)).toBeTruthy()
+    expect(screen.getByText('Merge requests read 5 h ago')).toBeTruthy()
+    expect(screen.getByText('Showing the copy saved at the last run')).toBeTruthy()
+    expect(screen.getByText('Claude session store not found')).toBeTruthy()
+  })
+
+  it('warns about session store warnings', async () => {
+    const snapshot = testSnapshot()
+    await setup({ ...snapshot, sessionsRead: { readAt: 0, storeFound: true, warnings: ['unknown-record-shape'] } })
+    expect(screen.getByText('Session store read with 1 warning')).toBeTruthy()
+  })
+
+  it('shows the first-read state when there is no project yet', async () => {
+    await setup({ ...testSnapshot(), projects: [], sessions: [], reading: true })
+    expect(screen.getByText('Reading your projects')).toBeTruthy()
+  })
+
+  it('says when no project was found', async () => {
+    await setup({ ...testSnapshot(), projects: [], sessions: [], reading: false })
+    expect(screen.getByText('No projects found')).toBeTruthy()
+  })
+
+  describe('class columns', () => {
+    it('names the three class columns in the header', async () => {
+      await setup()
+      const header = screen.getByRole('region', { name: 'Active projects' })
+      for (const label of ['Pending', 'Needs a look', 'Safe to clean']) {
+        expect(within(header).getByText(label, { selector: '.sr-only' })).toBeTruthy()
+      }
+      expect(screen.queryByText('Classes', { selector: 'span' })).toBeNull()
+    })
+
+    it('shows a legend of the classes next to the age of the data', async () => {
+      await setup()
+      const legend = screen.getByLabelText('Classes')
+      expect(within(legend).getByText('Pending')).toBeTruthy()
+      expect(within(legend).getByText('Needs a look')).toBeTruthy()
+      expect(within(legend).getByText('Safe to clean')).toBeTruthy()
+      expect(within(legend).queryByText('Keep')).toBeNull()
+    })
+  })
+
+  describe('projects with a problem', () => {
+    const failing = (): Snapshot =>
+      withProject(testSnapshot(), P.echo, (p) => ({
+        ...p,
+        network: { ...p.network, fetchError: 'fatal: could not read from remote\nsecond line' }
+      }))
+
+    it('lists a quiet project whose fetch failed among the active ones, with the message and a mark', async () => {
+      await setup(failing())
+      const row = screen.getByRole('button', { name: 'Open project echo' }).closest('li')!
+      expect(within(row).getByText('Fetch failed')).toBeTruthy()
+      const line = within(row).getByText('Fetch failed: fatal: could not read from remote')
+      expect(line.className).toContain('text-danger')
+      expect(line.getAttribute('title')).toContain('second line')
+      expect(screen.queryByRole('button', { name: /quiet project/ })).toBeNull()
+    })
+
+    it('counts the projects with errors in the summary', async () => {
+      await setup(failing())
+      expect(screen.getByText('2 projects with errors')).toBeTruthy()
+    })
+
+    it('says nothing about errors when there are none', async () => {
+      const snapshot = testSnapshot()
+      await setup(withProject(snapshot, P.delta, (p) => ({ ...p, local: { state: 'idle', error: null } })))
+      expect(screen.queryByText(/with errors/)).toBeNull()
+    })
+
+    it('marks a merge request read that failed', async () => {
+      await setup(
+        withProject(testSnapshot(), P.alpha, (p) => ({
+          ...p,
+          network: { ...p.network, mergeRequestsError: 'glab: 401' }
+        }))
+      )
+      const row = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+      expect(within(row).getByText('Merge requests not read').getAttribute('title')).toBe('glab: 401')
+    })
+
+    it('shows at most two problem lines and counts the rest', async () => {
+      await setup(
+        withProject(testSnapshot(), P.alpha, (p) => ({
+          ...p,
+          local: { state: 'failed', error: 'read broke' },
+          network: { ...p.network, fetchError: 'fetch broke', mergeRequestsError: 'mr broke' }
+        }))
+      )
+      const row = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+      expect(within(row).getByText('Read failed: read broke')).toBeTruthy()
+      expect(within(row).getByText('Fetch failed: fetch broke')).toBeTruthy()
+      expect(within(row).queryByText(/mr broke/)).toBeNull()
+      expect(within(row).getByText('+1')).toBeTruthy()
+    })
+
+    it('dims the counts of a failed read and says where they come from', async () => {
+      await setup(
+        withProject(testSnapshot(), P.alpha, (p) => ({ ...p, local: { state: 'failed', error: 'read broke' } }))
+      )
+      const row = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+      const stashes = within(row).getByTitle(/stashes/)
+      expect(stashes.className).toContain('opacity-50')
+      expect(stashes.title).toMatch(/last read failed: the numbers come from the last successful read/)
+      expect(within(row).getByLabelText('1 Pending').title).toMatch(/last read failed/)
+    })
+
+    it('says the numbers may be incomplete when the failed read gave them', async () => {
+      await setup(
+        withProject(testSnapshot(), P.alpha, (p) => ({
+          ...p,
+          local: { state: 'failed', error: 'read broke' },
+          notes: [{ code: 'read-failed', detail: 'read broke' }]
+        }))
+      )
+      const row = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+      expect(within(row).getByTitle(/stashes/).title).toMatch(/last read failed: the numbers may be incomplete$/)
+    })
+
+    it('keeps the dimming while the project is read again with the earlier error', async () => {
+      await setup(
+        withProject(testSnapshot(), P.alpha, (p) => ({ ...p, local: { state: 'reading', error: 'read broke' } }))
+      )
+      const row = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+      expect(within(row).getByTitle(/stashes/).className).toContain('opacity-50')
+    })
+
+    it('keeps the merge request links at full strength after a failed read, and dims only the dash', async () => {
+      await setup(
+        withProject(testSnapshot(), P.alpha, (p) => ({ ...p, local: { state: 'failed', error: 'read broke' } }))
+      )
+      const alpha = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+      const link = within(alpha).getByRole('button', { name: /Open merge request 12/ })
+      expect(link.parentElement!.className).not.toContain('opacity-50')
+
+      const delta = screen.getByRole('button', { name: 'Open project delta' }).closest('li')!
+      const dash = within(delta).getByTitle(/Open merge requests/)
+      expect(dash.className).not.toContain('opacity-50')
+      expect(dash.title).toMatch(/last read failed/)
+    })
+
+    it('leaves the counts of a healthy project at full strength', async () => {
+      await setup()
+      const row = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+      expect(within(row).getByTitle(/stashes/).className).not.toContain('opacity-50')
+    })
+  })
+
+  it('moves the focus once: a new snapshot does not take it back', async () => {
+    const fake = createFakeApi(testSnapshot())
+    renderWithApi(<FocusHarness id={P.bravo} />, fake)
+    await screen.findByRole('heading', { name: 'Agent Cockpit' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open project bravo' }))
+
+    const filter = screen.getByRole('textbox', { name: 'Filter projects' })
+    filter.focus()
+    act(() => fake.push({ ...testSnapshot(), generatedAt: Date.now() + 1 }))
+    expect(document.activeElement).toBe(filter)
+  })
+
+  it('puts the keyboard focus on the project it is asked to, or on the page', async () => {
+    const snapshot = testSnapshot()
+    const fake = createFakeApi(snapshot)
+    const { unmount } = renderWithApi(<FocusHarness id={P.bravo} />, fake)
+    await screen.findByRole('heading', { name: 'Agent Cockpit' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open project bravo' }))
+    unmount()
+
+    renderWithApi(<FocusHarness id="/nowhere" />, createFakeApi(snapshot))
+    await screen.findByRole('heading', { name: 'Agent Cockpit' })
+    expect(document.activeElement).toBe(screen.getByRole('main'))
+  })
+})

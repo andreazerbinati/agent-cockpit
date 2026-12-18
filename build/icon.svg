@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#5ea7ff" stop-opacity="0.6"/><stop offset="1" stop-color="#5ea7ff" stop-opacity="0"/></radialGradient>
+  <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.35"/></filter>
+  <clipPath id="scope"><circle cx="512" cy="512" r="300"/></clipPath>
+  <linearGradient id="sweep" x1="0" y1="1" x2="1" y2="0"><stop offset="0.3" stop-color="#5ea7ff" stop-opacity="0"/><stop offset="1" stop-color="#5ea7ff" stop-opacity="0.4"/></linearGradient>
+  <linearGradient id="silver" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f5f7"/><stop offset="1" stop-color="#b9bec6"/></linearGradient>
+  <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232830"/><stop offset="1" stop-color="#101215"/></linearGradient>
+  <linearGradient id="navy" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b6fb6"/><stop offset="1" stop-color="#16294a"/></linearGradient>
+  <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c3c9d1"/><stop offset="1" stop-color="#6e7580"/></linearGradient>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="#2a3039" filter="url(#shadow)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="3"/>
+<g transform="translate(512 512) scale(1.14) translate(-512 -512)"><circle cx="512" cy="512" r="300" fill="#0b0d10"/>
+<g clip-path="url(#scope)">
+  <path d="M512 512 L512 212 A300 300 0 0 1 812 512 Z" fill="url(#sweep)" transform="rotate(30 512 512)"/>
+  <circle cx="512" cy="512" r="200" fill="none" stroke="#2e3540" stroke-width="7"/>
+  <circle cx="512" cy="512" r="100" fill="none" stroke="#2e3540" stroke-width="7"/>
+  <g fill="none" stroke-width="46" stroke-linecap="round">
+    <path d="M400 190 V840" stroke="#b4bac4"/>
+    <path d="M400 330 C400 410 540 390 540 470 V500" stroke="#4fc58b"/>
+    <path d="M400 500 C400 580 650 560 650 640" stroke="#a98cf2"/>
+  </g>
+  <circle cx="540" cy="500" r="34" fill="#4fc58b" stroke="#0d0f12" stroke-width="12"/>
+</g>
+<circle cx="512" cy="512" r="300" fill="none" stroke="url(#rim)" stroke-width="30"/>
+<circle cx="650" cy="640" r="130" fill="url(#glow)"/>
+<circle cx="650" cy="640" r="48" fill="#5ea7ff" stroke="#0d0f12" stroke-width="14"/></g>
+</svg>

@@ -1,0 +1,322 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { BranchFacts, MergeRequest, MergeRequestData, ProjectFacts } from '@shared/model'
+import { parseOrigin } from '../network'
+import { isLongLivedName, parseWorktreeList, readProjectFacts, stripUserinfo, worktreeOrigin } from './facts'
+import { createGit, findTool } from './runner'
+import type { Git } from './runner'
+import { buildFixture, git as gitSync, initRepo, makeTempDir, removeDir } from './testRepos'
+import type { Fixture } from './testRepos'
+
+const NOW = 1_800_000_000_000
+
+function mr(overrides: Partial<MergeRequest>): MergeRequest {
+  return {
+    iid: 1,
+    state: 'merged',
+    title: 'MR',
+    sourceBranch: 'x',
+    targetBranch: 'main',
+    sha: null,
+    draft: false,
+    hasConflicts: false,
+    mergeStatus: null,
+    mergedAt: null,
+    updatedAt: null,
+    webUrl: 'https://example.invalid/mr/1',
+    ...overrides
+  }
+}
+
+describe('readProjectFacts', () => {
+  let fixture: Fixture
+  let git: Git
+  let facts: ProjectFacts
+
+  const branch = (name: string): BranchFacts => {
+    const found = facts.branches.find((b) => b.name === name)
+    if (!found) throw new Error(`no branch ${name}`)
+    return found
+  }
+
+  beforeAll(async () => {
+    fixture = buildFixture()
+    git = createGit((await findTool('git')) as string)
+    facts = await readProjectFacts(git, fixture.project, null, NOW)
+  })
+  afterAll(() => fixture.cleanup())
+
+  it('reads the project', () => {
+    expect(facts.path).toBe(fixture.project)
+    expect(facts.name).toBe('project')
+    expect(facts.origin).toBe(fixture.origin)
+    expect(facts.defaultBranch).toBe('main')
+    expect(facts.longLivedBranches).toEqual(['origin/main'])
+    expect(facts.mergeRequestData).toBeNull()
+    expect(facts.notes).toEqual([])
+    expect(facts.readAt).toBe(NOW)
+  })
+
+  it('reads the main checkout', () => {
+    expect(facts.mainCheckout).toMatchObject({ path: fixture.project, branch: 'main', sha: fixture.sha['main'] })
+    // a.txt modified; new.txt untracked
+    expect(facts.mainCheckout.tree).toMatchObject({ statusOk: true, modified: 1, untracked: 1, ops: [] })
+    expect(Math.abs(facts.mainCheckout.tree.activityAt - Date.now())).toBeLessThan(120_000)
+  })
+
+  it('reads every local branch', () => {
+    expect(facts.branches.map((b) => b.name).sort()).toEqual(
+      [
+        'feat-ahead',
+        'feat-local',
+        'feat-pushed',
+        'gone-branch',
+        'gone-worktree-branch',
+        'locked-branch',
+        'main',
+        'merged-branch'
+      ].sort()
+    )
+  })
+
+  it('reads a pushed branch in sync, checked out in a worktree', () => {
+    expect(branch('feat-pushed')).toMatchObject({
+      sha: fixture.sha['feat-pushed'],
+      upstream: 'origin/feat-pushed',
+      upstreamGone: false,
+      ahead: 0,
+      worktreePath: fixture.paths.wtFeat,
+      checkedOutInMain: false,
+      isLongLived: false,
+      mergedInto: null,
+      localOnlyCommits: 0,
+      lastReflogAt: null,
+      mergeRequests: []
+    })
+    expect(Math.abs(branch('feat-pushed').tipDate - Date.now())).toBeLessThan(120_000)
+  })
+
+  it('reads a branch ahead of its upstream', () => {
+    expect(branch('feat-ahead')).toMatchObject({ upstream: 'origin/feat-ahead', ahead: 1, localOnlyCommits: 1, mergedInto: null })
+  })
+
+  it('reads a branch that was never pushed', () => {
+    expect(branch('feat-local')).toMatchObject({
+      upstream: null,
+      upstreamGone: false,
+      ahead: 0,
+      localOnlyCommits: 1,
+      mergedInto: null,
+      lastReflogAt: null
+    })
+  })
+
+  it('reads a branch whose upstream was deleted', () => {
+    expect(branch('gone-branch')).toMatchObject({ upstream: 'origin/gone-branch', upstreamGone: true, localOnlyCommits: 1 })
+  })
+
+  it('reads a merged branch without upstream, with its reflog time', () => {
+    const merged = branch('merged-branch')
+    expect(merged).toMatchObject({ upstream: null, mergedInto: 'origin/main', localOnlyCommits: 0, isLongLived: false })
+    expect(merged.lastReflogAt).not.toBeNull()
+    expect(Math.abs((merged.lastReflogAt as number) - Date.now())).toBeLessThan(120_000)
+  })
+
+  it('reads the default branch as long-lived and checked out in main', () => {
+    expect(branch('main')).toMatchObject({
+      isLongLived: true,
+      mergedInto: 'origin/main',
+      checkedOutInMain: true,
+      worktreePath: fixture.project,
+      upstream: 'origin/main',
+      ahead: 0
+    })
+  })
+
+  it('reads the extra worktrees, not the main checkout', () => {
+    expect(facts.worktrees.map((w) => w.path).sort()).toEqual(Object.values(fixture.paths).sort())
+    const by = (path: string) => {
+      const found = facts.worktrees.find((w) => w.path === path)
+      if (!found) throw new Error(path)
+      return found
+    }
+    expect(by(fixture.paths.wtFeat)).toMatchObject({
+      branch: 'feat-pushed',
+      detached: false,
+      locked: false,
+      missing: false,
+      sha: fixture.sha['feat-pushed'],
+      localOnlyCommits: null,
+      origin: expect.stringMatching(/^(tmp|other)$/)
+    })
+    expect(by(fixture.paths.wtDetached)).toMatchObject({
+      branch: null,
+      detached: true,
+      sha: fixture.sha['detachedAt'],
+      localOnlyCommits: 1,
+      tree: { statusOk: true, modified: 0, untracked: 1 }
+    })
+    expect(by(fixture.paths.wtLocked)).toMatchObject({ locked: true, missing: false, branch: 'locked-branch' })
+    expect(by(fixture.paths.wtGone)).toMatchObject({ missing: true, tree: null, sha: null, branch: 'gone-worktree-branch' })
+    expect(by(fixture.paths.wtApp)).toMatchObject({ origin: 'claude-app', detached: true, localOnlyCommits: 0 })
+  })
+
+  it('reads the stashes', () => {
+    expect(facts.stashes).toHaveLength(2)
+    expect(facts.stashes[0]).toMatchObject({ ref: 'stash@{0}', branch: 'main', branchExists: true })
+    expect(facts.stashes[0]?.message).toMatch(/^[0-9a-f]+ merged work$/)
+    expect(facts.stashes[1]).toMatchObject({ ref: 'stash@{1}', branch: 'main', message: 'first stash', branchExists: true })
+    expect(facts.stashes[1]?.sha).toMatch(/^[0-9a-f]{40}$/)
+    expect(Math.abs((facts.stashes[1]?.date ?? 0) - Date.now())).toBeLessThan(120_000)
+  })
+
+  it('attaches merge requests by source branch and computes tip coverage', async () => {
+    const unknownSha = 'f'.repeat(40)
+    const data: MergeRequestData = {
+      readAt: 5,
+      partial: true,
+      mergeRequests: [
+        mr({ iid: 1, sourceBranch: 'feat-local', state: 'opened' }),
+        mr({ iid: 2, sourceBranch: 'feat-local', state: 'merged', sha: fixture.sha['feat-local'] ?? null }),
+        mr({ iid: 3, sourceBranch: 'feat-ahead', state: 'merged', sha: fixture.sha['feat-ahead-pushed'] ?? null }),
+        mr({ iid: 4, sourceBranch: 'gone-branch', state: 'merged', sha: unknownSha }),
+        mr({ iid: 5, sourceBranch: 'merged-branch', state: 'merged', sha: fixture.sha['main'] ?? null }),
+        mr({ iid: 6, sourceBranch: 'feat-pushed', state: 'closed', sha: fixture.sha['feat-pushed'] ?? null }),
+        mr({ iid: 7, sourceBranch: 'feat-pushed', state: 'merged', sha: null }),
+        mr({ iid: 8, sourceBranch: 'unrelated' })
+      ]
+    }
+    const withMrs = await readProjectFacts(git, fixture.project, data, NOW)
+    expect(withMrs.mergeRequestData).toEqual({ readAt: 5, partial: true })
+    const mrsOf = (name: string) => withMrs.branches.find((b) => b.name === name)?.mergeRequests ?? []
+
+    expect(mrsOf('feat-local').map((m) => [m.iid, m.tipCovered, m.commitsAfter])).toEqual([
+      [1, null, null],
+      [2, true, 0]
+    ])
+    // the MR's sha is one commit behind the tip
+    expect(mrsOf('feat-ahead').map((m) => [m.iid, m.tipCovered, m.commitsAfter])).toEqual([[3, false, 1]])
+    // the MR's sha is not in the local repository
+    expect(mrsOf('gone-branch').map((m) => [m.iid, m.tipCovered, m.commitsAfter])).toEqual([[4, false, null]])
+    // the tip is an ancestor of the MR's sha
+    expect(mrsOf('merged-branch').map((m) => [m.iid, m.tipCovered, m.commitsAfter])).toEqual([[5, true, 0]])
+    // closed, and merged without sha
+    expect(mrsOf('feat-pushed').map((m) => [m.iid, m.tipCovered, m.commitsAfter])).toEqual([
+      [6, null, null],
+      [7, null, null]
+    ])
+    expect(mrsOf('main')).toEqual([])
+  })
+
+  it('degrades for a folder that is not a repository, without throwing', async () => {
+    const dir = makeTempDir('cockpit-notrepo-')
+    try {
+      const broken = await readProjectFacts(git, dir, null, NOW)
+      expect(broken.notes.map((n) => n.code)).toEqual(['read-failed'])
+      expect(broken.branches).toEqual([])
+      expect(broken.worktrees).toEqual([])
+      expect(broken.mainCheckout).toMatchObject({ path: dir, tree: { statusOk: false, modified: 0, untracked: 0 } })
+    } finally {
+      removeDir(dir)
+    }
+  })
+
+  it('does not throw for a missing folder', async () => {
+    const broken = await readProjectFacts(git, '/nonexistent/folder/for/cockpit', null, NOW)
+    expect(broken.notes.map((n) => n.code)).toEqual(['read-failed'])
+  })
+})
+
+describe('credentials in the origin URL', () => {
+  const stripped: [string, string][] = [
+    ['https://user:secret@gitlab.example.com/g/p.git', 'https://gitlab.example.com/g/p.git'],
+    ['https://oauth2:glpat-abc123@gitlab.example.com/g/p.git', 'https://gitlab.example.com/g/p.git'],
+    ['https://token@gitlab.example.com:8443/g/sub/p', 'https://gitlab.example.com:8443/g/sub/p'],
+    ['HTTP://user:pa@ss@host.example.com/g/p.git', 'HTTP://host.example.com/g/p.git'],
+    ['ssh://git@gitlab.example.com:2222/g/p.git', 'ssh://gitlab.example.com:2222/g/p.git'],
+    ['ssh://user:secret@gitlab.example.com/g/p.git', 'ssh://gitlab.example.com/g/p.git'],
+    ['https://gitlab.example.com/g/p.git?x=a@b', 'https://gitlab.example.com/g/p.git?x=a@b']
+  ]
+  it.each(stripped)('strips the userinfo of %s', (url, expected) => {
+    expect(stripUserinfo(url)).toBe(expected)
+  })
+
+  it.each([
+    'git@gitlab.example.com:g/p.git',
+    'gitlab.example.com:g/p.git',
+    'https://gitlab.example.com/g/p.git',
+    '/local/path/repo.git',
+    'file:///local/path/repo.git',
+    ''
+  ])('keeps %s as it is', (url) => {
+    expect(stripUserinfo(url)).toBe(url)
+  })
+
+  it('leaves a URL that parseOrigin can still read', () => {
+    expect(parseOrigin(stripUserinfo('https://oauth2:secret@gitlab.example.com/g/sub/p.git'))).toEqual({
+      host: 'gitlab.example.com',
+      projectPath: 'g/sub/p'
+    })
+    expect(parseOrigin(stripUserinfo('ssh://git@gitlab.example.com:2222/g/p.git'))).toEqual({
+      host: 'gitlab.example.com',
+      projectPath: 'g/p'
+    })
+    expect(parseOrigin(stripUserinfo('git@gitlab.example.com:g/p.git'))).toEqual({
+      host: 'gitlab.example.com',
+      projectPath: 'g/p'
+    })
+  })
+
+  it('stores the origin of a project without its credentials', async () => {
+    const dir = makeTempDir('cockpit-origin-')
+    try {
+      initRepo(dir)
+      gitSync(dir, 'remote', 'add', 'origin', 'https://oauth2:glpat-secret@gitlab.example.com/g/p.git')
+      const read = await readProjectFacts(createGit((await findTool('git')) as string), dir, null, NOW)
+      expect(read.origin).toBe('https://gitlab.example.com/g/p.git')
+      expect(JSON.stringify(read)).not.toContain('secret')
+    } finally {
+      removeDir(dir)
+    }
+  })
+})
+
+describe('pure helpers', () => {
+  it('classifies worktree origins as tidy.py does', () => {
+    expect(worktreeOrigin('/Users/x/proj/.claude/worktrees/quick-owl-0a1b2c')).toBe('claude-app')
+    expect(worktreeOrigin('/Users/x/proj/.claude/worktrees/my-feature')).toBe('claude')
+    expect(worktreeOrigin('/Users/x/.cursor/worktrees/p/abc')).toBe('cursor')
+    expect(worktreeOrigin('/private/var/folders/ab/cd/T/wt')).toBe('tmp')
+    expect(worktreeOrigin('/tmp/wt')).toBe('tmp')
+    expect(worktreeOrigin('/Users/x/dev/wt')).toBe('other')
+  })
+
+  it('knows the long-lived names', () => {
+    expect(isLongLivedName('main', null)).toBe(true)
+    expect(isLongLivedName('release/1.2', null)).toBe(true)
+    expect(isLongLivedName('trunk', 'trunk')).toBe(true)
+    expect(isLongLivedName('feat-x', 'main')).toBe(false)
+  })
+
+  it('parses worktree list --porcelain', () => {
+    const text = [
+      'worktree /r',
+      'HEAD aaa',
+      'branch refs/heads/main',
+      '',
+      'worktree /r wt',
+      'HEAD bbb',
+      'detached',
+      'locked because of reasons',
+      '',
+      'worktree /gone',
+      'HEAD ccc',
+      'branch refs/heads/x',
+      'prunable gitdir file points to non-existent location'
+    ].join('\n')
+    expect(parseWorktreeList(text)).toEqual([
+      { path: '/r', head: 'aaa', branch: 'main', detached: false, locked: false, prunable: false },
+      { path: '/r wt', head: 'bbb', branch: null, detached: true, locked: true, prunable: false },
+      { path: '/gone', head: 'ccc', branch: 'x', detached: false, locked: false, prunable: true }
+    ])
+  })
+})

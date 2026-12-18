@@ -1,0 +1,276 @@
+import { useMemo, useState } from 'react'
+import type { Branch, ItemClass, MergeRequestState, Project, SessionView } from '@shared/model'
+import { CLASS_LABEL, describeReason } from '@shared/reasons'
+import { useCockpit, fireAndForget } from '../../state/cockpit'
+import { useNow } from '../../state/useNow'
+import {
+  CLASS_ORDER,
+  DEFAULT_SHOWN_CLASSES,
+  classCountsOfBranches,
+  filterBranches,
+  sessionsInCheckout
+} from '../../state/selectors'
+import { formatAgo, formatDateTime, relativeTo } from '../../lib/format'
+import { ClassBadge, ClassGlyph } from '../../components/ClassBadge'
+import { Button, LinkButton } from '../../components/Button'
+import { Section } from '../../components/Section'
+import { SessionChip } from '../../components/SessionChip'
+import { TABLE, TD, TH, TH_WRAP } from '../../components/table'
+
+const MR_STATE_LABEL: Record<MergeRequestState, string> = {
+  opened: 'open',
+  merged: 'merged',
+  closed: 'closed',
+  locked: 'locked'
+}
+
+function ClassFilter({
+  shown,
+  counts,
+  onToggle,
+  canShowAll,
+  onShowAll
+}: {
+  shown: ReadonlySet<ItemClass>
+  counts: Record<ItemClass, number>
+  onToggle: (cls: ItemClass) => void
+  /** Some branch is hidden by the filter. */
+  canShowAll: boolean
+  onShowAll: () => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <div role="group" aria-label="Show branches by class" className="flex flex-wrap gap-1.5">
+        {CLASS_ORDER.map((cls) => {
+          const on = shown.has(cls)
+          return (
+            <button
+              key={cls}
+              type="button"
+              aria-pressed={on}
+              title={`${on ? 'Hide' : 'Show'} the branches of class ${CLASS_LABEL[cls]}`}
+              onClick={() => onToggle(cls)}
+              className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-sm ${
+                on
+                  ? 'border-line-strong bg-raised text-fg'
+                  : 'border-line bg-transparent text-muted hover:bg-hover'
+              }`}
+            >
+              <ClassGlyph cls={cls} />
+              {CLASS_LABEL[cls]}
+              <span className={on ? 'text-fg' : 'text-muted'}>{counts[cls]}</span>
+            </button>
+          )
+        })}
+      </div>
+      {canShowAll && (
+        <Button variant="ghost" onClick={onShowAll} title="Show the branches of every class">
+          Show all
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/** "Pending", "Pending or Needs a look", "Pending, Needs a look or Keep". */
+function joinLabels(classes: readonly ItemClass[]): string {
+  const labels = classes.map((cls) => CLASS_LABEL[cls])
+  if (labels.length <= 1) return labels.join('')
+  return `${labels.slice(0, -1).join(', ')} or ${labels[labels.length - 1]}`
+}
+
+/** The text of the empty row: what the filter shows, and what it hides, with counts. */
+function emptyRowText(project: Project, shown: ReadonlySet<ItemClass>, counts: Record<ItemClass, number>): string {
+  if (project.branches.length === 0) return 'This project has no local branch.'
+  const shownClasses = CLASS_ORDER.filter((cls) => shown.has(cls))
+  const hidden = CLASS_ORDER.filter((cls) => !shown.has(cls) && counts[cls] > 0)
+    .map((cls) => `${counts[cls]} ${CLASS_LABEL[cls]}`)
+    .join(', ')
+  const head = shownClasses.length === 0 ? 'No class is selected.' : `No ${joinLabels(shownClasses)} branch.`
+  return `${head} Hidden: ${hidden}.`
+}
+
+function Upstream({ branch }: { branch: Branch }) {
+  if (branch.upstreamGone) {
+    return (
+      <span title={`${branch.upstream ?? 'The upstream'} was deleted on the remote`}>
+        <span className="text-fg">upstream gone</span>
+        {branch.upstream && (
+          <span className="block max-w-[150px] truncate font-mono text-xs text-muted">{branch.upstream}</span>
+        )}
+      </span>
+    )
+  }
+  if (branch.upstream === null) return <span className="text-muted">no upstream</span>
+  return (
+    <span className="block max-w-[150px] truncate font-mono text-xs text-fg" title={branch.upstream}>
+      {branch.upstream}
+    </span>
+  )
+}
+
+function MergeRequestCell({ branch }: { branch: Branch }) {
+  const api = useCockpit()
+  const mr = branch.mergeRequest
+  if (!mr) return <span className="text-faint">–</span>
+  const extra = branch.mergeRequests.length - 1
+  return (
+    <div className="flex flex-wrap items-center gap-x-1.5">
+      <LinkButton
+        title={`Open !${mr.iid} in the browser: ${mr.title}`}
+        aria-label={`Open merge request ${mr.iid}: ${mr.title}`}
+        onClick={() => fireAndForget(api.openMergeRequest(mr.webUrl))}
+      >
+        !{mr.iid}
+      </LinkButton>
+      <span className="text-muted">{MR_STATE_LABEL[mr.state]}</span>
+      {mr.draft && <span className="rounded border border-line-strong px-1 text-xs text-muted">draft</span>}
+      {mr.hasConflicts && (
+        <span className="rounded border border-danger/40 px-1 text-xs text-danger">conflicts</span>
+      )}
+      {extra > 0 && <span className="text-xs text-muted" title="Other merge requests from this branch">+{extra}</span>}
+    </div>
+  )
+}
+
+function SessionsCell({ sessions }: { sessions: SessionView[] }) {
+  if (sessions.length === 0) return <span className="text-faint">–</span>
+  return (
+    <div className="flex max-w-[160px] flex-wrap gap-1">
+      {sessions.map((s) => (
+        <SessionChip key={s.id} session={s} />
+      ))}
+    </div>
+  )
+}
+
+function Ahead({ branch }: { branch: Branch }) {
+  const local = branch.localOnlyCommits ?? 0
+  if (branch.ahead === 0 && local === 0) return <span className="text-faint">–</span>
+  return (
+    <div className="whitespace-nowrap">
+      {branch.ahead > 0 && <div className="text-fg">{branch.ahead} ahead</div>}
+      {local > 0 && (
+        <div className="text-muted" title="Commits that exist on no remote branch">
+          {local} local only
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function BranchesSection({ project, sessions }: { project: Project; sessions: SessionView[] }) {
+  const now = useNow()
+  const [shown, setShown] = useState<ReadonlySet<ItemClass>>(() => new Set(DEFAULT_SHOWN_CLASSES))
+  const counts = useMemo(() => classCountsOfBranches(project.branches), [project.branches])
+  const rows = useMemo(() => filterBranches(project.branches, shown), [project.branches, shown])
+
+  const toggle = (cls: ItemClass): void => {
+    setShown((prev) => {
+      const next = new Set(prev)
+      if (next.has(cls)) next.delete(cls)
+      else next.add(cls)
+      return next
+    })
+  }
+
+  const showAll = (): void => setShown(new Set(CLASS_ORDER))
+  const sessionsOf = (b: Branch): SessionView[] => {
+    const path = b.checkedOutInMain ? project.mainCheckout.path : b.worktreePath
+    return path ? sessionsInCheckout(sessions, path) : []
+  }
+  const total = project.branches.length
+
+  return (
+    <Section
+      title="Branches"
+      count={rows.length === total ? total : `${rows.length} of ${total}`}
+      aside={
+        <ClassFilter
+          shown={shown}
+          counts={counts}
+          onToggle={toggle}
+          canShowAll={rows.length < total}
+          onShowAll={showAll}
+        />
+      }
+    >
+      <div className="overflow-x-auto">
+        <table className={TABLE}>
+          <thead>
+            <tr>
+              <th className={TH}>Branch</th>
+              <th className={TH}>Branch class</th>
+              <th className={TH}>Reason</th>
+              <th className={TH}>Merge request</th>
+              <th className={TH}>Sessions</th>
+              <th className={TH}>Worktree</th>
+              <th className={TH_WRAP} title="Commits ahead of the upstream, and commits that are on no remote branch">
+                Ahead / local only
+              </th>
+              <th className={TH}>Upstream</th>
+              <th className={TH}>Tip</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={9} className={`${TD} text-muted`}>
+                  {emptyRowText(project, shown, counts)}
+                </td>
+              </tr>
+            )}
+            {rows.map((b) => (
+              <tr key={b.name}>
+                <td className={`${TD} whitespace-nowrap`}>
+                  <div className="flex flex-wrap items-center gap-x-1.5">
+                    <span className="font-mono text-xs text-fg">{b.name}</span>
+                    {b.unmerged && (
+                      <span
+                        className="rounded border border-line-strong px-1 text-xs text-fg"
+                        title="Its work is not in a long-lived branch and not in a merged merge request"
+                      >
+                        Unmerged
+                      </span>
+                    )}
+                    {b.isLongLived && <span className="text-xs text-muted">long-lived</span>}
+                  </div>
+                </td>
+                <td className={TD}>
+                  <ClassBadge cls={b.verdict.class} />
+                </td>
+                <td className={`${TD} max-w-[280px] text-muted`}>{describeReason(b.verdict)}</td>
+                <td className={TD}>
+                  <MergeRequestCell branch={b} />
+                </td>
+                <td className={TD}>
+                  <SessionsCell sessions={sessionsOf(b)} />
+                </td>
+                <td className={TD}>
+                  {b.checkedOutInMain ? (
+                    <span className="text-muted">Main checkout</span>
+                  ) : b.worktreePath ? (
+                    <span className="block max-w-[180px] truncate font-mono text-xs text-fg" title={b.worktreePath}>
+                      {relativeTo(b.worktreePath, project.path)}
+                    </span>
+                  ) : (
+                    <span className="text-faint">–</span>
+                  )}
+                </td>
+                <td className={TD}>
+                  <Ahead branch={b} />
+                </td>
+                <td className={`${TD} whitespace-nowrap`}>
+                  <Upstream branch={b} />
+                </td>
+                <td className={`${TD} whitespace-nowrap text-muted`} title={formatDateTime(b.tipDate)}>
+                  {formatAgo(b.tipDate, now)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  )
+}

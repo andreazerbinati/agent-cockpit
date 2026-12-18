@@ -1,0 +1,61 @@
+import type { Branch, ClassifiedProject, Millis, ProjectFacts, Stash, Worktree } from '@shared/model'
+import {
+  adjustForMainCheckout,
+  adjustForWorktreeThatStays,
+  classifyBranch,
+  isUnmergedBranch
+} from './branch'
+import { groupMergeRequests, pickMergeRequest } from './merge-request'
+import { DEFAULT_CLASSIFY_OPTIONS, type ClassifyOptions } from './options'
+import { verdict } from './verdict'
+import { classifyWorktree } from './worktree'
+
+export { REASON_CODES, type ReasonCode } from '@shared/reasons'
+export { DEFAULT_CLASSIFY_OPTIONS, type ClassifyOptions } from './options'
+
+/**
+ * Gives every branch, extra worktree and stash of a project its class, with the rules and the
+ * order of `tidy.py` (`~/.claude/skills/tidy-up/scripts/tidy.py`, lines 327-458). Pure: the same
+ * facts, time and options always give the same result.
+ */
+export function classifyProject(
+  facts: ProjectFacts,
+  now: Millis,
+  options?: Partial<ClassifyOptions>
+): ClassifiedProject {
+  const resolved: ClassifyOptions = {
+    staleDays: options?.staleDays ?? DEFAULT_CLASSIFY_OPTIONS.staleDays,
+    recentDays: options?.recentDays ?? DEFAULT_CLASSIFY_OPTIONS.recentDays
+  }
+  const hasMergeRequestData = facts.mergeRequestData !== null
+  const mainBranch = facts.mainCheckout.branch
+
+  // Branches first, like the script: the worktree loop reads and may change their verdicts.
+  const branches: Branch[] = facts.branches.map((branch) => {
+    const mergeRequests = groupMergeRequests(branch.mergeRequests)
+    let result = classifyBranch({ branch, mergeRequests, hasMergeRequestData, now, options: resolved })
+    if (branch.checkedOutInMain || branch.name === mainBranch) result = adjustForMainCheckout(result)
+    return {
+      ...branch,
+      verdict: result,
+      unmerged: isUnmergedBranch(branch),
+      mergeRequest: pickMergeRequest(mergeRequests)
+    }
+  })
+  const branchByName = new Map(branches.map((branch) => [branch.name, branch]))
+
+  const worktrees: Worktree[] = facts.worktrees.map((worktree) => {
+    const branch = worktree.branch === null ? undefined : branchByName.get(worktree.branch)
+    const result = classifyWorktree({ worktree, branchVerdict: branch?.verdict, now, options: resolved })
+    // The script leaves the branch alone when the worktree is missing.
+    if (branch && !worktree.missing && branch.verdict.class === 'safe' && result.class !== 'safe') {
+      branch.verdict = adjustForWorktreeThatStays(branch.verdict)
+    }
+    const unmerged = worktree.missing ? false : (branch?.unmerged ?? (worktree.localOnlyCommits ?? 0) > 0)
+    return { ...worktree, verdict: result, unmerged }
+  })
+
+  const stashes: Stash[] = facts.stashes.map((stash) => ({ ...stash, verdict: verdict('review', 'stash') }))
+
+  return { ...facts, worktrees, branches, stashes }
+}

@@ -1,0 +1,181 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens. Two themes: dark is the default (the values in @theme), light overrides them
+ * under :root[data-theme='light']. One accent colour (blue) that means "this needs you";
+ * four class colours used the same way everywhere; one danger colour for errors and conflicts.
+ */
+@theme {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, Roboto, 'Helvetica Neue',
+    Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* Type scale: 15 px base. Nothing is set below 12 px. */
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 15px;
+  --text-base--line-height: 22px;
+  --text-lg: 17px;
+  --text-lg--line-height: 24px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+
+  /* Surfaces */
+  --color-bg: #121418;
+  --color-surface: #181b20;
+  --color-raised: #1f2329;
+  --color-hover: #232830;
+  --color-line: #272c34;
+  --color-line-strong: #343a44;
+
+  /* Text. Faint reaches 4.5:1 on the lightest surface it sits on (hover); muted stays a step above it. */
+  --color-fg: #d9dce2;
+  --color-muted: #a8aeb9;
+  --color-faint: #8a8f98;
+
+  /* Accent: a session is waiting for the developer, focus, primary actions. */
+  --color-accent: #5ea7ff;
+  --color-accent-fg: #0b1626;
+
+  /* Classes */
+  --color-pending: #e2a43b;
+  --color-review: #a98cf2;
+  --color-safe: #4fc58b;
+  --color-keep: #8f96a2;
+
+  --color-danger: #f0717b;
+
+  /* Colour of drop shadows. */
+  --color-shadow: #000000;
+
+  /* Below this the session chips move under the project name; the fixed columns leave them too little room. */
+  --breakpoint-wide: 1240px;
+
+  --animate-spin-slow: spin 0.9s linear infinite;
+  --animate-attention: attention 2.2s ease-in-out infinite;
+
+  @keyframes attention {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 45%, transparent);
+    }
+    50% {
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 0%, transparent);
+    }
+  }
+}
+
+/* Lane colours of the branch graph: plain properties, not Tailwind colour utilities. */
+:root {
+  --lane-0: #60a5fa;
+  --lane-1: #34d399;
+  --lane-2: #fbbf24;
+  --lane-3: #f472b6;
+  --lane-4: #a78bfa;
+  --lane-5: #fb923c;
+  --lane-6: #22d3ee;
+  --lane-7: #a3e635;
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --color-bg: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-raised: #eceef2;
+  --color-hover: #e4e7ec;
+  --color-line: #dcdfe5;
+  --color-line-strong: #b9bfc9;
+
+  --color-fg: #1c2026;
+  --color-muted: #4a515c;
+  --color-faint: #5f6672;
+
+  --color-accent: #1259bd;
+  --color-accent-fg: #ffffff;
+
+  --color-pending: #855400;
+  --color-review: #6340cf;
+  --color-safe: #146c43;
+  --color-keep: #565d69;
+
+  --color-danger: #b8233a;
+
+  --color-shadow: #1c2026;
+
+  --lane-0: #2563eb;
+  --lane-1: #059669;
+  --lane-2: #b45309;
+  --lane-3: #db2777;
+  --lane-4: #7c3aed;
+  --lane-5: #c2410c;
+  --lane-6: #0e7490;
+  --lane-7: #4d7c0f;
+}
+
+@layer base {
+  html {
+    background: var(--color-bg);
+  }
+  body {
+    margin: 0;
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  #root {
+    height: 100vh;
+  }
+  button {
+    font: inherit;
+    color: inherit;
+    cursor: default;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+    border-radius: 3px;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  }
+  code,
+  kbd,
+  pre {
+    font-family: var(--font-mono);
+  }
+  h1,
+  h2,
+  h3 {
+    margin: 0;
+    font-weight: 600;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-line-strong);
+    border-radius: 5px;
+    border: 2px solid var(--color-bg);
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin-slow,
+  .animate-attention {
+    animation: none;
+  }
+}

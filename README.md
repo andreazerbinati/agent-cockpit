@@ -1,0 +1,67 @@
+# Agent Cockpit
+
+Agent Cockpit is a read-only macOS app. It shows every git repository under `~/dev` that has open Claude Code sessions, extra worktrees or unmerged branches, with the class of each branch and worktree. It is built with Electron, React and TypeScript.
+
+## Requirements
+
+- macOS.
+- Node 24.
+- `git`.
+- `glab`, optional. It is used only by "Fetch & merge requests", and must be authenticated for the GitLab host of your repositories.
+- Python, only for `npm run compare`, which also needs a script that is not in this repository (see Checks).
+
+## Run
+
+```sh
+npm install
+npm start          # builds and opens the app on real data
+npm run dev        # development mode (electron-vite)
+npm run dev:web    # the interface in a browser on port 5199, with invented data
+```
+
+`npm start` and `npm run dev` start Electron from a copy of `Electron.app` named Agent Cockpit, kept in `node_modules/.cache`, so the Dock and the menu bar show the app's name and icon. The copy is rebuilt when Electron or `build/icon.icns` changes.
+
+## Checks
+
+```sh
+npm test           # Vitest suite
+npm run typecheck  # node and web sides, no emit
+npm run lint       # ESLint
+npm run compare    # checks that the cockpit gives the same facts and classes as tidy.py
+```
+
+`npm run compare` runs `tidy.py`, the script of the author's own `tidy-up` skill that the class rules were ported from. The script is not part of this repository, so the command works only where that skill is installed.
+
+## What it reads and what it never does
+
+It reads:
+
+- local git repositories, with read-only git commands;
+- the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`.
+
+It runs `git fetch --prune` and reads merge requests through `glab` only when "Fetch & merge requests" is pressed.
+
+It never changes a working tree, branch, stash or session.
+
+From a commit selected in the lane graph, "Discuss in Claude" asks the Claude desktop app for a new Claude Code session about the branch of that commit, in the checkout of the branch and with a prompt ready to send. The cockpit only opens the link; what the session then does is outside it.
+
+## Layout
+
+- `src/shared`: the domain model and the IPC contract.
+- `src/main/scan/git`: discovery, local read, commit graph.
+- `src/main/scan/classify`: class rules, pure.
+- `src/main/scan/network`: merge requests through `glab`, saved per project.
+- `src/main/sessions`: session reader.
+- `src/main/cockpit`: builds the snapshot.
+- `src/main/ipc.ts`, `src/main/open.ts`.
+- `src/renderer`: views and the lane graph.
+
+## Terms
+
+The terms used in the code and in the interface are in [`GLOSSARY.md`](GLOSSARY.md).
+
+## License
+
+Copyright (C) 2026 Andrea Zerbinati.
+
+Agent Cockpit is free software: you can redistribute it and modify it under the terms of the GNU General Public License, version 3, as published by the Free Software Foundation. It is distributed without any warranty. The full text is in [`LICENSE`](LICENSE).

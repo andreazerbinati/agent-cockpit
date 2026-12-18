@@ -1,0 +1,21 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import { CHANNELS, type CockpitApi } from '@shared/ipc'
+import type { Snapshot } from '@shared/model'
+
+const api: CockpitApi = {
+  getSnapshot: () => ipcRenderer.invoke(CHANNELS.getSnapshot),
+  onSnapshot: (listener) => {
+    const handler = (_event: unknown, snapshot: Snapshot): void => listener(snapshot)
+    ipcRenderer.on(CHANNELS.snapshot, handler)
+    return () => ipcRenderer.removeListener(CHANNELS.snapshot, handler)
+  },
+  refreshLocal: (projectId) => ipcRenderer.invoke(CHANNELS.refreshLocal, projectId),
+  refreshNetwork: (projectId) => ipcRenderer.invoke(CHANNELS.refreshNetwork, projectId),
+  getGraph: (projectId) => ipcRenderer.invoke(CHANNELS.getGraph, projectId),
+  openSession: (sessionId) => ipcRenderer.invoke(CHANNELS.openSession, sessionId),
+  openPath: (path, target) => ipcRenderer.invoke(CHANNELS.openPath, path, target),
+  openMergeRequest: (url) => ipcRenderer.invoke(CHANNELS.openMergeRequest, url),
+  discussCommit: (projectId, hash, action) => ipcRenderer.invoke(CHANNELS.discussCommit, projectId, hash, action),
+}
+
+contextBridge.exposeInMainWorld('cockpit', api)

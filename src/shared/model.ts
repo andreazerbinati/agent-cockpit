@@ -1,0 +1,317 @@
+// The cockpit's domain model, shared by the main process, the preload script and the renderer.
+// Vocabulary follows GLOSSARY.md. Every timestamp is epoch milliseconds.
+// This file is the contract between slices: change it only by agreement with its owner.
+
+export type Millis = number
+
+// ---------------------------------------------------------------------------
+// Classes
+// ---------------------------------------------------------------------------
+
+/** `review` is the class the glossary calls "Needs a look"; `safe` is "Safe to clean". */
+export type ItemClass = 'pending' | 'safe' | 'review' | 'keep'
+
+/** The class of an item with the rule that decided it. `reason` is a stable kebab-case code. */
+export interface ClassVerdict {
+  class: ItemClass
+  reason: string
+  /** Values the reason refers to, e.g. `{ commits: 3 }` or `{ iid: 42, days: 71 }`. */
+  data?: Record<string, string | number>
+}
+
+// ---------------------------------------------------------------------------
+// Merge requests (read by the network refresh, saved, reused by every local read)
+// ---------------------------------------------------------------------------
+
+export type MergeRequestState = 'opened' | 'merged' | 'closed' | 'locked'
+
+export interface MergeRequest {
+  iid: number
+  state: MergeRequestState
+  title: string
+  sourceBranch: string
+  targetBranch: string
+  /** Head commit of the source branch as GitLab last saw it. */
+  sha: string | null
+  draft: boolean
+  hasConflicts: boolean
+  mergeStatus: string | null
+  mergedAt: Millis | null
+  updatedAt: Millis | null
+  webUrl: string
+}
+
+/** What one network refresh saved for one project. */
+export interface MergeRequestData {
+  readAt: Millis
+  /** True when some pages could not be read. */
+  partial: boolean
+  mergeRequests: MergeRequest[]
+}
+
+// ---------------------------------------------------------------------------
+// Local facts: what the local read returns, before classification
+// ---------------------------------------------------------------------------
+
+export type GitOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect'
+
+export interface TreeState {
+  /** False when `git status` failed; the counts are then 0. */
+  statusOk: boolean
+  /** Changed tracked files: staged, unstaged, deleted, conflicted. */
+  modified: number
+  untracked: number
+  ops: GitOperation[]
+  /** Newest mtime of the git dir's `index`, `HEAD` and `logs/HEAD`; 0 when unreadable. */
+  activityAt: Millis
+}
+
+export type WorktreeOrigin = 'claude-app' | 'claude' | 'cursor' | 'tmp' | 'other'
+
+/** A merge request whose source branch has the branch's name, with facts relative to the local tip. */
+export interface BranchMergeRequest extends MergeRequest {
+  /** Merged MRs only: the MR's `sha` equals the tip or has the tip as an ancestor. Null when unknown. */
+  tipCovered: boolean | null
+  /** Merged MRs only: commits on the tip that are not in the MR's `sha`. Null when unknown. */
+  commitsAfter: number | null
+}
+
+export interface BranchFacts {
+  name: string
+  sha: string
+  /** Short upstream name, e.g. `origin/feat-x`. */
+  upstream: string | null
+  /** The upstream was deleted on the remote. */
+  upstreamGone: boolean
+  /** Commits ahead of the upstream; 0 without an upstream. */
+  ahead: number
+  /** Committer date of the tip. */
+  tipDate: Millis
+  /** Path of the worktree (or main checkout) that has it checked out. */
+  worktreePath: string | null
+  checkedOutInMain: boolean
+  /** The name is a long-lived branch name (the list, the project default, or `release/*`). */
+  isLongLived: boolean
+  /** First long-lived remote branch that contains the tip, e.g. `origin/main`. */
+  mergedInto: string | null
+  /** Commits reachable from the tip and from no remote-tracking ref. */
+  localOnlyCommits: number | null
+  /** Time of the newest reflog entry of the branch. */
+  lastReflogAt: Millis | null
+  /** Every saved merge request whose source branch is this branch. Empty without merge request data. */
+  mergeRequests: BranchMergeRequest[]
+}
+
+export interface WorktreeFacts {
+  path: string
+  /** HEAD commit; null when the worktree is missing. */
+  sha: string | null
+  branch: string | null
+  detached: boolean
+  locked: boolean
+  /** Git still records it but the folder is gone or prunable. */
+  missing: boolean
+  origin: WorktreeOrigin
+  /** Null when missing. */
+  tree: TreeState | null
+  /** Detached HEAD only: commits reachable from HEAD and from no remote-tracking ref. */
+  localOnlyCommits: number | null
+}
+
+export interface StashFacts {
+  /** `stash@{n}`; changes when stashes are added or dropped. Identity is `sha`. */
+  ref: string
+  sha: string
+  date: Millis
+  /** Branch named in "WIP on X:" / "On X:". */
+  branch: string | null
+  message: string
+  branchExists: boolean | null
+}
+
+export interface MainCheckout {
+  path: string
+  branch: string | null
+  sha: string | null
+  tree: TreeState
+}
+
+export interface ProjectNote {
+  /** Stable kebab-case code, e.g. `fetch-failed`, `merge-requests-unavailable`, `read-failed`. */
+  code: string
+  detail?: string
+}
+
+/** Result of the local read of one project. */
+export interface ProjectFacts {
+  /** Absolute path of the main repository; the project's identity. */
+  path: string
+  name: string
+  origin: string | null
+  /** Short name of the default branch, e.g. `main`. */
+  defaultBranch: string | null
+  /** Long-lived remote branches that exist, e.g. `['origin/main', 'origin/develop']`. */
+  longLivedBranches: string[]
+  mainCheckout: MainCheckout
+  worktrees: WorktreeFacts[]
+  branches: BranchFacts[]
+  stashes: StashFacts[]
+  /** The saved merge request data this read used; null when there is none. */
+  mergeRequestData: { readAt: Millis; partial: boolean } | null
+  notes: ProjectNote[]
+  readAt: Millis
+}
+
+// ---------------------------------------------------------------------------
+// Classified project: facts plus verdicts
+// ---------------------------------------------------------------------------
+
+export interface Branch extends BranchFacts {
+  verdict: ClassVerdict
+  /** Glossary "Unmerged branch": not long-lived, tip in no long-lived branch, not covered by a merged MR. */
+  unmerged: boolean
+  /** The merge request shown for the branch: opened, else newest merged, else closed. */
+  mergeRequest: MergeRequest | null
+}
+
+export interface Worktree extends WorktreeFacts {
+  verdict: ClassVerdict
+  /** Detached HEAD with local-only commits; branch worktrees take it from their branch. */
+  unmerged: boolean
+}
+
+export interface Stash extends StashFacts {
+  verdict: ClassVerdict
+}
+
+export interface ClassifiedProject extends Omit<ProjectFacts, 'worktrees' | 'branches' | 'stashes'> {
+  worktrees: Worktree[]
+  branches: Branch[]
+  stashes: Stash[]
+}
+
+// ---------------------------------------------------------------------------
+// Sessions
+// ---------------------------------------------------------------------------
+
+/** Glossary "Session state". */
+export type SessionState = 'running' | 'waiting' | 'idle'
+
+export type SessionStateDetail = 'busy' | 'blocked' | 'review-ready' | 'awaiting-input' | null
+
+export interface SessionMergeRequest {
+  url: string
+  number: number | null
+}
+
+/** An open session as the session reader returns it. Never log `title`. */
+export interface OpenSession {
+  /** Desktop id (`local_<uuid>`), or `cli_<uuid>` for a session with no desktop record. */
+  id: string
+  cliSessionId: string | null
+  source: 'desktop' | 'cli'
+  title: string
+  cwd: string
+  /** Worktree the session entered, when the store says so. */
+  worktreePath: string | null
+  branch: string | null
+  state: SessionState
+  stateDetail: SessionStateDetail
+  /** A process is running for the session. */
+  live: boolean
+  lastActivityAt: Millis
+  mergeRequests: SessionMergeRequest[]
+}
+
+export interface SessionsRead {
+  sessions: OpenSession[]
+  readAt: Millis
+  /** False when the desktop app's store was not found. */
+  storeFound: boolean
+  /** Stable codes for format problems, e.g. `unknown-record-shape`. Never conversation text. */
+  warnings: string[]
+}
+
+/** A session joined to the project and checkout its working directory is in. */
+export interface SessionView extends OpenSession {
+  projectId: string | null
+  /** Path of the worktree or main checkout that contains `cwd`. */
+  checkoutPath: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot: what the renderer shows
+// ---------------------------------------------------------------------------
+
+export interface Project extends ClassifiedProject {
+  /** Same as `path`. */
+  id: string
+  /** Glossary "Active project". */
+  active: boolean
+  /** Ids of the open sessions whose working directory is inside the project. */
+  sessionIds: string[]
+  local: { state: 'idle' | 'reading' | 'failed'; error: string | null }
+  network: {
+    state: 'idle' | 'refreshing'
+    /** Last successful `git fetch --prune` asked through the cockpit. */
+    fetchedAt: Millis | null
+    fetchError: string | null
+    mergeRequestsError: string | null
+  }
+}
+
+export interface Snapshot {
+  projects: Project[]
+  sessions: SessionView[]
+  generatedAt: Millis
+  /** A local read of the whole perimeter is running. */
+  reading: boolean
+  /** True when the snapshot comes from the copy saved at the previous run. */
+  fromDisk: boolean
+  perimeter: { root: string; maxDepth: number }
+  tools: { git: string | null; glab: string | null }
+  sessionsRead: { readAt: Millis | null; storeFound: boolean; warnings: string[] }
+}
+
+// ---------------------------------------------------------------------------
+// Lane graph of one project
+// ---------------------------------------------------------------------------
+
+export interface GraphCommit {
+  hash: string
+  /** Parent hashes; a parent may be outside the set when it is a boundary's ancestor. */
+  parents: string[]
+  /** Ref names decorating the commit, e.g. `feat-x`, `origin/main`, `HEAD`. */
+  refs: string[]
+  authorName: string
+  authorDate: Millis
+  committerDate: Millis
+  subject: string
+  /** A fork point on a long-lived branch, drawn but not part of the unmerged work. */
+  boundary: boolean
+  /**
+   * Boundary commits only: the long-lived remote branches that contain the commit,
+   * in the order of `ProjectGraph.longLived`. Absent on other commits.
+   */
+  longLivedIn?: string[]
+}
+
+export interface GraphTip {
+  /** Branch name, or the worktree path for a detached HEAD. */
+  label: string
+  kind: 'branch' | 'detached-worktree'
+  sha: string
+  class: ItemClass
+}
+
+export interface ProjectGraph {
+  projectId: string
+  /** Topological order, children before parents, boundary commits included. */
+  commits: GraphCommit[]
+  tips: GraphTip[]
+  /** Long-lived remote branches the set is bounded by, with their tips. */
+  longLived: { name: string; sha: string }[]
+  /** True when the commit list was cut at the limit. */
+  truncated: boolean
+  readAt: Millis
+}

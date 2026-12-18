@@ -1,0 +1,349 @@
+import { execFile } from 'node:child_process'
+import { access, constants, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+
+/** Folders searched for the `git` and `glab` binaries, in order. Nothing else is consulted. */
+export const TOOL_FOLDERS: readonly string[] = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
+
+export async function findTool(name: 'git' | 'glab'): Promise<string | null> {
+  for (const folder of TOOL_FOLDERS) {
+    const candidate = join(folder, name)
+    try {
+      const info = await stat(candidate)
+      if (!info.isFile()) continue
+      await access(candidate, constants.X_OK)
+      return candidate
+    } catch {
+      // not here, try the next folder
+    }
+  }
+  return null
+}
+
+export interface GitResult {
+  /** Exit code of the process; 124 on timeout, 127 when it could not be started. */
+  code: number
+  stdout: string
+  stderr: string
+}
+
+export interface ReadOptions {
+  timeoutMs?: number
+}
+
+export interface Git {
+  /**
+   * Runs `git <hardening options> -C <repoPath> <args>`. Rejects (without starting a process) when
+   * the arguments are not a read-only subcommand of the allowlist. A git failure is a result with a
+   * non-zero code, never a rejection.
+   */
+  read(repoPath: string, args: readonly string[], options?: ReadOptions): Promise<GitResult>
+  /**
+   * The only writing operation: fetches `refs/heads/*` of `origin` into `refs/remotes/origin/*`
+   * and prunes the ones that are gone. Nothing else is written: no local branch, no tag, no
+   * `FETCH_HEAD`, no garbage collection.
+   */
+  fetchPrune(repoPath: string): Promise<GitResult>
+}
+
+/** What the readers of facts and graphs need: they cannot reach `fetchPrune`. */
+export type GitReader = Pick<Git, 'read'>
+
+export interface CreateGitOptions {
+  /** Environment the process inherits; defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv
+  /** Default timeout of `read`. */
+  timeoutMs?: number
+  /** Processes allowed to run at the same time. */
+  maxConcurrent?: number
+}
+
+export class GitNotAllowedError extends Error {
+  constructor(reason: string, args: readonly string[]) {
+    super(`git ${args.join(' ')}: ${reason}`)
+    this.name = 'GitNotAllowedError'
+  }
+}
+
+/** Subcommands that are read-only only with one verb: the verb must be the second argument. */
+export const ALLOWED_VERBS: Readonly<Record<string, string>> = {
+  worktree: 'list',
+  stash: 'list',
+  reflog: 'show',
+  remote: 'get-url'
+}
+
+// ---------------------------------------------------------------- option level allowlist
+
+const HEX_ID = /^[0-9a-f]{4,64}$/i
+/** `refs/` followed by name characters git accepts: no control, space, `~^:?*[\`; `..` and `@{` are checked apart. */
+// eslint-disable-next-line no-control-regex
+const REF_UNDER_REFS = /^refs\/[^\x00-\x20\x7f~^:?*[\\]+$/
+const MAX_FORMAT_LENGTH = 2000
+
+const isHexId = (value: string): boolean => HEX_ID.test(value)
+const isRefUnderRefs = (value: string): boolean =>
+  REF_UNDER_REFS.test(value) && !value.includes('..') && !value.includes('@{') && !value.endsWith('/') && !value.endsWith('.lock')
+
+/** `HEAD` or a ref under `refs/`. */
+const isHeadOrRef = (value: string): boolean => value === 'HEAD' || isRefUnderRefs(value)
+
+/** Something a revision argument may name: `HEAD`, a hex object id or a ref under `refs/`. */
+const isRevision = (value: string): boolean => value === 'HEAD' || isHexId(value) || isRefUnderRefs(value)
+
+/** `^<hex>` or `<hex>..<hex>`, the exclusion and range forms of the callers. */
+const isExclusionOrRange = (value: string): boolean => {
+  if (value.startsWith('^')) return isHexId(value.slice(1))
+  const parts = value.split('..')
+  return parts.length === 2 && isHexId(parts[0] ?? '') && isHexId(parts[1] ?? '')
+}
+
+/**
+ * A `--format=` value is a template, not a program, except for the placeholders that verify a
+ * signature: `%G…` of `log` and `%(signature…)` of `for-each-ref` run `gpg.program`.
+ */
+export function isSafeFormat(format: string): boolean {
+  if (format === '' || format.length > MAX_FORMAT_LENGTH) return false
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f]/.test(format)) return false
+  if (format.includes('%G') || format.includes('%(signature') || format.includes('%(gpg')) return false
+  return true
+}
+
+interface Rule {
+  /** Flags accepted as exact arguments. */
+  flags: readonly string[]
+  /** Valued options: tested against the whole argument. */
+  patterns?: readonly RegExp[]
+  /** Accepts `--format=<template>` with a safe template. */
+  format?: boolean
+  /** Accepts `--merged=`, `--no-merged=` and `--contains=` with a revision. */
+  revisionOptions?: boolean
+  /** Positional arguments the subcommand accepts. */
+  positional?: (value: string) => boolean
+  /** Accepts the literal `--` as the last argument. */
+  separator?: boolean
+}
+
+const COUNT_OPTION = /^-\d+$/
+const MAX_COUNT_OPTIONS: readonly RegExp[] = [/^-n\d+$/, /^--max-count=\d+$/]
+const REVISION_OPTION = /^--(merged|no-merged|contains)=(.+)$/s
+
+/** What each subcommand accepts after its verb, derived from the callers in `facts.ts` and `graph.ts`. */
+const RULES: Readonly<Record<string, Rule>> = {
+  'symbolic-ref': { flags: ['--short', '-q', '--quiet'], positional: isHeadOrRef },
+  'for-each-ref': { flags: [], format: true, revisionOptions: true, positional: isRefUnderRefs },
+  worktree: { flags: ['--porcelain'] },
+  status: { flags: ['--porcelain'] },
+  'rev-parse': { flags: ['--absolute-git-dir'] },
+  'rev-list': {
+    flags: ['--count', '--not', '--remotes'],
+    positional: (v) => isRevision(v) || isExclusionOrRange(v)
+  },
+  'merge-base': { flags: ['--is-ancestor'], positional: isRevision },
+  reflog: { flags: [], patterns: [COUNT_OPTION], format: true, positional: isHeadOrRef },
+  stash: { flags: [], format: true },
+  remote: { flags: [], positional: (v) => v === 'origin' },
+  log: {
+    flags: ['--topo-order', '--boundary', '-z', '--no-show-signature'],
+    patterns: MAX_COUNT_OPTIONS,
+    format: true,
+    positional: (v) => isRevision(v) || isExclusionOrRange(v),
+    separator: true
+  }
+}
+
+/** Subcommands `read` accepts. Verb-restricted ones are in `ALLOWED_VERBS`. */
+export const ALLOWED_SUBCOMMANDS: readonly string[] = Object.keys(RULES)
+
+function isAllowedOption(rule: Rule, arg: string): boolean {
+  if (rule.flags.includes(arg)) return true
+  if (rule.patterns?.some((pattern) => pattern.test(arg))) return true
+  if (rule.format && arg.startsWith('--format=')) return isSafeFormat(arg.slice('--format='.length))
+  if (rule.revisionOptions) {
+    const match = REVISION_OPTION.exec(arg)
+    if (match) return isRevision(match[2] ?? '')
+  }
+  return false
+}
+
+/** Throws `GitNotAllowedError` unless `args` (what follows `git`) is an allowed read-only call. */
+export function assertReadAllowed(args: readonly string[]): void {
+  const subcommand = args[0]
+  if (subcommand === undefined) throw new GitNotAllowedError('no subcommand', args)
+  const rule = Object.hasOwn(RULES, subcommand) ? RULES[subcommand] : undefined
+  if (rule === undefined) {
+    throw new GitNotAllowedError(`subcommand "${subcommand}" is not in the read-only allowlist`, args)
+  }
+  const verb = ALLOWED_VERBS[subcommand]
+  if (verb !== undefined && args[1] !== verb) {
+    throw new GitNotAllowedError(`"${subcommand}" is allowed only with the verb "${verb}"`, args)
+  }
+  if (args.some((a) => typeof a !== 'string' || a === '')) {
+    throw new GitNotAllowedError('empty or non-text argument', args)
+  }
+  if (args.some((a) => a === '--output' || a.startsWith('--output='))) {
+    throw new GitNotAllowedError('--output writes a file', args)
+  }
+
+  const rest = args.slice(verb === undefined ? 1 : 2)
+  let positionals = 0
+  rest.forEach((arg, index) => {
+    if (arg === '--') {
+      if (!rule.separator || index !== rest.length - 1) {
+        throw new GitNotAllowedError('"--" is not accepted here', args)
+      }
+    } else if (arg.startsWith('-')) {
+      if (!isAllowedOption(rule, arg)) throw new GitNotAllowedError(`option "${arg.slice(0, 40)}" is not allowed`, args)
+    } else {
+      positionals += 1
+      if (rule.positional === undefined || !rule.positional(arg)) {
+        throw new GitNotAllowedError(`argument "${arg.slice(0, 40)}" is not an allowed ref or object id`, args)
+      }
+    }
+  })
+  if (subcommand === 'symbolic-ref' && positionals !== 1) {
+    throw new GitNotAllowedError('symbolic-ref accepts exactly one ref name', args)
+  }
+  if (subcommand === 'remote' && positionals !== 1) {
+    throw new GitNotAllowedError('remote get-url accepts exactly one remote name', args)
+  }
+}
+
+const DEFAULT_TIMEOUT_MS = 60_000
+const FETCH_TIMEOUT_MS = 90_000
+const MAX_BUFFER = 256 * 1024 * 1024
+const DEFAULT_MAX_CONCURRENT = 16
+
+/**
+ * Options put before the subcommand of every call, so that the configuration of the repository
+ * being read cannot make git start a program: no file system monitor (a script, or a daemon with
+ * `true`), no hooks, no pager, no external diff, no `ext::` transport, no signature verification.
+ */
+export const HARDENING_OPTIONS: readonly string[] = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'core.pager=cat',
+  '-c',
+  'diff.external=',
+  '-c',
+  'protocol.ext.allow=never',
+  '-c',
+  'log.showSignature=false'
+]
+
+/**
+ * `fetch` of `origin` that writes remote-tracking refs only, whatever the repository configures.
+ * Every flag exists on git 2.43 (`git fetch -h`).
+ */
+export const FETCH_PRUNE_ARGS: readonly string[] = [
+  'fetch',
+  '--prune',
+  '--quiet',
+  '--no-auto-gc',
+  '--no-auto-maintenance',
+  '--no-tags',
+  '--no-write-fetch-head',
+  '--no-recurse-submodules',
+  // Only the refspec below: without this, `remote.*.fetch` of the repository still updates refs
+  // opportunistically, local branches included.
+  '--refmap=',
+  // The default program, so that `remote.origin.uploadpack` cannot name another one.
+  '--upload-pack=git-upload-pack',
+  'origin',
+  '+refs/heads/*:refs/remotes/origin/*'
+]
+
+/**
+ * The environment of `tidy.py`. `GIT_*` variables of the parent are dropped, so that a shell
+ * exporting `GIT_DIR` or `GIT_CONFIG_*` cannot redirect the reads; only `GIT_SSH_COMMAND` is kept
+ * when the parent sets one.
+ */
+export function gitEnvironment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const inherited: NodeJS.ProcessEnv = {}
+  for (const [name, value] of Object.entries(base)) {
+    if (!name.toUpperCase().startsWith('GIT_')) inherited[name] = value
+  }
+  return {
+    ...inherited,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_SSH_COMMAND: base['GIT_SSH_COMMAND'] ?? 'ssh -o BatchMode=yes',
+    LC_ALL: 'C',
+    NO_COLOR: '1'
+  }
+}
+
+/** The one place that starts git. */
+function spawnGit(
+  binaryPath: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number
+): Promise<GitResult> {
+  return new Promise((resolve) => {
+    const child = execFile(
+      binaryPath,
+      [...args],
+      { env, timeout: timeoutMs, maxBuffer: MAX_BUFFER, encoding: 'utf8', windowsHide: true },
+      (error, stdout, stderr) => {
+        if (!error) {
+          resolve({ code: 0, stdout, stderr })
+          return
+        }
+        if (typeof error.code === 'number') {
+          resolve({ code: error.code, stdout, stderr })
+        } else if (error.killed) {
+          resolve({ code: 124, stdout, stderr: 'timeout' })
+        } else {
+          resolve({ code: 127, stdout, stderr: error.message })
+        }
+      }
+    )
+    child.stdin?.end()
+  })
+}
+
+function createLimiter(max: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let running = 0
+  const waiting: (() => void)[] = []
+  const release = (): void => {
+    running -= 1
+    waiting.shift()?.()
+  }
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (running >= max) await new Promise<void>((go) => waiting.push(go))
+    running += 1
+    try {
+      return await task()
+    } finally {
+      release()
+    }
+  }
+}
+
+export function createGit(binaryPath: string, options: CreateGitOptions = {}): Git {
+  const env = gitEnvironment(options.env ?? process.env)
+  const defaultTimeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const limit = createLimiter(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT)
+
+  return {
+    read(repoPath, args, readOptions) {
+      try {
+        assertReadAllowed(args)
+      } catch (error) {
+        return Promise.reject(error)
+      }
+      const timeout = readOptions?.timeoutMs ?? defaultTimeout
+      return limit(() => spawnGit(binaryPath, [...HARDENING_OPTIONS, '-C', repoPath, ...args], env, timeout))
+    },
+    fetchPrune(repoPath) {
+      return limit(() =>
+        spawnGit(binaryPath, [...HARDENING_OPTIONS, '-C', repoPath, ...FETCH_PRUNE_ARGS], env, FETCH_TIMEOUT_MS)
+      )
+    }
+  }
+}

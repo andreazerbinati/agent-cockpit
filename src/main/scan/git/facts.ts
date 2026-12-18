@@ -1,0 +1,413 @@
+import { access, stat } from 'node:fs/promises'
+import { basename, join, sep } from 'node:path'
+import type {
+  BranchFacts,
+  BranchMergeRequest,
+  GitOperation,
+  MainCheckout,
+  Millis,
+  MergeRequest,
+  MergeRequestData,
+  ProjectFacts,
+  StashFacts,
+  TreeState,
+  WorktreeFacts,
+  WorktreeOrigin
+} from '@shared/model'
+import { mapLimit } from './concurrency'
+import type { GitReader, GitResult } from './runner'
+
+/** The long-lived branch names of `tidy.py`. */
+export const LONG_LIVED_NAMES: ReadonlySet<string> = new Set([
+  'main',
+  'master',
+  'dev',
+  'develop',
+  'development',
+  'lab',
+  'staging',
+  'stage',
+  'production',
+  'prod',
+  'release'
+])
+
+const RELEASE_PREFIX = 'release/'
+const BRANCH_CONCURRENCY = 8
+const APP_POOL = /^[a-z]+-[a-z]+-[0-9a-f]{6}$/
+const OPS: readonly (readonly [string, GitOperation])[] = [
+  ['MERGE_HEAD', 'merge'],
+  ['rebase-merge', 'rebase'],
+  ['rebase-apply', 'rebase'],
+  ['CHERRY_PICK_HEAD', 'cherry-pick'],
+  ['REVERT_HEAD', 'revert'],
+  ['BISECT_LOG', 'bisect']
+]
+const TMP_PREFIXES = ['/tmp/', '/private/tmp/', '/var/folders/', '/private/var/folders/']
+const MAX_STASH_MESSAGE = 120
+const FULL_OR_ABBREVIATED_SHA = /^[0-9a-f]{4,64}$/i
+
+// ---------------------------------------------------------------- small helpers
+
+/** Python's `.strip("\n")`, which is what `tidy.py` applies to every git output. */
+function stripNewlines(text: string): string {
+  return text.replace(/^\n+/, '').replace(/\n+$/, '')
+}
+
+interface Out {
+  ok: boolean
+  text: string
+}
+
+async function run(git: GitReader, repo: string, args: string[]): Promise<Out> {
+  const result: GitResult = await git.read(repo, args)
+  return { ok: result.code === 0, text: stripNewlines(result.stdout) }
+}
+
+function count(out: Out): number | null {
+  return out.ok && /^\d+$/.test(out.text) ? Number(out.text) : null
+}
+
+function lines(text: string): string[] {
+  return text.split(/\r?\n/).filter((l) => l !== '')
+}
+
+/**
+ * The remote URL without credentials: the userinfo of a `scheme://user:secret@host/path` URL is
+ * removed (`http(s)`, `ssh`, any URL with `://`). `git@host:path` is kept: `git` is not a secret.
+ */
+export function stripUserinfo(url: string): string {
+  const match = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/s.exec(url)
+  if (match === null) return url
+  const authority = match[2] ?? ''
+  const at = authority.lastIndexOf('@')
+  return at === -1 ? url : `${match[1] ?? ''}${authority.slice(at + 1)}${match[3] ?? ''}`
+}
+
+export function worktreeOrigin(path: string): WorktreeOrigin {
+  const parts = path.split(sep)
+  if (parts.includes('.claude') && parts.includes('worktrees')) {
+    return APP_POOL.test(basename(path)) ? 'claude-app' : 'claude'
+  }
+  if (parts.includes('.cursor')) return 'cursor'
+  if (TMP_PREFIXES.some((p) => path.startsWith(p))) return 'tmp'
+  return 'other'
+}
+
+export function isLongLivedName(name: string, defaultBranch: string | null): boolean {
+  return LONG_LIVED_NAMES.has(name) || name === defaultBranch || name.startsWith(RELEASE_PREFIX)
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+// ---------------------------------------------------------------- tree state
+
+export async function readTreeState(git: GitReader, path: string): Promise<TreeState> {
+  const [status, gitDir] = await Promise.all([
+    run(git, path, ['status', '--porcelain']),
+    run(git, path, ['rev-parse', '--absolute-git-dir'])
+  ])
+  const statusLines = lines(status.text)
+  const ops: GitOperation[] = []
+  let activityAt = 0
+  if (gitDir.ok) {
+    const found = new Set<GitOperation>()
+    await Promise.all(
+      OPS.map(async ([file, op]) => {
+        if (await exists(join(gitDir.text, file))) found.add(op)
+      })
+    )
+    ops.push(...[...found].sort())
+    const times = await Promise.all(
+      ['index', 'HEAD', join('logs', 'HEAD')].map((f) =>
+        stat(join(gitDir.text, f)).then(
+          (s) => Math.floor(s.mtimeMs),
+          () => 0
+        )
+      )
+    )
+    activityAt = Math.max(0, ...times)
+  }
+  return {
+    statusOk: status.ok,
+    modified: status.ok ? statusLines.filter((l) => !l.startsWith('??') && !l.startsWith('!!')).length : 0,
+    untracked: status.ok ? statusLines.filter((l) => l.startsWith('??')).length : 0,
+    ops,
+    activityAt
+  }
+}
+
+// ---------------------------------------------------------------- worktree list
+
+interface ListedWorktree {
+  path: string
+  head: string | null
+  branch: string | null
+  detached: boolean
+  locked: boolean
+  prunable: boolean
+}
+
+export function parseWorktreeList(text: string): ListedWorktree[] {
+  const trees: ListedWorktree[] = []
+  let current: ListedWorktree | null = null
+  for (const line of [...text.split('\n'), '']) {
+    if (line === '') {
+      if (current) trees.push(current)
+      current = null
+      continue
+    }
+    const space = line.indexOf(' ')
+    const key = space === -1 ? line : line.slice(0, space)
+    const value = space === -1 ? '' : line.slice(space + 1)
+    if (key === 'worktree') {
+      current = { path: value, head: null, branch: null, detached: false, locked: false, prunable: false }
+    } else if (current === null) {
+      continue
+    } else if (key === 'HEAD') {
+      current.head = value
+    } else if (key === 'branch') {
+      current.branch = value.replace('refs/heads/', '')
+    } else if (key === 'detached' || key === 'locked' || key === 'prunable') {
+      current[key] = true
+    }
+  }
+  return trees
+}
+
+// ---------------------------------------------------------------- merge requests
+
+async function branchMergeRequests(
+  git: GitReader,
+  repo: string,
+  branch: string,
+  tip: string,
+  all: readonly MergeRequest[]
+): Promise<BranchMergeRequest[]> {
+  const mine = all.filter((m) => m.sourceBranch === branch)
+  return Promise.all(
+    mine.map(async (m): Promise<BranchMergeRequest> => {
+      if (m.state !== 'merged' || m.sha === null) return { ...m, tipCovered: null, commitsAfter: null }
+      const sha = m.sha
+      if (sha === tip) return { ...m, tipCovered: true, commitsAfter: 0 }
+      if (!FULL_OR_ABBREVIATED_SHA.test(sha)) return { ...m, tipCovered: false, commitsAfter: null }
+      const ancestor = await git.read(repo, ['merge-base', '--is-ancestor', tip, sha])
+      // 0: the tip is in the MR's sha; 1: it is not; anything else: the sha is not in this repository.
+      if (ancestor.code === 0) return { ...m, tipCovered: true, commitsAfter: 0 }
+      if (ancestor.code !== 1) return { ...m, tipCovered: false, commitsAfter: null }
+      const after = count(await run(git, repo, ['rev-list', '--count', `${sha}..${tip}`]))
+      return { ...m, tipCovered: false, commitsAfter: after }
+    })
+  )
+}
+
+// ---------------------------------------------------------------- the read
+
+const BRANCH_FORMAT = [
+  '%(refname:lstrip=2)',
+  '%(objectname)',
+  '%(upstream:short)',
+  '%(upstream:track)',
+  '%(committerdate:unix)',
+  '%(worktreepath)'
+].join('%00')
+
+const STASH_FORMAT = '%gd%x00%H%x00%ct%x00%gs'
+
+function emptyTree(): TreeState {
+  return { statusOk: false, modified: 0, untracked: 0, ops: [], activityAt: 0 }
+}
+
+/**
+ * Reads the local facts of one project, as `scan_repo` of `tidy.py` does without fetch, merge
+ * requests, sizes, workflows or ignored paths. Never throws: a failing call degrades the facts and
+ * adds a note.
+ */
+export async function readProjectFacts(
+  git: GitReader,
+  projectPath: string,
+  mergeRequests: MergeRequestData | null,
+  now: Millis
+): Promise<ProjectFacts> {
+  try {
+    return await readFacts(git, projectPath, mergeRequests, now)
+  } catch (error) {
+    return {
+      path: projectPath,
+      name: basename(projectPath),
+      origin: null,
+      defaultBranch: null,
+      longLivedBranches: [],
+      mainCheckout: { path: projectPath, branch: null, sha: null, tree: emptyTree() },
+      worktrees: [],
+      branches: [],
+      stashes: [],
+      mergeRequestData: mergeRequests ? { readAt: mergeRequests.readAt, partial: mergeRequests.partial } : null,
+      notes: [{ code: 'read-failed', detail: error instanceof Error ? error.message : String(error) }],
+      readAt: now
+    }
+  }
+}
+
+async function readFacts(
+  git: GitReader,
+  repo: string,
+  mergeRequestData: MergeRequestData | null,
+  now: Millis
+): Promise<ProjectFacts> {
+  const failures: string[] = []
+
+  const [originOut, headOut, remotesOut, worktreeOut] = await Promise.all([
+    run(git, repo, ['remote', 'get-url', 'origin']),
+    run(git, repo, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']),
+    run(git, repo, ['for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin']),
+    run(git, repo, ['worktree', 'list', '--porcelain'])
+  ])
+  const origin = originOut.ok ? stripUserinfo(originOut.text) : null
+
+  // default branch and the remote long-lived branches used as merge targets
+  const remoteNames = new Set(
+    lines(remotesOut.text)
+      .filter((x) => x.includes('/'))
+      .map((x) => x.slice(x.indexOf('/') + 1))
+  )
+  let defaultBranch: string | null = headOut.ok && headOut.text.includes('/') ? headOut.text.slice(headOut.text.indexOf('/') + 1) : null
+  if (!defaultBranch) defaultBranch = ['main', 'master', 'develop'].find((n) => remoteNames.has(n)) ?? null
+  const longLivedBranches = [...remoteNames]
+    .filter((n) => isLongLivedName(n, defaultBranch))
+    .sort()
+    .map((n) => `origin/${n}`)
+
+  // worktrees: the first listed one is the main checkout
+  const trees = parseWorktreeList(worktreeOut.text)
+  const mainTree = trees[0] ?? { path: repo, head: null, branch: null }
+  if (!worktreeOut.ok) failures.push('worktree list')
+
+  // branches
+  const mergedByTrunk = await Promise.all(
+    longLivedBranches.map((trunk) =>
+      run(git, repo, ['for-each-ref', `--merged=refs/remotes/${trunk}`, '--format=%(refname:short)', 'refs/heads'])
+    )
+  )
+  const mergedInto = new Map<string, string>()
+  longLivedBranches.forEach((trunk, i) => {
+    for (const name of lines(mergedByTrunk[i]?.text ?? '')) if (!mergedInto.has(name)) mergedInto.set(name, trunk)
+  })
+
+  const branchesOut = await run(git, repo, ['for-each-ref', `--format=${BRANCH_FORMAT}`, 'refs/heads'])
+  if (!branchesOut.ok) failures.push('for-each-ref refs/heads')
+  const mrs = mergeRequestData?.mergeRequests ?? []
+  const rawBranches = lines(branchesOut.text)
+    .map((line) => line.split('\0'))
+    .filter((f) => f.length >= 6)
+
+  const branches = await mapLimit(rawBranches, BRANCH_CONCURRENCY, async (f): Promise<BranchFacts> => {
+    const name = f[0] ?? ''
+    const sha = f[1] ?? ''
+    const upstream = f[2] || null
+    const track = f[3] ?? ''
+    const ahead = /ahead (\d+)/.exec(track)
+    const merged = mergedInto.get(name) ?? null
+    const [unique, lastReflog, branchMrs] = await Promise.all([
+      run(git, repo, ['rev-list', '--count', sha, '--not', '--remotes']),
+      merged !== null && upstream === null
+        ? run(git, repo, ['reflog', 'show', '-1', '--format=%ct', `refs/heads/${name}`])
+        : Promise.resolve(null),
+      branchMergeRequests(git, repo, name, sha, mrs)
+    ])
+    return {
+      name,
+      sha,
+      upstream,
+      upstreamGone: track.includes('gone'),
+      ahead: ahead ? Number(ahead[1]) : 0,
+      tipDate: Number(f[4] || 0) * 1000,
+      worktreePath: f[5] || null,
+      checkedOutInMain: mainTree.branch === name,
+      isLongLived: isLongLivedName(name, defaultBranch),
+      mergedInto: merged,
+      localOnlyCommits: count(unique),
+      lastReflogAt: lastReflog && lastReflog.ok && /^\d+$/.test(lastReflog.text) ? Number(lastReflog.text) * 1000 : null,
+      mergeRequests: branchMrs
+    }
+  })
+
+  // main checkout and linked worktrees
+  const mainCheckout: MainCheckout = {
+    path: repo,
+    branch: mainTree.branch,
+    sha: mainTree.head,
+    tree: await readTreeState(git, repo)
+  }
+  const worktrees = await mapLimit(trees.slice(1), BRANCH_CONCURRENCY, async (t): Promise<WorktreeFacts> => {
+    const base = {
+      path: t.path,
+      branch: t.branch,
+      detached: t.detached,
+      locked: t.locked,
+      origin: worktreeOrigin(t.path)
+    }
+    if (t.prunable || !(await isDirectory(t.path))) {
+      return { ...base, sha: null, missing: true, tree: null, localOnlyCommits: null }
+    }
+    // tidy.py takes the detached path, and counts, also for a worktree whose branch was not listed.
+    const branchListed = t.branch !== null && branches.some((b) => b.name === t.branch)
+    const [tree, localOnly] = await Promise.all([
+      readTreeState(git, t.path),
+      t.detached || !branchListed
+        ? run(git, t.path, ['rev-list', '--count', 'HEAD', '--not', '--remotes'])
+        : Promise.resolve(null)
+    ])
+    return { ...base, sha: t.head, missing: false, tree, localOnlyCommits: localOnly ? count(localOnly) : null }
+  })
+
+  // stashes
+  const stashOut = await run(git, repo, ['stash', 'list', `--format=${STASH_FORMAT}`])
+  const branchNames = new Set(branches.map((b) => b.name))
+  const stashes: StashFacts[] = []
+  for (const line of lines(stashOut.text)) {
+    const f = line.split('\0')
+    if (f.length < 4) continue
+    const subject = f.slice(3).join('\0')
+    const m = /^(?:WIP on|On) ([^:]+):\s*(.*)/.exec(subject)
+    const base = m ? (m[1] ?? null) : null
+    stashes.push({
+      ref: f[0] ?? '',
+      sha: f[1] ?? '',
+      date: Number(f[2] || 0) * 1000,
+      branch: base,
+      message: [...(m ? (m[2] ?? '') : subject)].slice(0, MAX_STASH_MESSAGE).join(''),
+      branchExists: base ? branchNames.has(base) : null
+    })
+  }
+
+  return {
+    path: repo,
+    name: basename(repo),
+    origin,
+    defaultBranch,
+    longLivedBranches,
+    mainCheckout,
+    worktrees,
+    branches,
+    stashes,
+    mergeRequestData: mergeRequestData ? { readAt: mergeRequestData.readAt, partial: mergeRequestData.partial } : null,
+    notes: failures.length ? [{ code: 'read-failed', detail: `git failed: ${failures.join(', ')}` }] : [],
+    readAt: now
+  }
+}

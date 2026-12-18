@@ -1,0 +1,58 @@
+import { classifyProject } from '../scan/classify'
+import { createGit, discoverProjects, readProjectFacts, readProjectGraph } from '../scan/git'
+import { createGlab, createMergeRequestStore, readMergeRequests } from '../scan/network'
+import { createSessionReader } from '../sessions'
+import type { Snapshot } from '@shared/model'
+import { createCockpit, systemTimers, type Cockpit, type GitReaders, type GlabReader } from './cockpit'
+import { createSnapshotStore } from './snapshot-store'
+import { join } from 'node:path'
+
+export interface DefaultCockpitOptions {
+  /** Absolute paths found by `findTool`; null when the tool is not installed. */
+  gitPath: string | null
+  glabPath: string | null
+  /** Perimeter root, already expanded. */
+  root: string
+  maxDepth: number
+  /** Where `merge-requests/` and `snapshot.json` live. */
+  storeDirectory: string
+  emit(snapshot: Snapshot): void
+}
+
+/** The service wired to the real readers, the real clock and the real timers. */
+export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
+  let git: GitReaders | null = null
+  if (options.gitPath !== null) {
+    const runner = createGit(options.gitPath)
+    git = {
+      path: options.gitPath,
+      discover: (root, { maxDepth }) => discoverProjects(root, { maxDepth }),
+      readFacts: (path, mergeRequests, now) => readProjectFacts(runner, path, mergeRequests, now),
+      readGraph: (project, now) => readProjectGraph(runner, project, now),
+      fetchPrune: (path) => runner.fetchPrune(path)
+    }
+  }
+
+  let glab: GlabReader | null = null
+  if (options.glabPath !== null) {
+    const runner = createGlab(options.glabPath)
+    glab = {
+      path: options.glabPath,
+      readMergeRequests: (originUrl, now) => readMergeRequests(runner, originUrl, now)
+    }
+  }
+
+  return createCockpit({
+    root: options.root,
+    maxDepth: options.maxDepth,
+    git,
+    glab,
+    classify: (facts, now) => classifyProject(facts, now),
+    sessionReader: createSessionReader(),
+    mergeRequestStore: createMergeRequestStore(join(options.storeDirectory, 'merge-requests')),
+    snapshotStore: createSnapshotStore(join(options.storeDirectory, 'snapshot.json')),
+    now: () => Date.now(),
+    timers: systemTimers,
+    emit: options.emit
+  })
+}

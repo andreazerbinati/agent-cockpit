@@ -1,0 +1,568 @@
+import type {
+  ClassifiedProject,
+  Millis,
+  MergeRequestData,
+  OpenSession,
+  Project,
+  ProjectFacts,
+  ProjectGraph,
+  SessionView,
+  SessionsRead,
+  Snapshot
+} from '@shared/model'
+import { mapLimit } from '../scan/git/concurrency'
+import { checkoutsOf, isActiveProject, placeSession, type Checkout } from './session-join'
+import type { SnapshotStore } from './snapshot-store'
+
+export const LOCAL_CONCURRENCY = 6
+export const NETWORK_CONCURRENCY = 4
+export const SESSION_INTERVAL_MS = 5_000
+export const LOCAL_INTERVAL_MS = 5 * 60_000
+export const FOCUS_STALE_MS = 60_000
+/** At most four snapshots per second. */
+export const EMIT_MIN_INTERVAL_MS = 250
+export const SAVE_DEBOUNCE_MS = 2_000
+
+type TimerHandle = ReturnType<typeof setTimeout>
+
+export interface Timers {
+  setTimeout(callback: () => void, ms: number): TimerHandle
+  clearTimeout(handle: TimerHandle): void
+  setInterval(callback: () => void, ms: number): TimerHandle
+  clearInterval(handle: TimerHandle): void
+}
+
+export const systemTimers: Timers = {
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (handle) => clearTimeout(handle),
+  setInterval: (callback, ms) => setInterval(callback, ms),
+  clearInterval: (handle) => clearInterval(handle)
+}
+
+/** What the service needs from git. Absent when there is no git binary. */
+export interface GitReaders {
+  path: string
+  discover(root: string, options: { maxDepth: number }): Promise<string[]>
+  readFacts(projectPath: string, mergeRequests: MergeRequestData | null, now: Millis): Promise<ProjectFacts>
+  readGraph(project: ClassifiedProject, now: Millis): Promise<ProjectGraph>
+  /** The only writing call: `git fetch --prune`. Called by the network refresh and nowhere else. */
+  fetchPrune(projectPath: string): Promise<{ code: number; stderr: string }>
+}
+
+/** What the service needs from glab. Absent when there is no glab binary. */
+export interface GlabReader {
+  path: string
+  readMergeRequests(
+    originUrl: string,
+    now: Millis
+  ): Promise<{ data: MergeRequestData | null; error: string | null }>
+}
+
+export interface MergeRequestStorage {
+  load(projectPath: string): Promise<MergeRequestData | null>
+  save(projectPath: string, data: MergeRequestData): Promise<void>
+}
+
+export interface CockpitDeps {
+  /** Perimeter root, already expanded. */
+  root: string
+  maxDepth: number
+  git: GitReaders | null
+  glab: GlabReader | null
+  classify(facts: ProjectFacts, now: Millis): ClassifiedProject
+  sessionReader: { read(): Promise<SessionsRead> }
+  mergeRequestStore: MergeRequestStorage
+  snapshotStore: SnapshotStore
+  now(): Millis
+  timers: Timers
+  emit(snapshot: Snapshot): void
+}
+
+export interface Cockpit {
+  /** Loads the saved projects, then reads sessions and the whole perimeter. Resolves when the first local read is done. */
+  start(): Promise<void>
+  /** Stops the timers and writes the pending copy to disk. */
+  stop(): Promise<void>
+  getSnapshot(): Snapshot
+  /** Local read of one project (rejects for an unknown id) or of the whole perimeter. */
+  refreshLocal(projectId?: string): Promise<void>
+  /** Fetch and merge request read of one project (rejects for an unknown id) or of every project with an origin. */
+  refreshNetwork(projectId?: string): Promise<void>
+  getGraph(projectId: string): Promise<ProjectGraph>
+  onWindowFocus(): void
+}
+
+interface Entry {
+  data: ClassifiedProject
+  local: Project['local']
+  network: Project['network']
+}
+
+const idleNetwork = (): Project['network'] => ({
+  state: 'idle',
+  fetchedAt: null,
+  fetchError: null,
+  mergeRequestsError: null
+})
+
+/** First line of the message, no stack, at most 160 characters. */
+export function shortMessage(error: unknown): string {
+  const text = error instanceof Error ? error.message : typeof error === 'string' ? error : 'unknown error'
+  const line = text.split('\n').find((part) => part.trim() !== '') ?? 'unknown error'
+  const trimmed = line.trim()
+  return trimmed.length > 160 ? `${trimmed.slice(0, 157)}...` : trimmed
+}
+
+function hasReadFailed(data: ClassifiedProject): boolean {
+  return data.notes.some((note) => note.code === 'read-failed')
+}
+
+function emptyData(path: string, name: string, now: Millis, detail: string): ClassifiedProject {
+  return {
+    path,
+    name,
+    origin: null,
+    defaultBranch: null,
+    longLivedBranches: [],
+    mainCheckout: {
+      path,
+      branch: null,
+      sha: null,
+      tree: { statusOk: false, modified: 0, untracked: 0, ops: [], activityAt: 0 }
+    },
+    worktrees: [],
+    branches: [],
+    stashes: [],
+    mergeRequestData: null,
+    notes: [{ code: 'read-failed', detail }],
+    readAt: now
+  }
+}
+
+/** The classified part of a saved project; what the snapshot adds on top is derived again. */
+function classifiedOf(project: Project): ClassifiedProject {
+  const copy: Partial<Project> = { ...project }
+  delete copy.id
+  delete copy.active
+  delete copy.sessionIds
+  delete copy.local
+  delete copy.network
+  return copy as ClassifiedProject
+}
+
+function baseName(path: string): string {
+  const trimmed = path.endsWith('/') ? path.slice(0, -1) : path
+  return trimmed.slice(trimmed.lastIndexOf('/') + 1) || trimmed
+}
+
+export function createCockpit(deps: CockpitDeps): Cockpit {
+  const { git, glab, timers } = deps
+  const entries = new Map<string, Entry>()
+  let rawSessions: OpenSession[] = []
+  let sessionsInfo: Snapshot['sessionsRead'] = { readAt: null, storeFound: true, warnings: [] }
+  let sessionsSignature: string | null = null
+  let fromDisk = false
+  let reading = false
+  let started = false
+  let stopped = false
+  let lastLocalFinishedAt: Millis | null = null
+
+  const localInflight = new Map<string, Promise<void>>()
+  const networkInflight = new Map<string, Promise<void>>()
+  let perimeterRead: Promise<void> | null = null
+  let sessionsBusy = false
+  const graphCache = new Map<string, { readAt: Millis; promise: Promise<ProjectGraph> }>()
+
+  let sessionTimer: TimerHandle | null = null
+  let localTimer: TimerHandle | null = null
+  let emitTimer: TimerHandle | null = null
+  let lastEmitAt: Millis | null = null
+  let saveTimer: TimerHandle | null = null
+  let saveDirty = false
+  let saveChain: Promise<void> = Promise.resolve()
+
+  // ---------------------------------------------------------------------------
+  // Snapshot
+  // ---------------------------------------------------------------------------
+
+  function toProject(entry: Entry, sessionIds: string[]): Project {
+    return {
+      ...entry.data,
+      id: entry.data.path,
+      active: isActiveProject(entry.data, sessionIds.length),
+      sessionIds,
+      local: entry.local,
+      network: entry.network
+    }
+  }
+
+  function buildSnapshot(): Snapshot {
+    const checkouts: Checkout[] = []
+    for (const entry of entries.values()) checkouts.push(...checkoutsOf(entry.data))
+
+    const sessions: SessionView[] = []
+    const idsByProject = new Map<string, string[]>()
+    for (const session of rawSessions) {
+      const placement = placeSession(session, checkouts)
+      sessions.push({ ...session, ...placement })
+      if (placement.projectId !== null) {
+        const ids = idsByProject.get(placement.projectId) ?? []
+        ids.push(session.id)
+        idsByProject.set(placement.projectId, ids)
+      }
+    }
+
+    const projects = [...entries.values()]
+      .map((entry) => toProject(entry, idsByProject.get(entry.data.path) ?? []))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
+
+    return {
+      projects,
+      sessions,
+      generatedAt: deps.now(),
+      reading,
+      fromDisk,
+      perimeter: { root: deps.root, maxDepth: deps.maxDepth },
+      tools: { git: git?.path ?? null, glab: glab?.path ?? null },
+      sessionsRead: sessionsInfo
+    }
+  }
+
+  function emitNow(): void {
+    if (stopped) return
+    lastEmitAt = deps.now()
+    deps.emit(buildSnapshot())
+  }
+
+  /** Leading emit, then at most one every 250 ms; changes inside the window share one trailing emit. */
+  function requestEmit(): void {
+    if (stopped || emitTimer !== null) return
+    const wait = lastEmitAt === null ? 0 : lastEmitAt + EMIT_MIN_INTERVAL_MS - deps.now()
+    if (wait <= 0) {
+      emitNow()
+      return
+    }
+    emitTimer = timers.setTimeout(() => {
+      emitTimer = null
+      emitNow()
+    }, wait)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Saved copy
+  // ---------------------------------------------------------------------------
+
+  function writeSaved(): Promise<void> {
+    saveDirty = false
+    const projects = [...entries.values()].map((entry) =>
+      toProject(
+        {
+          ...entry,
+          local: { state: 'idle', error: entry.local.error },
+          network: { ...entry.network, state: 'idle' }
+        },
+        []
+      )
+    )
+    saveChain = saveChain.then(() => deps.snapshotStore.save(projects)).catch(() => undefined)
+    return saveChain
+  }
+
+  function scheduleSave(): void {
+    if (stopped) return
+    saveDirty = true
+    if (saveTimer !== null) timers.clearTimeout(saveTimer)
+    saveTimer = timers.setTimeout(() => {
+      saveTimer = null
+      void writeSaved()
+    }, SAVE_DEBOUNCE_MS)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Local read
+  // ---------------------------------------------------------------------------
+
+  async function loadSavedMergeRequests(path: string): Promise<MergeRequestData | null> {
+    try {
+      return await deps.mergeRequestStore.load(path)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * `knownOnly`: the read refreshes a project that exists, it never adds one. A perimeter read that
+   * dropped the project while this one ran wins.
+   */
+  async function doReadOne(path: string, announce: boolean, knownOnly: boolean): Promise<void> {
+    if (git === null || stopped) return
+    const before = entries.get(path)
+    if (announce && before) {
+      entries.set(path, { ...before, local: { state: 'reading', error: before.local.error } })
+      requestEmit()
+    }
+    let result: Entry
+    try {
+      const saved = await loadSavedMergeRequests(path)
+      const now = deps.now()
+      const facts = await git.readFacts(path, saved, now)
+      const data = deps.classify(facts, now)
+      const failure = facts.notes.find((note) => note.code === 'read-failed')
+      const current = entries.get(path)
+      // A read that fails never replaces the data of a read that succeeded.
+      const keep = failure !== undefined && current !== undefined && !hasReadFailed(current.data)
+      result = {
+        data: keep ? current.data : data,
+        local:
+          failure === undefined
+            ? { state: 'idle', error: null }
+            : { state: 'failed', error: shortMessage(failure.detail ?? 'read failed') },
+        network: current?.network ?? idleNetwork()
+      }
+    } catch (error) {
+      const message = shortMessage(error)
+      const current = entries.get(path)
+      result = {
+        data: current?.data ?? emptyData(path, baseName(path), deps.now(), message),
+        local: { state: 'failed', error: message },
+        network: current?.network ?? idleNetwork()
+      }
+    }
+    if (stopped) return
+    if (knownOnly && !entries.has(path)) return
+    entries.set(path, result)
+    scheduleSave()
+    requestEmit()
+  }
+
+  function readOne(path: string, announce: boolean, knownOnly = false): Promise<void> {
+    const running = localInflight.get(path)
+    if (running) return running
+    const task = doReadOne(path, announce, knownOnly).finally(() => localInflight.delete(path))
+    localInflight.set(path, task)
+    return task
+  }
+
+  async function readPerimeter(): Promise<void> {
+    if (git === null) return
+    reading = true
+    requestEmit()
+    try {
+      let paths: string[] | null = null
+      try {
+        paths = await git.discover(deps.root, { maxDepth: deps.maxDepth })
+      } catch {
+        // Keep what is known when the perimeter cannot be listed.
+      }
+      if (stopped) return
+      if (paths !== null) {
+        const found = new Set(paths)
+        for (const id of [...entries.keys()]) {
+          if (!found.has(id)) {
+            entries.delete(id)
+            graphCache.delete(id)
+          }
+        }
+        requestEmit()
+        await mapLimit(paths, LOCAL_CONCURRENCY, (path) => readOne(path, false))
+      }
+    } finally {
+      reading = false
+      fromDisk = false
+      lastLocalFinishedAt = deps.now()
+      scheduleSave()
+      requestEmit()
+    }
+  }
+
+  function refreshLocalAll(): Promise<void> {
+    if (perimeterRead !== null) return perimeterRead
+    const task = readPerimeter().finally(() => {
+      perimeterRead = null
+    })
+    perimeterRead = task
+    return task
+  }
+
+  function requireProject(projectId: string): void {
+    if (!entries.has(projectId)) throw new Error(`Unknown project: ${projectId}`)
+  }
+
+  async function refreshLocal(projectId?: string): Promise<void> {
+    if (git === null) return
+    if (projectId === undefined) return refreshLocalAll()
+    requireProject(projectId)
+    return readOne(projectId, true, true)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Network refresh
+  // ---------------------------------------------------------------------------
+
+  function setNetwork(path: string, patch: Partial<Project['network']>): void {
+    const entry = entries.get(path)
+    if (!entry) return
+    entry.network = { ...entry.network, ...patch }
+    requestEmit()
+  }
+
+  async function doNetworkOne(path: string): Promise<void> {
+    const entry = entries.get(path)
+    const origin = entry?.data.origin ?? null
+    if (git === null || origin === null) return
+    setNetwork(path, { state: 'refreshing' })
+
+    try {
+      const fetched = await git.fetchPrune(path)
+      if (fetched.code === 0) setNetwork(path, { fetchedAt: deps.now(), fetchError: null })
+      else setNetwork(path, { fetchError: shortMessage(fetched.stderr.trim() || `git fetch exited with ${fetched.code}`) })
+    } catch (error) {
+      setNetwork(path, { fetchError: shortMessage(error) })
+    }
+
+    if (glab !== null) {
+      try {
+        const read = await glab.readMergeRequests(origin, deps.now())
+        let problem = read.error
+        if (read.data !== null) {
+          try {
+            await deps.mergeRequestStore.save(path, read.data)
+          } catch (error) {
+            problem = problem ?? shortMessage(error)
+          }
+        }
+        setNetwork(path, { mergeRequestsError: problem === null ? null : shortMessage(problem) })
+      } catch (error) {
+        setNetwork(path, { mergeRequestsError: shortMessage(error) })
+      }
+    }
+
+    // A read of this project that started earlier may have used the old merge request data.
+    await localInflight.get(path)?.catch(() => undefined)
+    // A perimeter read may have dropped the project meanwhile: it must not come back.
+    if (!entries.has(path)) return
+    await readOne(path, true, true)
+    setNetwork(path, { state: 'idle' })
+    scheduleSave()
+  }
+
+  function networkOne(path: string): Promise<void> {
+    const running = networkInflight.get(path)
+    if (running) return running
+    const task = doNetworkOne(path)
+      .catch((error: unknown) => {
+        setNetwork(path, { state: 'idle', fetchError: shortMessage(error) })
+      })
+      .finally(() => networkInflight.delete(path))
+    networkInflight.set(path, task)
+    return task
+  }
+
+  async function refreshNetwork(projectId?: string): Promise<void> {
+    if (git === null) return
+    if (projectId !== undefined) {
+      requireProject(projectId)
+      return networkOne(projectId)
+    }
+    const ids = [...entries.values()].filter((entry) => entry.data.origin !== null).map((entry) => entry.data.path)
+    await mapLimit(ids, NETWORK_CONCURRENCY, (id) => networkOne(id))
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sessions
+  // ---------------------------------------------------------------------------
+
+  async function readSessions(): Promise<void> {
+    if (sessionsBusy || stopped) return
+    sessionsBusy = true
+    try {
+      const read = await deps.sessionReader.read()
+      if (stopped) return
+      rawSessions = read.sessions
+      sessionsInfo = { readAt: read.readAt, storeFound: read.storeFound, warnings: read.warnings }
+      const signature = JSON.stringify([read.sessions, read.storeFound, read.warnings])
+      if (signature !== sessionsSignature) {
+        sessionsSignature = signature
+        requestEmit()
+      }
+    } catch {
+      // Keep the sessions of the previous read.
+    } finally {
+      sessionsBusy = false
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Graph
+  // ---------------------------------------------------------------------------
+
+  function getGraph(projectId: string): Promise<ProjectGraph> {
+    const entry = entries.get(projectId)
+    if (git === null || !entry) return Promise.reject(new Error(`Unknown project: ${projectId}`))
+    const cached = graphCache.get(projectId)
+    if (cached && cached.readAt === entry.data.readAt) return cached.promise
+    const promise = git.readGraph(entry.data, deps.now())
+    graphCache.set(projectId, { readAt: entry.data.readAt, promise })
+    promise.catch(() => {
+      if (graphCache.get(projectId)?.promise === promise) graphCache.delete(projectId)
+    })
+    return promise
+  }
+
+  // ---------------------------------------------------------------------------
+  // Life cycle
+  // ---------------------------------------------------------------------------
+
+  async function start(): Promise<void> {
+    if (started) return
+    started = true
+    if (git === null) {
+      emitNow()
+      return
+    }
+
+    let saved: Project[] | null
+    try {
+      saved = await deps.snapshotStore.load()
+    } catch {
+      saved = null
+    }
+    if (stopped) return
+    for (const project of saved ?? []) {
+      entries.set(project.path, {
+        data: classifiedOf(project),
+        local: { state: 'idle', error: null },
+        network: { ...project.network, state: 'idle' }
+      })
+    }
+    fromDisk = entries.size > 0
+    emitNow()
+
+    await readSessions()
+    if (stopped) return
+    sessionTimer = timers.setInterval(() => void readSessions(), SESSION_INTERVAL_MS)
+    localTimer = timers.setInterval(() => void refreshLocalAll(), LOCAL_INTERVAL_MS)
+    await refreshLocalAll()
+  }
+
+  async function stop(): Promise<void> {
+    stopped = true
+    if (sessionTimer !== null) timers.clearInterval(sessionTimer)
+    if (localTimer !== null) timers.clearInterval(localTimer)
+    if (emitTimer !== null) timers.clearTimeout(emitTimer)
+    if (saveTimer !== null) timers.clearTimeout(saveTimer)
+    sessionTimer = localTimer = emitTimer = saveTimer = null
+    if (saveDirty) await writeSaved()
+    else await saveChain
+  }
+
+  function onWindowFocus(): void {
+    if (stopped || !started || git === null) return
+    void readSessions()
+    if (lastLocalFinishedAt !== null && deps.now() - lastLocalFinishedAt > FOCUS_STALE_MS) {
+      void refreshLocalAll()
+    }
+  }
+
+  return { start, stop, getSnapshot: buildSnapshot, refreshLocal, refreshNetwork, getGraph, onWindowFocus }
+}

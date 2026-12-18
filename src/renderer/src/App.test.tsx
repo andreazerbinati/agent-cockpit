@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+import { fireEvent, screen } from '@testing-library/react'
+import { App } from './App'
+import { testSnapshot, P } from './test/fixtures'
+import { createFakeApi } from './test/fakeApi'
+import { renderWithApi } from './test/render'
+
+describe('App', () => {
+  it('opens a project from the overview and comes back with the filter kept', async () => {
+    const fake = createFakeApi(testSnapshot())
+    renderWithApi(<App />, fake)
+
+    const filter = await screen.findByRole('textbox', { name: 'Filter projects' })
+    fireEvent.change(filter, { target: { value: 'alpha' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Open project alpha' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'alpha' })).toBeTruthy()
+    expect(fake.api.getGraph).toHaveBeenCalledWith(P.alpha)
+
+    fireEvent.click(screen.getByRole('button', { name: /Projects/ }))
+    const back = await screen.findByRole('textbox', { name: 'Filter projects' })
+    expect((back as HTMLInputElement).value).toBe('alpha')
+    expect(screen.queryByRole('button', { name: 'Open project bravo' })).toBeNull()
+  })
+
+  it('goes back with Escape', async () => {
+    renderWithApi(<App />, createFakeApi(testSnapshot()))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open project bravo' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'bravo' })).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Agent Cockpit' })).toBeTruthy()
+  })
+
+  it('puts the keyboard focus back on the project button after returning', async () => {
+    renderWithApi(<App />, createFakeApi(testSnapshot()))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open project bravo' }))
+    await screen.findByRole('heading', { level: 1, name: 'bravo' })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await screen.findByRole('heading', { level: 1, name: 'Agent Cockpit' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open project bravo' }))
+  })
+})

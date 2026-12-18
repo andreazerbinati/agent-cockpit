@@ -1,0 +1,172 @@
+import { forwardRef } from 'react'
+import type { Snapshot } from '@shared/model'
+import { useCockpit, fireAndForget } from '../../state/cockpit'
+import { useNow } from '../../state/useNow'
+import { oldestLocalRead, oldestMergeRequestRead, type Summary } from '../../state/selectors'
+import { formatAgo, plural } from '../../lib/format'
+import { CLASS_LABEL } from '@shared/reasons'
+import { ClassGlyph } from '../../components/ClassBadge'
+import { Button } from '../../components/Button'
+import { Spinner } from '../../components/Spinner'
+import { ThemeToggle } from '../../components/ThemeToggle'
+import { CloudDownIcon, InfoIcon, RefreshIcon, SearchIcon, WarningIcon } from '../../components/icons'
+
+export const FETCH_TOOLTIP =
+  'Runs git fetch --prune in every project with a remote and reads its merge requests with glab. This is the only action that uses the network.'
+
+function SummaryLine({ summary }: { summary: Summary }) {
+  return (
+    <p className="m-0 flex items-baseline gap-2 text-base" aria-live="polite">
+      {summary.waiting > 0 ? (
+        <span className="font-semibold text-accent">
+          {plural(summary.waiting, 'session')} waiting for you
+        </span>
+      ) : (
+        <span className="text-muted">Nothing is waiting for you</span>
+      )}
+      <span className="text-faint" aria-hidden="true">·</span>
+      <span className="text-fg">{summary.running} running</span>
+      <span className="text-faint" aria-hidden="true">·</span>
+      <span className="text-fg">{plural(summary.activeProjects, 'active project')}</span>
+      {summary.problems > 0 && (
+        <>
+          <span className="text-faint" aria-hidden="true">·</span>
+          <span className="font-semibold text-danger">
+            {`${plural(summary.problems, 'project')} with errors`}
+          </span>
+        </>
+      )}
+    </p>
+  )
+}
+
+const LEGEND_CLASSES = ['pending', 'review', 'safe'] as const
+
+/** What the glyphs of the class columns mean, so the counts read without hovering. */
+function ClassLegend() {
+  return (
+    <span aria-label="Classes" role="group" className="ml-auto flex items-center gap-3 whitespace-nowrap text-xs text-muted">
+      {LEGEND_CLASSES.map((cls) => (
+        <span key={cls} className="inline-flex items-center gap-1">
+          <ClassGlyph cls={cls} />
+          {CLASS_LABEL[cls]}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+function Notice({ icon, children, title }: { icon: 'info' | 'warning'; children: string; title?: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 text-fg" title={title}>
+      {icon === 'warning' ? <WarningIcon size={12} className="text-muted" /> : <InfoIcon size={12} className="text-muted" />}
+      {children}
+    </span>
+  )
+}
+
+interface TopBarProps {
+  snapshot: Snapshot
+  summary: Summary
+  filter: string
+  onFilterChange: (value: string) => void
+}
+
+export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
+  { snapshot, summary, filter, onFilterChange },
+  filterRef
+) {
+  const api = useCockpit()
+  const now = useNow()
+  const mrRead = oldestMergeRequestRead(snapshot.projects)
+  const fetching = snapshot.projects.some((p) => p.network.state === 'refreshing')
+  const { sessionsRead, tools } = snapshot
+
+  return (
+    <header className="shrink-0 border-b border-line bg-surface">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
+        <h1 className="text-base font-semibold tracking-tight text-fg">Agent Cockpit</h1>
+        <SummaryLine summary={summary} />
+        <div className="ml-auto flex items-center gap-2">
+          <label className="relative block">
+            <span className="sr-only">Filter projects</span>
+            <SearchIcon size={13} className="pointer-events-none absolute left-2 top-[9px] text-faint" />
+            <input
+              ref={filterRef}
+              type="text"
+              value={filter}
+              placeholder="Filter projects, branches, sessions"
+              onChange={(e) => onFilterChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  if (filter) onFilterChange('')
+                  e.currentTarget.blur()
+                }
+              }}
+              className="h-8 w-80 rounded-md border border-line-strong bg-bg pl-7 pr-7 text-sm text-fg placeholder:text-faint focus-visible:outline-offset-0"
+            />
+            <kbd
+              aria-hidden="true"
+              className="pointer-events-none absolute right-2 top-[7px] rounded border border-line-strong px-1 text-xs leading-4 text-faint"
+            >
+              /
+            </kbd>
+          </label>
+          <Button
+            icon={snapshot.reading ? <Spinner /> : <RefreshIcon />}
+            disabled={snapshot.reading}
+            title="Read the local state of every project again (no network)"
+            onClick={() => fireAndForget(api.refreshLocal())}
+          >
+            Refresh
+          </Button>
+          <Button
+            icon={fetching ? <Spinner /> : <CloudDownIcon />}
+            disabled={fetching}
+            title={FETCH_TOOLTIP}
+            onClick={() => fireAndForget(api.refreshNetwork())}
+          >
+            Fetch &amp; merge requests
+          </Button>
+          <ThemeToggle />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-4 py-1 text-xs text-muted">
+        <span title="The oldest local read among the projects that were read without error">
+          Local state read {formatAgo(oldestLocalRead(snapshot), now)}
+        </span>
+        <span title="The oldest merge request read among the projects that have one">
+          {mrRead === null ? 'Merge requests not read yet' : `Merge requests read ${formatAgo(mrRead, now)}`}
+        </span>
+        {snapshot.reading && (
+          <span className="inline-flex items-center gap-1 text-fg">
+            <Spinner />
+            Reading projects
+          </span>
+        )}
+        {snapshot.fromDisk && (
+          <Notice icon="info" title="Shown from the copy saved when the app last ran; a fresh read is replacing it">
+            Showing the copy saved at the last run
+          </Notice>
+        )}
+        {!sessionsRead.storeFound && (
+          <Notice icon="warning" title="The Claude desktop app's session store was not found, so open sessions may be missing">
+            Claude session store not found
+          </Notice>
+        )}
+        {sessionsRead.storeFound && sessionsRead.warnings.length > 0 && (
+          <Notice icon="warning" title={sessionsRead.warnings.join('\n')}>
+            {`Session store read with ${plural(sessionsRead.warnings.length, 'warning')}`}
+          </Notice>
+        )}
+        {tools.git === null && <Notice icon="warning">git was not found: nothing can be read</Notice>}
+        {tools.glab === null && (
+          <Notice icon="warning" title="Install and sign in to glab to read merge requests">
+            glab not found: merge requests unavailable
+          </Notice>
+        )}
+        <ClassLegend />
+      </div>
+    </header>
+  )
+})

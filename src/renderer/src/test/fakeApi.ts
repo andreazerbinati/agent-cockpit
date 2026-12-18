@@ -1,0 +1,44 @@
+import { vi, type Mock } from 'vitest'
+import type { CockpitApi } from '@shared/ipc'
+import type { ProjectGraph, Snapshot } from '@shared/model'
+
+type Spied = { [K in keyof CockpitApi]: Mock<CockpitApi[K]> }
+
+export interface FakeApi {
+  api: Spied
+  /** Pushes a snapshot to every subscriber, as the main process does. */
+  push(snapshot: Snapshot): void
+  subscribers(): number
+}
+
+/** A `CockpitApi` made of spies, over one snapshot that tests can replace with `push`. */
+export function createFakeApi(initial: Snapshot, graph?: ProjectGraph): FakeApi {
+  const listeners = new Set<(snapshot: Snapshot) => void>()
+  const api: Spied = {
+    getSnapshot: vi.fn(() => Promise.resolve(initial)),
+    onSnapshot: vi.fn((listener: (snapshot: Snapshot) => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    }),
+    refreshLocal: vi.fn(() => Promise.resolve()),
+    refreshNetwork: vi.fn(() => Promise.resolve()),
+    getGraph: vi.fn((projectId: string) =>
+      Promise.resolve(
+        graph ?? { projectId, commits: [], tips: [], longLived: [], truncated: false, readAt: 0 }
+      )
+    ),
+    openSession: vi.fn(() => Promise.resolve()),
+    openPath: vi.fn(() => Promise.resolve()),
+    openMergeRequest: vi.fn(() => Promise.resolve()),
+    discussCommit: vi.fn(() => Promise.resolve())
+  }
+  return {
+    api,
+    push: (snapshot) => {
+      for (const listener of listeners) listener(snapshot)
+    },
+    subscribers: () => listeners.size
+  }
+}
