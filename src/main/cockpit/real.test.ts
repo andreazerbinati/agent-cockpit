@@ -19,6 +19,7 @@ describe.skipIf(process.env['COCKPIT_REAL'] !== '1')('the service over the real 
       const cockpit = createDefaultCockpit({
         gitPath,
         glabPath: null,
+        ghPath: null,
         root: join(homedir(), 'dev'),
         maxDepth: 5,
         digestRoot: join(homedir(), 'dev', 'knowledge'),

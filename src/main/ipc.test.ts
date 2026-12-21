@@ -82,6 +82,7 @@ describe('registerIpc', () => {
       openSession: vi.fn().mockResolvedValue(undefined),
       openPath: vi.fn().mockResolvedValue(undefined),
       openMergeRequest: vi.fn().mockResolvedValue(undefined),
+      openIssue: vi.fn().mockResolvedValue(undefined),
       discussCommit: vi.fn().mockResolvedValue(undefined),
       openDigest: vi.fn().mockResolvedValue(undefined),
       openDigestArtifact: vi.fn().mockResolvedValue(undefined)
@@ -129,6 +130,8 @@ describe('registerIpc', () => {
     expect(() => call(CHANNELS.openPath, '/dev/a', 'rm')).toThrow(TypeError)
     expect(() => call(CHANNELS.openSession, {})).toThrow(TypeError)
     expect(() => call(CHANNELS.openMergeRequest, undefined)).toThrow(TypeError)
+    expect(() => call(CHANNELS.openIssue, undefined)).toThrow(TypeError)
+    expect(() => call(CHANNELS.openIssue, 7)).toThrow(TypeError)
     expect(() => call(CHANNELS.discussCommit, '/dev/a', 'abc123', 'send')).toThrow(TypeError)
     expect(() => call(CHANNELS.discussCommit, '/dev/a', 7, 'open')).toThrow(TypeError)
     expect(() => call(CHANNELS.discussCommit, undefined, 'abc123', 'open')).toThrow(TypeError)

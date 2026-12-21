@@ -125,8 +125,9 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
         ...p,
         network: offline
           ? { ...p.network, state: 'idle' }
-          : { state: 'idle', fetchedAt: clock(), fetchError: null, mergeRequestsError: null },
-        mergeRequestData: offline ? p.mergeRequestData : { readAt: clock(), partial: false }
+          : { state: 'idle', fetchedAt: clock(), fetchError: null, mergeRequestsError: null, issuesError: null },
+        mergeRequestData: offline ? p.mergeRequestData : { readAt: clock(), partial: false },
+        issues: offline || p.issues === null ? p.issues : { ...p.issues, readAt: clock() }
       }
     })
   }
@@ -165,6 +166,9 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
       announce(`Would open ${path} in the ${target}`)
     },
     async openMergeRequest(url) {
+      announce(`Would open ${url} in the browser`)
+    },
+    async openIssue(url) {
       announce(`Would open ${url} in the browser`)
     },
     async openDigest(path, target) {

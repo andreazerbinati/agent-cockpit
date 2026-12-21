@@ -2,10 +2,10 @@ import { execFile } from 'node:child_process'
 import { access, constants, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-/** Folders searched for the `git` and `glab` binaries, in order. Nothing else is consulted. */
+/** Folders searched for the `git`, `glab` and `gh` binaries, in order. Nothing else is consulted. */
 export const TOOL_FOLDERS: readonly string[] = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
 
-export async function findTool(name: 'git' | 'glab'): Promise<string | null> {
+export async function findTool(name: 'git' | 'glab' | 'gh'): Promise<string | null> {
   for (const folder of TOOL_FOLDERS) {
     const candidate = join(folder, name)
     try {

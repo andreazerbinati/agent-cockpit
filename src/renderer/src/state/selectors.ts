@@ -66,13 +66,14 @@ export interface Overview {
   filtered: boolean
 }
 
-export type ProjectProblemKind = 'read' | 'fetch' | 'merge-requests'
+export type ProjectProblemKind = 'read' | 'fetch' | 'merge-requests' | 'issues'
 
 /** The short name of each kind of problem, shared by the project mark and the problem lines. */
 export const PROBLEM_LABEL: Record<ProjectProblemKind, string> = {
   read: 'Read failed',
   fetch: 'Fetch failed',
-  'merge-requests': 'Merge requests not read'
+  'merge-requests': 'Merge requests not read',
+  issues: 'Issues not read'
 }
 
 export interface ProjectProblem {
@@ -98,7 +99,7 @@ export function readFailure(project: Project): ReadFailure | null {
   }
 }
 
-/** What went wrong with a project, in the order read, fetch, merge requests. Empty when nothing did. */
+/** What went wrong with a project, in the order read, fetch, merge requests, issues. Empty when nothing did. */
 export function projectProblems(project: Project): ProjectProblem[] {
   const problems: ProjectProblem[] = []
   const { network } = project
@@ -108,6 +109,7 @@ export function projectProblems(project: Project): ProjectProblem[] {
   if (network.mergeRequestsError) {
     problems.push({ kind: 'merge-requests', message: network.mergeRequestsError })
   }
+  if (network.issuesError) problems.push({ kind: 'issues', message: network.issuesError })
   return problems
 }
 
@@ -288,6 +290,11 @@ export function buildOverview(snapshot: Snapshot, query = ''): Overview {
 export function oldestLocalRead(snapshot: Snapshot): Millis {
   const reads = snapshot.projects.filter((p) => readFailure(p) === null).map((p) => p.readAt)
   return reads.length > 0 ? Math.min(...reads) : snapshot.generatedAt
+}
+
+/** True when the remote of a project is a github.com repository: the only ones whose issues are read. */
+export function hasGitHubProject(projects: readonly Project[]): boolean {
+  return projects.some((p) => p.origin !== null && /(?:^|[@/])github\.com[:/]/i.test(p.origin))
 }
 
 /** The oldest merge request read among projects that have one; null when none has. */

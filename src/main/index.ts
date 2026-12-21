@@ -52,11 +52,12 @@ async function main(): Promise<void> {
   denyAllPermissions(session.defaultSession)
 
   const userData = app.getPath('userData')
-  const [gitPath, glabPath] = await Promise.all([findTool('git'), findTool('glab')])
+  const [gitPath, glabPath, ghPath] = await Promise.all([findTool('git'), findTool('glab'), findTool('gh')])
 
   const cockpit = createDefaultCockpit({
     gitPath,
     glabPath,
+    ghPath,
     root: PERIMETER_ROOT,
     maxDepth: PERIMETER_DEPTH,
     digestRoot: KNOWLEDGE_ROOT,

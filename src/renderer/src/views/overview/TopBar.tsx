@@ -2,7 +2,7 @@ import { forwardRef } from 'react'
 import type { Snapshot } from '@shared/model'
 import { useCockpit, fireAndForget } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
-import { oldestLocalRead, oldestMergeRequestRead, type Summary } from '../../state/selectors'
+import { hasGitHubProject, oldestLocalRead, oldestMergeRequestRead, type Summary } from '../../state/selectors'
 import { formatAgo, plural } from '../../lib/format'
 import { CLASS_LABEL } from '@shared/reasons'
 import { ClassGlyph } from '../../components/ClassBadge'
@@ -12,7 +12,7 @@ import { ThemeToggle } from '../../components/ThemeToggle'
 import { CloudDownIcon, InfoIcon, RefreshIcon, SearchIcon, WarningIcon } from '../../components/icons'
 
 export const FETCH_TOOLTIP =
-  'Runs git fetch --prune in every project with a remote and reads its merge requests with glab. This is the only action that uses the network.'
+  'Runs git fetch --prune in every project with a remote and reads its merge requests with glab and its open issues with gh. This is the only action that uses the network.'
 
 function SummaryLine({ summary }: { summary: Summary }) {
   return (
@@ -163,6 +163,11 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
         {tools.glab === null && (
           <Notice icon="warning" title="Install and sign in to glab to read merge requests">
             glab not found: merge requests unavailable
+          </Notice>
+        )}
+        {tools.gh === null && hasGitHubProject(snapshot.projects) && (
+          <Notice icon="warning" title="Install and sign in to gh to read the open issues of GitHub repositories">
+            gh not found: issues unavailable
           </Notice>
         )}
         <ClassLegend />

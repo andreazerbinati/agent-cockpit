@@ -5,6 +5,7 @@ import type {
   BranchMergeRequest,
   Digest,
   GitOperation,
+  Issue,
   ItemClass,
   MergeRequestState,
   Millis,
@@ -202,7 +203,25 @@ export function createMockSnapshot(now: Millis): Snapshot {
     state: 'idle',
     fetchedAt: fetchedAgo === null ? null : ago(fetchedAgo),
     fetchError: null,
-    mergeRequestsError: null
+    mergeRequestsError: null,
+    issuesError: null
+  })
+  const issue = (
+    project: string,
+    number: number,
+    title: string,
+    updatedAgo: number,
+    labels: string[] = [],
+    assignees: string[] = []
+  ): Issue => ({
+    number,
+    title,
+    labels,
+    assignees,
+    author: 'alex',
+    createdAt: ago(updatedAgo + 3 * DAY),
+    updatedAt: ago(updatedAgo),
+    webUrl: `https://github.com/alex/${project}/issues/${number}`
   })
   const mrUrl = (project: string, iid: number): string =>
     `https://gitlab.example.com/acme/${project}/-/merge_requests/${iid}`
@@ -525,7 +544,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
       longLived('main', 3 * DAY, true)
     ],
     mergeRequestData: mrData(4 * DAY, true),
-    network: { state: 'refreshing', fetchedAt: ago(4 * DAY), fetchError: null, mergeRequestsError: null },
+    network: { state: 'refreshing', fetchedAt: ago(4 * DAY), fetchError: null, mergeRequestsError: null, issuesError: null },
     notes: [{ code: 'merge-requests-partial', detail: 'Only the 100 newest merge requests were read' }],
     readAt: ago(40_000)
   })
@@ -590,7 +609,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
       error: 'fatal: bad object HEAD (the repository may be corrupt or on an unmounted volume)'
     },
     mergeRequestData: mrData(3 * DAY),
-    network: { state: 'idle', fetchedAt: ago(3 * DAY), fetchError: 'Could not resolve host: gitlab.example.com', mergeRequestsError: null },
+    network: { state: 'idle', fetchedAt: ago(3 * DAY), fetchError: 'Could not resolve host: gitlab.example.com', mergeRequestsError: null, issuesError: null },
     readAt: ago(3 * DAY)
   })
 
@@ -625,8 +644,26 @@ export function createMockSnapshot(now: Millis): Snapshot {
     quiet('dune-parser', { origin: null, mergeRequestData: null, network: net(null), notes: [{ code: 'no-remote' }] }),
     quiet('ember-ui-kit', {}, `${ROOT}/libs`),
     quiet('fathom-metrics'),
-    quiet('glint-bench', { network: { state: 'idle', fetchedAt: ago(30 * HOUR), fetchError: 'Authentication failed for glab', mergeRequestsError: 'glab: 401 Unauthorized' } }),
-    quiet('hollow-notes', { origin: null, mergeRequestData: null, network: net(null) }, `${ROOT}/personal`)
+    quiet('glint-bench', { network: { state: 'idle', fetchedAt: ago(30 * HOUR), fetchError: 'Authentication failed for glab', mergeRequestsError: 'glab: 401 Unauthorized', issuesError: null } }),
+    // A GitHub repository: no merge request data, and the open issues of its last network refresh.
+    quiet(
+      'hollow-notes',
+      {
+        origin: 'git@github.com:alex/hollow-notes.git',
+        mergeRequestData: null,
+        network: net(6 * HOUR),
+        issues: {
+          readAt: ago(6 * HOUR),
+          partial: false,
+          issues: [
+            issue('hollow-notes', 18, 'Search does not find notes with accented titles', 2 * DAY, ['bug']),
+            issue('hollow-notes', 15, 'Export a notebook as one Markdown file', 9 * DAY, ['enhancement'], ['alex']),
+            issue('hollow-notes', 7, 'Keep the scroll position when a note is reopened', 41 * DAY)
+          ]
+        }
+      },
+      `${ROOT}/personal`
+    )
   ]
 
   // ---------------------------------------------------------------------------------------------

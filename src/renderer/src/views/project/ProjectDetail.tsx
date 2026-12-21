@@ -12,6 +12,7 @@ import { ArrowLeftIcon, CloudDownIcon, CodeIcon, FolderIcon, RefreshIcon, Termin
 import { BranchesSection } from './BranchesSection'
 import { CheckoutsSection } from './CheckoutsSection'
 import { DigestsSection } from './DigestsSection'
+import { IssuesSection } from './IssuesSection'
 import { ProjectGraphPanel } from './ProjectGraphPanel'
 import { SessionsSection } from './SessionsSection'
 import { StashesSection } from './StashesSection'
@@ -48,6 +49,9 @@ function Problems({ project }: { project: Project }) {
       detail: project.network.mergeRequestsError,
       severe: true
     })
+  }
+  if (project.network.issuesError) {
+    items.push({ key: 'issues', text: 'Issues could not be read', detail: project.network.issuesError, severe: true })
   }
   for (const note of project.notes) {
     if (noteIsSaidByAnError(project, note.code)) continue
@@ -134,7 +138,7 @@ function Header({ project, onBack }: { project: Project; onBack: () => void }) {
             title={
               project.origin === null
                 ? 'This project has no remote to fetch from'
-                : 'Runs git fetch --prune and reads the merge requests of this project. This is the only action that uses the network.'
+                : 'Runs git fetch --prune and reads the merge requests and the open issues of this project. This is the only action that uses the network.'
             }
             onClick={() => fireAndForget(api.refreshNetwork(project.id))}
           >
@@ -241,6 +245,7 @@ export function ProjectDetail({ projectId, onBack }: { projectId: string; onBack
         {/* The keys reset both sections on another project. They differ: siblings with one key are duplicated. */}
         <ProjectGraphPanel key={`graph:${project.id}`} projectId={project.id} readAt={project.readAt} />
         <BranchesSection key={`branches:${project.id}`} project={project} sessions={sessions} />
+        {project.issues && <IssuesSection data={project.issues} />}
         <StashesSection stashes={project.stashes} />
       </main>
     </div>

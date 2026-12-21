@@ -21,6 +21,7 @@ import {
   planDiscussion,
   sessionUrl,
   validateArtifactUrl,
+  validateIssueUrl,
   validateMergeRequestUrl
 } from './open'
 
@@ -62,8 +63,9 @@ function snapshot(): Snapshot {
         id: '/dev/app',
         active: true,
         sessionIds: [],
+        issues: null,
         local: { state: 'idle', error: null },
-        network: { state: 'idle', fetchedAt: null, fetchError: null, mergeRequestsError: null }
+        network: { state: 'idle', fetchedAt: null, fetchError: null, mergeRequestsError: null, issuesError: null }
       }
     ],
     sessions: [
@@ -80,7 +82,7 @@ function snapshot(): Snapshot {
     reading: false,
     fromDisk: false,
     perimeter: { root: '/dev', maxDepth: 5 },
-    tools: { git: '/usr/bin/git', glab: null },
+    tools: { git: '/usr/bin/git', glab: null, gh: null },
     sessionsRead: { readAt: 0, storeFound: true, warnings: [] },
     digests: [
       { ...makeDigest(DIGEST, { artifactUrl: ARTIFACT }), projectId: '/dev/app', age: null },
@@ -132,6 +134,33 @@ describe('validateMergeRequestUrl', () => {
     expect(() => validateMergeRequestUrl(snapshot(), 'https://evil.example.com/')).toThrow('Unknown merge request')
     expect(() => validateMergeRequestUrl(snapshot(), 'file:///etc/passwd')).toThrow()
     expect(() => validateMergeRequestUrl(snapshot(), 'not a url')).toThrow('Not a URL')
+  })
+})
+
+describe('validateIssueUrl', () => {
+  const ISSUE = 'https://github.com/owner/app/issues/4'
+  const withIssues = (webUrl: string): Snapshot => {
+    const base = snapshot()
+    const issue = { number: 4, title: 't', labels: [], assignees: [], author: null, createdAt: null, updatedAt: null, webUrl }
+    return {
+      ...base,
+      projects: base.projects.map((p) => ({ ...p, issues: { readAt: 0, partial: false, issues: [issue] } }))
+    }
+  }
+
+  it('accepts the https URL of an issue of a project', () => {
+    expect(validateIssueUrl(withIssues(ISSUE), ISSUE)).toBe(ISSUE)
+  })
+
+  it('rejects other schemes, unknown URLs, merge request URLs and garbage', () => {
+    const plain = 'http://github.com/owner/app/issues/4'
+    expect(() => validateIssueUrl(withIssues(plain), plain)).toThrow('Only https URLs can be opened')
+    expect(() => validateIssueUrl(withIssues(ISSUE), 'https://github.com/owner/app/issues/5')).toThrow('Unknown issue')
+    expect(() => validateIssueUrl(withIssues(ISSUE), 'https://gitlab.example.com/g/app/-/merge_requests/1')).toThrow(
+      'Unknown issue'
+    )
+    expect(() => validateIssueUrl(snapshot(), ISSUE)).toThrow('Unknown issue')
+    expect(() => validateIssueUrl(withIssues(ISSUE), 'not a url')).toThrow('Not a URL')
   })
 })
 

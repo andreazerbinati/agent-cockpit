@@ -9,6 +9,7 @@ import {
   filterBranches,
   groupDigestsByProject,
   groupSessionsByProject,
+  hasGitHubProject,
   matchesQuery,
   oldestLocalRead,
   oldestMergeRequestRead,
@@ -188,21 +189,34 @@ describe('project problems', () => {
     expect(projectProblems(projectOf(P.alpha))).toEqual([])
   })
 
-  it('lists read, fetch and merge request problems in that order', () => {
+  it('lists read, fetch, merge request and issue problems in that order', () => {
     const project: Project = {
       ...projectOf(P.echo),
       local: { state: 'failed', error: 'not a git repository' },
       network: {
         ...projectOf(P.echo).network,
         fetchError: 'could not resolve host',
-        mergeRequestsError: 'glab: 401'
+        mergeRequestsError: 'glab: 401',
+        issuesError: 'gh: 401'
       }
     }
     expect(projectProblems(project)).toEqual([
       { kind: 'read', message: 'not a git repository' },
       { kind: 'fetch', message: 'could not resolve host' },
-      { kind: 'merge-requests', message: 'glab: 401' }
+      { kind: 'merge-requests', message: 'glab: 401' },
+      { kind: 'issues', message: 'gh: 401' }
     ])
+  })
+
+  it('tells a project on github.com from the others by its remote', () => {
+    const withOrigin = (origin: string | null): Project[] => [{ ...projectOf(P.echo), origin }]
+    for (const origin of ['git@github.com:alex/echo.git', 'https://github.com/alex/echo', 'ssh://git@github.com/alex/echo.git']) {
+      expect(hasGitHubProject(withOrigin(origin))).toBe(true)
+    }
+    for (const origin of ['git@gitlab.example.com:acme/echo.git', 'https://notgithub.com/alex/echo', 'git@github.company.com:a/b.git', null]) {
+      expect(hasGitHubProject(withOrigin(origin))).toBe(false)
+    }
+    expect(hasGitHubProject([])).toBe(false)
   })
 
   it('counts a read that failed without a message', () => {

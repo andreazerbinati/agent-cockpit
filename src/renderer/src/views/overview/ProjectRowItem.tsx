@@ -11,7 +11,7 @@ import { SessionChip } from '../../components/SessionChip'
 
 /** Column template shared by the header and the rows. Below the `wide` breakpoint the sessions move to a second line. */
 export const ROW_GRID =
-  'grid items-start gap-x-3 grid-cols-[minmax(0,1fr)_104px_84px_48px_48px_48px_72px_72px_104px_92px] wide:grid-cols-[minmax(180px,1fr)_minmax(0,1.6fr)_104px_84px_48px_48px_48px_72px_72px_104px_92px]'
+  'grid items-start gap-x-3 grid-cols-[minmax(0,1fr)_104px_84px_48px_48px_48px_72px_72px_104px_64px_92px] wide:grid-cols-[minmax(180px,1fr)_minmax(0,1.6fr)_104px_84px_48px_48px_48px_72px_72px_104px_64px_92px]'
 
 const MAX_CHIPS = 4
 const MAX_MR_LINKS = 2
@@ -53,6 +53,7 @@ export function ProjectRowItem({ row, onOpen }: { row: ProjectRow; onOpen: (id: 
   const { project, sessions, counts } = row
   const waiting = counts.sessions.waiting > 0
   const openMrs = openMergeRequests(project)
+  const issues = project.issues
   const problems = projectProblems(project)
   // After a failed read the counts are old (an earlier successful read) or may be incomplete: dim them and say which.
   // Also while the project is read again, as long as the error stands.
@@ -171,6 +172,22 @@ export function ProjectRowItem({ row, onOpen }: { row: ProjectRow; onOpen: (id: 
             <span className="text-muted" title={openMrs.slice(MAX_MR_LINKS).map((m) => `!${m.iid} ${m.title}`).join('\n')}>
               +{openMrs.length - MAX_MR_LINKS}
             </span>
+          )}
+        </div>
+
+        {/* Not dimmed after a failed read: issues come from the network refresh, not from the read of the project. */}
+        <div
+          className="text-sm"
+          title={
+            issues === null
+              ? 'Open issues not read'
+              : `${plural(issues.issues.length, 'open issue')}${issues.partial ? ', and some that were not read' : ''}`
+          }
+        >
+          {issues === null || issues.issues.length === 0 ? (
+            DASH
+          ) : (
+            <span className="text-fg">{`${issues.issues.length}${issues.partial ? '+' : ''}`}</span>
           )}
         </div>
 

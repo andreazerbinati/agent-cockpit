@@ -4,6 +4,7 @@ import type {
   ClassifiedProject,
   DigestFacts,
   DigestsRead,
+  IssueData,
   MergeRequestData,
   OpenSession,
   Project,
@@ -13,6 +14,7 @@ import type {
   Snapshot,
   Worktree
 } from '@shared/model'
+import type { IssuesRead } from '../scan/network/issues'
 import { systemTimers, type CockpitDeps } from './cockpit'
 import type { SnapshotStore } from './snapshot-store'
 
@@ -117,6 +119,23 @@ export function makeMergeRequestData(readAt = 1): MergeRequestData {
   return { readAt, partial: false, mergeRequests: [] }
 }
 
+export function makeIssueData(readAt = 1, numbers: number[] = [1]): IssueData {
+  return {
+    readAt,
+    partial: false,
+    issues: numbers.map((number) => ({
+      number,
+      title: `Issue ${number}`,
+      labels: [],
+      assignees: [],
+      author: null,
+      createdAt: null,
+      updatedAt: null,
+      webUrl: `https://github.com/owner/repo/issues/${number}`
+    }))
+  }
+}
+
 export interface Deferred {
   promise: Promise<void>
   release(): void
@@ -145,6 +164,7 @@ export interface World {
   /** `fetchPrune` result per path; defaults to success. */
   fetchResults: Map<string, { code: number; stderr: string }>
   mergeRequestResult: { data: MergeRequestData | null; error: string | null }
+  issuesResult: IssuesRead
   failSessions: boolean
   digests: DigestsRead
   failDigests: boolean
@@ -167,6 +187,7 @@ export interface Harness {
     readGraph: string[]
     fetchPrune: string[]
     readMergeRequests: string[]
+    readIssues: string[]
     classify: number
     sessionReads: number
     digestReads: number
@@ -180,6 +201,7 @@ export interface Harness {
 
 export interface HarnessOptions {
   glab?: boolean
+  gh?: boolean
   git?: boolean
 }
 
@@ -194,6 +216,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     stored: new Map(),
     fetchResults: new Map(),
     mergeRequestResult: { data: makeMergeRequestData(), error: null },
+    issuesResult: { kind: 'read', data: makeIssueData(), error: null },
     failSessions: false,
     digests: { digests: [], readAt: 1, folderFound: true, warnings: [] },
     failDigests: false,
@@ -208,6 +231,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     readGraph: [],
     fetchPrune: [],
     readMergeRequests: [],
+    readIssues: [],
     classify: 0,
     sessionReads: 0,
     digestReads: 0,
@@ -270,6 +294,15 @@ export function createHarness(options: HarnessOptions = {}): Harness {
           readMergeRequests: (origin) => {
             calls.readMergeRequests.push(origin)
             return Promise.resolve(world.mergeRequestResult)
+          }
+        }
+      : null,
+    gh: options.gh
+      ? {
+          path: '/usr/bin/gh',
+          readIssues: (origin) => {
+            calls.readIssues.push(origin)
+            return Promise.resolve(world.issuesResult)
           }
         }
       : null,

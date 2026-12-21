@@ -57,6 +57,9 @@ function ColumnHeader() {
       <span className={h} title="Open merge requests">
         Open MRs
       </span>
+      <span className={h} title="Open issues">
+        Issues
+      </span>
       <span className={h}>Activity</span>
     </div>
   )
@@ -80,6 +83,9 @@ function QuietRow({ row, onOpen }: { row: ProjectRow; onOpen: (id: string) => vo
           <span className="text-xs text-muted">{plural(counts.stashes, 'stash', 'stashes')}</span>
         )}
         {counts.digests > 0 && <span className="text-xs text-muted">{plural(counts.digests, 'digest')}</span>}
+        {project.issues !== null && project.issues.issues.length > 0 && (
+          <span className="text-xs text-muted">{plural(project.issues.issues.length, 'open issue')}</span>
+        )}
         <span className="w-20 shrink-0 text-right text-xs text-muted">
           {counts.lastActivityAt > 0 ? formatAgo(counts.lastActivityAt, now) : ''}
         </span>

@@ -55,6 +55,32 @@ export interface MergeRequestData {
 }
 
 // ---------------------------------------------------------------------------
+// Issues (read by the network refresh, kept with the project; they change no class)
+// ---------------------------------------------------------------------------
+
+/** An open issue of the project's GitHub repository. */
+export interface Issue {
+  number: number
+  title: string
+  labels: string[]
+  /** Logins of the assignees. */
+  assignees: string[]
+  /** Login of who opened it. */
+  author: string | null
+  createdAt: Millis | null
+  updatedAt: Millis | null
+  webUrl: string
+}
+
+/** The open issues one network refresh read for one project, newest update first. */
+export interface IssueData {
+  readAt: Millis
+  /** True when some pages could not be read, or there are more pages than the refresh reads. */
+  partial: boolean
+  issues: Issue[]
+}
+
+// ---------------------------------------------------------------------------
 // Local facts: what the local read returns, before classification
 // ---------------------------------------------------------------------------
 
@@ -344,6 +370,8 @@ export interface Project extends ClassifiedProject {
   active: boolean
   /** Ids of the open sessions whose working directory is inside the project. */
   sessionIds: string[]
+  /** The open issues the last network refresh read; null when none read them, or the project has none to show. */
+  issues: IssueData | null
   local: { state: 'idle' | 'reading' | 'failed'; error: string | null }
   network: {
     state: 'idle' | 'refreshing'
@@ -351,6 +379,7 @@ export interface Project extends ClassifiedProject {
     fetchedAt: Millis | null
     fetchError: string | null
     mergeRequestsError: string | null
+    issuesError: string | null
   }
 }
 
@@ -363,7 +392,7 @@ export interface Snapshot {
   /** True when the snapshot comes from the copy saved at the previous run. */
   fromDisk: boolean
   perimeter: { root: string; maxDepth: number }
-  tools: { git: string | null; glab: string | null }
+  tools: { git: string | null; glab: string | null; gh: string | null }
   sessionsRead: { readAt: Millis | null; storeFound: boolean; warnings: string[] }
   /** Every digest of the knowledge folder, newest `updatedAt` first. Not saved between runs. */
   digests: Digest[]

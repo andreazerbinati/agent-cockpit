@@ -348,6 +348,14 @@ describe('Overview', () => {
       expect(within(row).getByText('Merge requests not read').getAttribute('title')).toBe('glab: 401')
     })
 
+    it('marks an issue read that failed', async () => {
+      await setup(
+        withProject(testSnapshot(), P.alpha, (p) => ({ ...p, network: { ...p.network, issuesError: 'gh: 401' } }))
+      )
+      const row = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+      expect(within(row).getByText('Issues not read').getAttribute('title')).toBe('gh: 401')
+    })
+
     it('shows at most two problem lines and counts the rest', async () => {
       await setup(
         withProject(testSnapshot(), P.alpha, (p) => ({
@@ -438,5 +446,54 @@ describe('Overview', () => {
     renderWithApi(<FocusHarness id="/nowhere" />, createFakeApi(snapshot))
     await screen.findByRole('heading', { name: 'Agent Cockpit' })
     expect(document.activeElement).toBe(screen.getByRole('main'))
+  })
+})
+
+describe('Overview issues', () => {
+  const issues = (count: number, partial = false): Project['issues'] => ({
+    readAt: 0,
+    partial,
+    issues: Array.from({ length: count }, (_, i) => ({
+      number: i + 1,
+      title: `Issue ${i + 1}`,
+      labels: [],
+      assignees: [],
+      author: null,
+      createdAt: null,
+      updatedAt: null,
+      webUrl: `https://github.com/alex/alpha/issues/${i + 1}`
+    }))
+  })
+  const rowOf = (name: string): HTMLElement => screen.getByRole('button', { name: `Open project ${name}` }).closest('li')!
+
+  it('counts the open issues of an active project, and says when they were not read', async () => {
+    await setup(withProject(testSnapshot(), P.alpha, (p) => ({ ...p, issues: issues(3) })))
+    expect(within(rowOf('alpha')).getByTitle('3 open issues').textContent).toBe('3')
+    expect(within(rowOf('bravo')).getByTitle('Open issues not read').textContent).toBe('–')
+  })
+
+  it('marks a count that leaves out issues that were not read', async () => {
+    await setup(withProject(testSnapshot(), P.alpha, (p) => ({ ...p, issues: issues(2, true) })))
+    expect(within(rowOf('alpha')).getByTitle('2 open issues, and some that were not read').textContent).toBe('2+')
+  })
+
+  it('leaves a project with open issues and nothing else among the quiet ones, with their number', async () => {
+    await setup(withProject(testSnapshot(), P.echo, (p) => ({ ...p, issues: issues(4) })))
+    expect(rowNames()).not.toContain('echo')
+    fireEvent.click(screen.getByRole('button', { name: /quiet project/ }))
+    const row = screen.getByText('echo').closest('li')!
+    expect(within(row).getByText('4 open issues')).toBeTruthy()
+  })
+
+  it('does not warn that gh is missing when no project is on GitHub', async () => {
+    const snapshot = { ...testSnapshot(), tools: { git: '/usr/bin/git', glab: '/usr/bin/glab', gh: null } }
+    await setup(snapshot)
+    expect(screen.queryByText('gh not found: issues unavailable')).toBeNull()
+  })
+
+  it('warns that gh is missing when a project is on GitHub', async () => {
+    const snapshot = { ...testSnapshot(), tools: { git: '/usr/bin/git', glab: '/usr/bin/glab', gh: null } }
+    await setup(withProject(snapshot, P.echo, (p) => ({ ...p, origin: 'git@github.com:alex/echo.git' })))
+    expect(screen.getByText('gh not found: issues unavailable')).toBeTruthy()
   })
 })

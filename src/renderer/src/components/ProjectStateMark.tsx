@@ -3,7 +3,7 @@ import { PROBLEM_LABEL, projectProblems } from '../state/selectors'
 import { Spinner } from './Spinner'
 import { WarningIcon } from './icons'
 
-/** Shows that a project is being read, is being fetched, or has a problem (read, fetch, merge requests). Nothing otherwise. */
+/** Shows that a project is being read, is being fetched, or has a problem (read, fetch, merge requests, issues). Nothing otherwise. */
 export function ProjectStateMark({ project }: { project: Project }) {
   if (project.local.state === 'failed') {
     return (
@@ -28,7 +28,7 @@ export function ProjectStateMark({ project }: { project: Project }) {
     return (
       <span
         className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-muted"
-        title="Fetching the remote and reading merge requests"
+        title="Fetching the remote and reading merge requests and issues"
       >
         <Spinner />
         Fetching

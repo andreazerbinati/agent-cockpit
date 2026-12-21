@@ -7,6 +7,7 @@ import {
   deferred,
   makeBranch,
   makeDigest,
+  makeIssueData,
   makeMergeRequestData,
   makeProject,
   makeSession,
@@ -20,8 +21,9 @@ const savedProject = (path: string): Project => ({
   id: path,
   active: false,
   sessionIds: [],
+  issues: null,
   local: { state: 'idle', error: null },
-  network: { state: 'idle', fetchedAt: 5, fetchError: null, mergeRequestsError: null }
+  network: { state: 'idle', fetchedAt: 5, fetchError: null, mergeRequestsError: null, issuesError: null }
 })
 
 let current: Cockpit | null = null
@@ -140,7 +142,7 @@ describe('launch', () => {
     await cockpit.start()
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     expect(h.emitted).toHaveLength(1)
-    expect(last(h).tools).toEqual({ git: null, glab: null })
+    expect(last(h).tools).toEqual({ git: null, glab: null, gh: null })
     expect(last(h).projects).toEqual([])
     expect(h.calls.discover).toBe(0)
     expect(h.calls.sessionReads).toBe(0)
@@ -497,7 +499,8 @@ describe('network refresh', () => {
       state: 'idle',
       fetchedAt: 1_000_000,
       fetchError: null,
-      mergeRequestsError: null
+      mergeRequestsError: null,
+      issuesError: null
     })
     expect(cockpit.getSnapshot().tools.glab).toBe('/usr/bin/glab')
   })
@@ -638,7 +641,7 @@ describe('network refresh', () => {
   })
 
   it('never touches the network unless refreshNetwork is called', async () => {
-    const { h, cockpit } = build({ glab: true })
+    const { h, cockpit } = build({ glab: true, gh: true })
     h.world.paths = ['/dev/a']
     h.world.projects.set('/dev/a', makeProject('/dev/a', { origin: 'o' }))
     await cockpit.start()
@@ -651,6 +654,7 @@ describe('network refresh', () => {
     await cockpit.stop()
     expect(h.calls.fetchPrune).toEqual([])
     expect(h.calls.readMergeRequests).toEqual([])
+    expect(h.calls.readIssues).toEqual([])
     expect(h.calls.mergeRequestSaves).toEqual([])
   })
 })
@@ -1247,6 +1251,129 @@ describe('digests', () => {
       await cockpit.start()
       await cockpit.stop()
       expect(JSON.stringify(h.calls.snapshotSaves)).not.toContain('/k/a.md')
+    })
+  })
+})
+
+describe('issues', () => {
+  const ORIGIN = 'git@github.com:owner/a.git'
+
+  async function started(options: HarnessOptions = { gh: true }): Promise<{ h: Harness; cockpit: Cockpit }> {
+    const built = build(options)
+    built.h.world.paths = ['/dev/a']
+    built.h.world.projects.set('/dev/a', makeProject('/dev/a', { origin: ORIGIN }))
+    await built.cockpit.start()
+    return built
+  }
+  const project = (cockpit: Cockpit) => cockpit.getSnapshot().projects[0]!
+
+  it('reads the open issues of a project in the network refresh and shows them with the project', async () => {
+    const { h, cockpit } = await started()
+    expect(project(cockpit).issues).toBeNull()
+    h.world.issuesResult = { kind: 'read', data: makeIssueData(7, [3, 1]), error: null }
+
+    await cockpit.refreshNetwork('/dev/a')
+
+    expect(h.calls.readIssues).toEqual([ORIGIN])
+    expect(project(cockpit).issues).toEqual(makeIssueData(7, [3, 1]))
+    expect(project(cockpit).network).toMatchObject({ state: 'idle', issuesError: null })
+    expect(cockpit.getSnapshot().tools.gh).toBe('/usr/bin/gh')
+  })
+
+  it('keeps the issues across local reads, also one that fails', async () => {
+    const { h, cockpit } = await started()
+    await cockpit.refreshNetwork('/dev/a')
+    await cockpit.refreshLocal('/dev/a')
+    expect(project(cockpit).issues).toEqual(makeIssueData())
+    h.world.failing.add('/dev/a')
+    await cockpit.refreshLocal()
+    expect(project(cockpit).local.state).toBe('failed')
+    expect(project(cockpit).issues).toEqual(makeIssueData())
+    expect(h.calls.readIssues).toHaveLength(1)
+  })
+
+  it('shows partial issues together with the error that cut the read short', async () => {
+    const { h, cockpit } = await started()
+    h.world.issuesResult = { kind: 'read', data: { ...makeIssueData(), partial: true }, error: 'gh-timeout: slow' }
+    await cockpit.refreshNetwork('/dev/a')
+    expect(project(cockpit).issues?.partial).toBe(true)
+    expect(project(cockpit).network.issuesError).toBe('gh-timeout: slow')
+  })
+
+  it('keeps the issues of the previous refresh when a read fails, and clears the error when the next works', async () => {
+    const { h, cockpit } = await started()
+    await cockpit.refreshNetwork('/dev/a')
+    h.world.issuesResult = { kind: 'failed', error: 'gh-failed: gh: Bad credentials (HTTP 401)\nmore' }
+    await cockpit.refreshNetwork('/dev/a')
+    expect(project(cockpit).issues).toEqual(makeIssueData())
+    expect(project(cockpit).network.issuesError).toBe('gh-failed: gh: Bad credentials (HTTP 401)')
+    expect(project(cockpit).network.fetchedAt).toBe(1_000_000)
+
+    h.world.issuesResult = { kind: 'read', data: makeIssueData(9, []), error: null }
+    await cockpit.refreshNetwork('/dev/a')
+    expect(project(cockpit).issues).toEqual(makeIssueData(9, []))
+    expect(project(cockpit).network.issuesError).toBeNull()
+  })
+
+  it('records a reader that throws', async () => {
+    const { h, cockpit } = await started()
+    h.deps.gh!.readIssues = () => Promise.reject(new Error('boom'))
+    await cockpit.refreshNetwork('/dev/a')
+    expect(project(cockpit).network).toMatchObject({ state: 'idle', issuesError: 'boom' })
+  })
+
+  it('drops the issues of a project that has none to show any more', async () => {
+    const { h, cockpit } = await started()
+    await cockpit.refreshNetwork('/dev/a')
+    h.world.issuesResult = { kind: 'skipped', reason: 'no-push' }
+    await cockpit.refreshNetwork('/dev/a')
+    expect(project(cockpit).issues).toBeNull()
+    expect(project(cockpit).network.issuesError).toBeNull()
+  })
+
+  it('reads no issue without gh, and exposes tools.gh null', async () => {
+    const { h, cockpit } = await started({ gh: false })
+    await cockpit.refreshNetwork('/dev/a')
+    expect(h.calls.fetchPrune).toEqual(['/dev/a'])
+    expect(h.calls.readIssues).toEqual([])
+    expect(project(cockpit).issues).toBeNull()
+    expect(cockpit.getSnapshot().tools.gh).toBeNull()
+  })
+
+  it('saves the issues with the projects and shows the saved ones at the next launch', async () => {
+    const { h, cockpit } = await started()
+    await cockpit.refreshNetwork('/dev/a')
+    await cockpit.stop()
+    const saved = h.calls.snapshotSaves[h.calls.snapshotSaves.length - 1]!
+    expect(saved[0]?.issues).toEqual(makeIssueData())
+
+    const next = build({ gh: true })
+    next.h.world.savedProjects = saved
+    next.h.world.paths = ['/dev/a']
+    next.h.world.projects.set('/dev/a', makeProject('/dev/a', { origin: ORIGIN }))
+    await next.cockpit.start()
+    expect(next.h.emitted[0]?.fromDisk).toBe(true)
+    expect(next.h.emitted[0]?.projects[0]?.issues).toEqual(makeIssueData())
+    expect(project(next.cockpit).issues).toEqual(makeIssueData())
+    expect(next.h.calls.readIssues).toEqual([])
+  })
+
+  it('launches from a copy saved before issues existed, or holding something else in their place', async () => {
+    const { h, cockpit } = build({ gh: true })
+    const old = savedProject('/dev/a') as unknown as Record<string, unknown>
+    delete old['issues']
+    old['network'] = { state: 'idle', fetchedAt: 5, fetchError: null, mergeRequestsError: null }
+    const odd = { ...savedProject('/dev/b'), issues: { readAt: 'yesterday' } } as unknown as Project
+    h.world.savedProjects = [old as unknown as Project, odd]
+    h.world.paths = ['/dev/a', '/dev/b']
+    await cockpit.start()
+    expect(h.emitted[0]?.projects.map((p) => p.issues)).toEqual([null, null])
+    expect(h.emitted[0]?.projects[0]?.network).toEqual({
+      state: 'idle',
+      fetchedAt: 5,
+      fetchError: null,
+      mergeRequestsError: null,
+      issuesError: null
     })
   })
 })

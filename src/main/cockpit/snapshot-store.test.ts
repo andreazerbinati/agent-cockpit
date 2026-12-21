@@ -22,8 +22,9 @@ function savedProject(path: string): Project {
     id: path,
     active: false,
     sessionIds: [],
+    issues: null,
     local: { state: 'idle', error: null },
-    network: { state: 'idle', fetchedAt: null, fetchError: null, mergeRequestsError: null }
+    network: { state: 'idle', fetchedAt: null, fetchError: null, mergeRequestsError: null, issuesError: null }
   }
 }
 

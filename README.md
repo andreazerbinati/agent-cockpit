@@ -8,6 +8,7 @@ Agent Cockpit is a read-only macOS app. It shows every git repository under `~/d
 - Node 24.
 - `git`.
 - `glab`, optional. It is used only by "Fetch & merge requests", and must be authenticated for the GitLab host of your repositories.
+- `gh`, optional. It is used only by "Fetch & merge requests", to read the open issues of the repositories on github.com, and must be authenticated for github.com.
 - Python, only for `npm run compare`, which also needs a script that is not in this repository (see Checks).
 
 ## Run
@@ -40,11 +41,15 @@ It reads:
 - the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`;
 - the front matter of the Markdown files in `~/dev/knowledge` (the digests); the rest of each file is never read.
 
-It runs `git fetch --prune` and reads merge requests through `glab` only when "Fetch & merge requests" is pressed.
+It runs `git fetch --prune`, reads merge requests through `glab` and reads open issues through `gh` only when "Fetch & merge requests" is pressed.
+
+The issues it reads are those of the repositories on github.com that the account `gh` is signed in to can push to. For each of them it asks GitHub for the repository, to learn that, and then for its open issues; it sends nothing else.
 
 It never changes a working tree, branch, stash or session.
 
 From a commit selected in the lane graph, "Discuss in Claude" asks the Claude desktop app for a new Claude Code session about the branch of that commit, in the checkout of the branch and with a prompt ready to send. The cockpit only opens the link; what the session then does is outside it.
+
+Opening an issue opens its `https://github.com` link in the browser. The link comes from what `gh` returned and is checked against the issues shown before it is opened.
 
 Opening the artifact of a digest opens a `https://claude.ai` link in the browser. The link comes from the digest's front matter and is checked again before it is opened.
 
@@ -53,7 +58,7 @@ Opening the artifact of a digest opens a `https://claude.ai` link in the browser
 - `src/shared`: the domain model and the IPC contract.
 - `src/main/scan/git`: discovery, local read, commit graph.
 - `src/main/scan/classify`: class rules, pure.
-- `src/main/scan/network`: merge requests through `glab`, saved per project.
+- `src/main/scan/network`: merge requests through `glab`, saved per project, and open issues through `gh`.
 - `src/main/sessions`: session reader.
 - `src/main/digests`: digest reader.
 - `src/main/cockpit`: builds the snapshot.

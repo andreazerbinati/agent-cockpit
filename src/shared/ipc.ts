@@ -15,7 +15,7 @@ export interface CockpitApi {
   onSnapshot(listener: (snapshot: Snapshot) => void): () => void
   /** Re-reads local state without the network: one project, or the whole perimeter. */
   refreshLocal(projectId?: string): Promise<void>
-  /** `git fetch --prune` and a read of merge requests: one project, or every project with a remote. */
+  /** `git fetch --prune` and a read of merge requests and open issues: one project, or every project with a remote. */
   refreshNetwork(projectId?: string): Promise<void>
   /** Commits of the unmerged branches of one project, for the lane graph. */
   getGraph(projectId: string): Promise<ProjectGraph>
@@ -25,6 +25,8 @@ export interface CockpitApi {
   openPath(path: string, target: OpenTarget): Promise<void>
   /** Opens a merge request in the browser. */
   openMergeRequest(url: string): Promise<void>
+  /** Opens an open issue of a project of the snapshot in the browser. */
+  openIssue(url: string): Promise<void>
   /**
    * Starts a discussion about the branch of one commit of the graph: `open` asks the Claude desktop
    * app for a new Claude Code session in the checkout of the branch, with the prompt in the composer
@@ -53,6 +55,7 @@ export const CHANNELS = {
   openSession: 'cockpit:open-session',
   openPath: 'cockpit:open-path',
   openMergeRequest: 'cockpit:open-merge-request',
+  openIssue: 'cockpit:open-issue',
   discussCommit: 'cockpit:discuss-commit',
   openDigest: 'cockpit:open-digest',
   openDigestArtifact: 'cockpit:open-digest-artifact',

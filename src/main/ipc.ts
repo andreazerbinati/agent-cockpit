@@ -79,6 +79,7 @@ export function registerIpc({ ipcMain, cockpit, opener, isTrustedSender }: IpcDe
   handle(CHANNELS.openSession, (sessionId) => opener.openSession(parseText(sessionId, 'sessionId')))
   handle(CHANNELS.openPath, (path, target) => opener.openPath(parseText(path, 'path'), parseTarget(target)))
   handle(CHANNELS.openMergeRequest, (url) => opener.openMergeRequest(parseText(url, 'url')))
+  handle(CHANNELS.openIssue, (url) => opener.openIssue(parseText(url, 'url')))
   handle(CHANNELS.discussCommit, (projectId, hash, action) =>
     opener.discussCommit(parseText(projectId, 'projectId'), parseText(hash, 'hash'), parseDiscussAction(action))
   )

@@ -58,13 +58,19 @@ _Avoid_: main branch, trunk
 **In a long-lived branch**:
 The work of a branch is in a long-lived branch when that branch contains its tip, or when a merged merge request that covers its tip put it there: the long-lived branch contains the squash commit of the merge request, or is its target. The work can be in several long-lived branches at once.
 
+### Issues
+
+**Issue**:
+An open issue of the GitHub repository a project is cloned from. The cockpit reads the issues of a project only when the developer can push to that repository, so a clone of someone else's repository shows none. An issue changes no class and does not make a project active.
+_Avoid_: ticket, task
+
 ### Reading
 
 **Local read**:
 Reading the state of one project from its repository on disk, without the network.
 
 **Network refresh**:
-Fetching one project's remote and reading its merge requests, done only when the developer asks.
+Fetching one project's remote and reading its merge requests and its issues, done only when the developer asks.
 
 ### Classes
 

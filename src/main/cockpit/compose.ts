@@ -1,10 +1,10 @@
 import { classifyProject } from '../scan/classify'
 import { countCommitsBetween, createGit, discoverProjects, readProjectFacts, readProjectGraph } from '../scan/git'
-import { createGlab, createMergeRequestStore, readMergeRequests } from '../scan/network'
+import { createGh, createGlab, createMergeRequestStore, readIssues, readMergeRequests } from '../scan/network'
 import { createDigestReader } from '../digests'
 import { createSessionReader } from '../sessions'
 import type { Snapshot } from '@shared/model'
-import { createCockpit, systemTimers, type Cockpit, type GitReaders, type GlabReader } from './cockpit'
+import { createCockpit, systemTimers, type Cockpit, type GhReader, type GitReaders, type GlabReader } from './cockpit'
 import { createSnapshotStore } from './snapshot-store'
 import { join } from 'node:path'
 
@@ -12,6 +12,7 @@ export interface DefaultCockpitOptions {
   /** Absolute paths found by `findTool`; null when the tool is not installed. */
   gitPath: string | null
   glabPath: string | null
+  ghPath: string | null
   /** Perimeter root, already expanded. */
   root: string
   maxDepth: number
@@ -46,11 +47,21 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
     }
   }
 
+  let gh: GhReader | null = null
+  if (options.ghPath !== null) {
+    const runner = createGh(options.ghPath)
+    gh = {
+      path: options.ghPath,
+      readIssues: (originUrl, now) => readIssues(runner, originUrl, now)
+    }
+  }
+
   return createCockpit({
     root: options.root,
     maxDepth: options.maxDepth,
     git,
     glab,
+    gh,
     classify: (facts, now) => classifyProject(facts, now),
     sessionReader: createSessionReader(),
     digestReader: createDigestReader({ root: options.digestRoot }),

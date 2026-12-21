@@ -105,6 +105,28 @@ export function validateMergeRequestUrl(snapshot: Snapshot, url: string): string
   return url
 }
 
+/** The issue URLs the snapshot knows: those of the open issues read for its projects. */
+export function knownIssueUrls(snapshot: Snapshot): Set<string> {
+  const urls = new Set<string>()
+  for (const project of snapshot.projects) {
+    for (const issue of project.issues?.issues ?? []) urls.add(issue.webUrl)
+  }
+  return urls
+}
+
+/** The URL itself, when it is `https:` and appears in the snapshot. */
+export function validateIssueUrl(snapshot: Snapshot, url: string): string {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new OpenRejectedError('Not a URL')
+  }
+  if (parsed.protocol !== 'https:') throw new OpenRejectedError('Only https URLs can be opened')
+  if (!knownIssueUrls(snapshot).has(url)) throw new OpenRejectedError('Unknown issue')
+  return url
+}
+
 /** True for a non-empty absolute path; a relative one could be read as an option by `/usr/bin/open`. */
 export function isAbsolutePath(path: unknown): path is string {
   return typeof path === 'string' && path !== '' && !path.includes('\0') && isAbsolute(path)
@@ -206,6 +228,7 @@ export interface Opener {
   openSession(sessionId: string): Promise<void>
   openPath(path: string, target: OpenTarget): Promise<void>
   openMergeRequest(url: string): Promise<void>
+  openIssue(url: string): Promise<void>
   discussCommit(projectId: string, hash: string, action: DiscussAction): Promise<void>
   openDigest(path: string, target: DigestTarget): Promise<void>
   openDigestArtifact(path: string): Promise<void>
@@ -244,6 +267,10 @@ export function createOpener(deps: OpenDeps): Opener {
 
     async openMergeRequest(url) {
       await deps.shell.openExternal(validateMergeRequestUrl(deps.getSnapshot(), url))
+    },
+
+    async openIssue(url) {
+      await deps.shell.openExternal(validateIssueUrl(deps.getSnapshot(), url))
     },
 
     async discussCommit(projectId, hash, action) {

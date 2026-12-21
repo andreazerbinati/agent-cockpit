@@ -4,6 +4,7 @@ import type {
   DigestAge,
   DigestFacts,
   DigestsRead,
+  IssueData,
   Millis,
   MergeRequestData,
   OpenSession,
@@ -15,6 +16,7 @@ import type {
   Snapshot
 } from '@shared/model'
 import { mapLimit } from '../scan/git/concurrency'
+import type { IssuesRead } from '../scan/network/issues'
 import { chooseAgeRef, placeDigest } from './digest-join'
 import { checkoutsOf, isActiveProject, placeSession, type Checkout } from './session-join'
 import type { SnapshotStore } from './snapshot-store'
@@ -66,6 +68,12 @@ export interface GlabReader {
   ): Promise<{ data: MergeRequestData | null; error: string | null }>
 }
 
+/** What the service needs from gh. Absent when there is no gh binary. */
+export interface GhReader {
+  path: string
+  readIssues(originUrl: string, now: Millis): Promise<IssuesRead>
+}
+
 export interface MergeRequestStorage {
   load(projectPath: string): Promise<MergeRequestData | null>
   save(projectPath: string, data: MergeRequestData): Promise<void>
@@ -77,6 +85,7 @@ export interface CockpitDeps {
   maxDepth: number
   git: GitReaders | null
   glab: GlabReader | null
+  gh: GhReader | null
   classify(facts: ProjectFacts, now: Millis): ClassifiedProject
   sessionReader: { read(): Promise<SessionsRead> }
   digestReader: { read(): Promise<DigestsRead> }
@@ -97,7 +106,7 @@ export interface Cockpit {
   getSnapshot(): Snapshot
   /** Local read of one project (rejects for an unknown id) or of the whole perimeter. */
   refreshLocal(projectId?: string): Promise<void>
-  /** Fetch and merge request read of one project (rejects for an unknown id) or of every project with an origin. */
+  /** Fetch, merge request read and issue read of one project (rejects for an unknown id) or of every project with an origin. */
   refreshNetwork(projectId?: string): Promise<void>
   getGraph(projectId: string): Promise<ProjectGraph>
   onWindowFocus(): void
@@ -116,6 +125,8 @@ interface AgePlan {
 
 interface Entry {
   data: ClassifiedProject
+  /** The open issues of the last network refresh that read them; kept across local reads. */
+  issues: IssueData | null
   local: Project['local']
   network: Project['network']
 }
@@ -124,7 +135,8 @@ const idleNetwork = (): Project['network'] => ({
   state: 'idle',
   fetchedAt: null,
   fetchError: null,
-  mergeRequestsError: null
+  mergeRequestsError: null,
+  issuesError: null
 })
 
 /** First line of the message, no stack, at most 160 characters. */
@@ -167,9 +179,20 @@ function classifiedOf(project: Project): ClassifiedProject {
   delete copy.id
   delete copy.active
   delete copy.sessionIds
+  delete copy.issues
   delete copy.local
   delete copy.network
   return copy as ClassifiedProject
+}
+
+/** The issues of a saved project; null for a copy saved before issues existed, or with another shape. */
+function savedIssues(project: Project): IssueData | null {
+  const issues: unknown = project.issues
+  if (typeof issues !== 'object' || issues === null) return null
+  const data = issues as Record<string, unknown>
+  return typeof data.readAt === 'number' && typeof data.partial === 'boolean' && Array.isArray(data.issues)
+    ? (issues as IssueData)
+    : null
 }
 
 function baseName(path: string): string {
@@ -178,7 +201,7 @@ function baseName(path: string): string {
 }
 
 export function createCockpit(deps: CockpitDeps): Cockpit {
-  const { git, glab, timers } = deps
+  const { git, glab, gh, timers } = deps
   const entries = new Map<string, Entry>()
   let rawSessions: OpenSession[] = []
   let sessionsInfo: Snapshot['sessionsRead'] = { readAt: null, storeFound: true, warnings: [] }
@@ -222,6 +245,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       id: entry.data.path,
       active: isActiveProject(entry.data, sessionIds.length),
       sessionIds,
+      issues: entry.issues,
       local: entry.local,
       network: entry.network
     }
@@ -287,7 +311,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       reading,
       fromDisk,
       perimeter: { root: deps.root, maxDepth: deps.maxDepth },
-      tools: { git: git?.path ?? null, glab: glab?.path ?? null },
+      tools: { git: git?.path ?? null, glab: glab?.path ?? null, gh: gh?.path ?? null },
       sessionsRead: sessionsInfo,
       digests,
       digestsRead: digestsInfo
@@ -379,6 +403,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       const keep = failure !== undefined && current !== undefined && !hasReadFailed(current.data)
       result = {
         data: keep ? current.data : data,
+        issues: current?.issues ?? null,
         local:
           failure === undefined
             ? { state: 'idle', error: null }
@@ -390,6 +415,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       const current = entries.get(path)
       result = {
         data: current?.data ?? emptyData(path, baseName(path), deps.now(), message),
+        issues: current?.issues ?? null,
         local: { state: 'failed', error: message },
         network: current?.network ?? idleNetwork()
       }
@@ -476,6 +502,13 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     requestEmit()
   }
 
+  function setIssues(path: string, issues: IssueData | null, error: string | null): void {
+    const entry = entries.get(path)
+    if (!entry) return
+    entry.issues = issues
+    setNetwork(path, { issuesError: error === null ? null : shortMessage(error) })
+  }
+
   async function doNetworkOne(path: string): Promise<void> {
     const entry = entries.get(path)
     const origin = entry?.data.origin ?? null
@@ -504,6 +537,19 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
         setNetwork(path, { mergeRequestsError: problem === null ? null : shortMessage(problem) })
       } catch (error) {
         setNetwork(path, { mergeRequestsError: shortMessage(error) })
+      }
+    }
+
+    if (gh !== null) {
+      try {
+        const read = await gh.readIssues(origin, deps.now())
+        if (read.kind === 'read') setIssues(path, read.data, read.error)
+        // The issues of an earlier refresh stay: they are older, not wrong.
+        else if (read.kind === 'failed') setNetwork(path, { issuesError: shortMessage(read.error) })
+        // Not a GitHub repository the developer can push to: it has no issues to show.
+        else setIssues(path, null, null)
+      } catch (error) {
+        setNetwork(path, { issuesError: shortMessage(error) })
       }
     }
 
@@ -682,8 +728,10 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     for (const project of saved ?? []) {
       entries.set(project.path, {
         data: classifiedOf(project),
+        issues: savedIssues(project),
         local: { state: 'idle', error: null },
-        network: { ...project.network, state: 'idle' }
+        // A copy saved before a field existed lacks it: it starts from the idle value.
+        network: { ...idleNetwork(), ...project.network, state: 'idle' }
       })
     }
     fromDisk = entries.size > 0
