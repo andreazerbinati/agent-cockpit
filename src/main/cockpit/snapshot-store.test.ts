@@ -49,12 +49,12 @@ describe('snapshot store', () => {
     const loaded = await store.load()
     expect(loaded?.map((p) => p.path)).toEqual(['/dev/a', '/dev/b'])
     expect(await readdir(join(dir, 'nested'))).toEqual(['snapshot.json'])
-    expect(JSON.parse(await readFile(file, 'utf8')).version).toBe(1)
+    expect(JSON.parse(await readFile(file, 'utf8')).version).toBe(2)
   })
 
   it('ignores a corrupt file', async () => {
     const file = join(dir, 'snapshot.json')
-    await writeFile(file, '{"version": 1, "projects": [')
+    await writeFile(file, '{"version": 2, "projects": [')
     expect(await createSnapshotStore(file).load()).toBeNull()
   })
 
@@ -66,7 +66,7 @@ describe('snapshot store', () => {
 
   it('ignores a file whose projects have the wrong shape', async () => {
     const file = join(dir, 'snapshot.json')
-    await writeFile(file, JSON.stringify({ version: 1, projects: [{ id: 'x' }] }))
+    await writeFile(file, JSON.stringify({ version: 2, projects: [{ id: 'x' }] }))
     expect(await createSnapshotStore(file).load()).toBeNull()
   })
 })

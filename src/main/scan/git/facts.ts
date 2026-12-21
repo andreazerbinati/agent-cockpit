@@ -214,26 +214,61 @@ export function parseWorktreeList(text: string): ListedWorktree[] {
 
 // ---------------------------------------------------------------- merge requests
 
+/** `tipCovered` and `commitsAfter` of one merge request of a branch. */
+async function tipCoverage(
+  git: GitReader,
+  repo: string,
+  tip: string,
+  m: MergeRequest
+): Promise<Pick<BranchMergeRequest, 'tipCovered' | 'commitsAfter'>> {
+  if (m.state !== 'merged' || m.sha === null) return { tipCovered: null, commitsAfter: null }
+  const sha = m.sha
+  if (sha === tip) return { tipCovered: true, commitsAfter: 0 }
+  if (!FULL_OR_ABBREVIATED_SHA.test(sha)) return { tipCovered: false, commitsAfter: null }
+  const ancestor = await git.read(repo, ['merge-base', '--is-ancestor', tip, sha])
+  // 0: the tip is in the MR's sha; 1: it is not; anything else: the sha is not in this repository.
+  if (ancestor.code === 0) return { tipCovered: true, commitsAfter: 0 }
+  if (ancestor.code !== 1) return { tipCovered: false, commitsAfter: null }
+  const after = count(await run(git, repo, ['rev-list', '--count', `${sha}..${tip}`]))
+  return { tipCovered: false, commitsAfter: after }
+}
+
+/**
+ * The long-lived remote branches that contain `sha`, in the order of `longLived`. Null when `sha`
+ * is not a hash or git fails, which is what it does for a commit that is not in the repository.
+ */
+async function longLivedContaining(
+  git: GitReader,
+  repo: string,
+  sha: string,
+  longLived: readonly string[]
+): Promise<string[] | null> {
+  if (!FULL_OR_ABBREVIATED_SHA.test(sha)) return null
+  if (longLived.length === 0) return []
+  const refs = longLived.map((n) => `refs/remotes/${n}`)
+  const result = await git.read(repo, ['for-each-ref', `--contains=${sha}`, '--format=%(refname)', ...refs])
+  if (result.code !== 0) return null
+  const containing = new Set(lines(result.stdout))
+  return longLived.filter((n) => containing.has(`refs/remotes/${n}`))
+}
+
 async function branchMergeRequests(
   git: GitReader,
   repo: string,
   branch: string,
   tip: string,
-  all: readonly MergeRequest[]
+  all: readonly MergeRequest[],
+  longLived: readonly string[]
 ): Promise<BranchMergeRequest[]> {
   const mine = all.filter((m) => m.sourceBranch === branch)
   return Promise.all(
     mine.map(async (m): Promise<BranchMergeRequest> => {
-      if (m.state !== 'merged' || m.sha === null) return { ...m, tipCovered: null, commitsAfter: null }
-      const sha = m.sha
-      if (sha === tip) return { ...m, tipCovered: true, commitsAfter: 0 }
-      if (!FULL_OR_ABBREVIATED_SHA.test(sha)) return { ...m, tipCovered: false, commitsAfter: null }
-      const ancestor = await git.read(repo, ['merge-base', '--is-ancestor', tip, sha])
-      // 0: the tip is in the MR's sha; 1: it is not; anything else: the sha is not in this repository.
-      if (ancestor.code === 0) return { ...m, tipCovered: true, commitsAfter: 0 }
-      if (ancestor.code !== 1) return { ...m, tipCovered: false, commitsAfter: null }
-      const after = count(await run(git, repo, ['rev-list', '--count', `${sha}..${tip}`]))
-      return { ...m, tipCovered: false, commitsAfter: after }
+      const coverage = await tipCoverage(git, repo, tip, m)
+      // Saved data from before the field existed has no `squashCommitSha`.
+      const squash = typeof m.squashCommitSha === 'string' ? m.squashCommitSha : null
+      const squashIn =
+        coverage.tipCovered === true && squash !== null ? await longLivedContaining(git, repo, squash, longLived) : null
+      return { ...m, squashCommitSha: squash, ...coverage, squashIn }
     })
   )
 }
@@ -326,9 +361,13 @@ async function readFacts(
       run(git, repo, ['for-each-ref', `--merged=refs/remotes/${trunk}`, '--format=%(refname:short)', 'refs/heads'])
     )
   )
-  const mergedInto = new Map<string, string>()
+  const longLivedIn = new Map<string, string[]>()
   longLivedBranches.forEach((trunk, i) => {
-    for (const name of lines(mergedByTrunk[i]?.text ?? '')) if (!mergedInto.has(name)) mergedInto.set(name, trunk)
+    for (const name of lines(mergedByTrunk[i]?.text ?? '')) {
+      const list = longLivedIn.get(name)
+      if (list) list.push(trunk)
+      else longLivedIn.set(name, [trunk])
+    }
   })
 
   const branchesOut = await run(git, repo, ['for-each-ref', `--format=${BRANCH_FORMAT}`, 'refs/heads'])
@@ -344,13 +383,14 @@ async function readFacts(
     const upstream = f[2] || null
     const track = f[3] ?? ''
     const ahead = /ahead (\d+)/.exec(track)
-    const merged = mergedInto.get(name) ?? null
+    const containing = longLivedIn.get(name) ?? []
+    const merged = containing[0] ?? null
     const [unique, lastReflog, branchMrs] = await Promise.all([
       run(git, repo, ['rev-list', '--count', sha, '--not', '--remotes']),
       merged !== null && upstream === null
         ? run(git, repo, ['reflog', 'show', '-1', '--format=%ct', `refs/heads/${name}`])
         : Promise.resolve(null),
-      branchMergeRequests(git, repo, name, sha, mrs)
+      branchMergeRequests(git, repo, name, sha, mrs, longLivedBranches)
     ])
     return {
       name,
@@ -363,6 +403,7 @@ async function readFacts(
       checkedOutInMain: mainTree.branch === name,
       isLongLived: isLongLivedName(name, defaultBranch),
       mergedInto: merged,
+      longLivedIn: containing,
       localOnlyCommits: count(unique),
       lastReflogAt: lastReflog && lastReflog.ok && /^\d+$/.test(lastReflog.text) ? Number(lastReflog.text) * 1000 : null,
       mergeRequests: branchMrs

@@ -28,12 +28,14 @@ export function makeBranch(name: string, overrides: Partial<Branch> = {}): Branc
     checkedOutInMain: false,
     isLongLived: false,
     mergedInto: null,
+    longLivedIn: [],
     localOnlyCommits: 0,
     lastReflogAt: null,
     mergeRequests: [],
     verdict: { class: 'keep', reason: 'long-lived' },
     unmerged: false,
     mergeRequest: null,
+    longLivedMerges: [],
     ...overrides
   }
 }

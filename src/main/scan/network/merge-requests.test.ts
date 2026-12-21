@@ -161,6 +161,7 @@ describe('mapMergeRequest', () => {
       sourceBranch: 'feature/7',
       targetBranch: 'main',
       sha: 'abc123',
+      squashCommitSha: null,
       draft: true,
       hasConflicts: true,
       mergeStatus: 'not_open',
@@ -168,6 +169,10 @@ describe('mapMergeRequest', () => {
       updatedAt: Date.parse('2026-03-02T10:00:00.000Z'),
       webUrl: 'https://gitlab.example.com/g/p/-/merge_requests/7',
     })
+  })
+  it('reads the squash commit of a squashed merge request', () => {
+    expect(mapMergeRequest(raw(1, { squash_commit_sha: 'def456' }))?.squashCommitSha).toBe('def456')
+    expect(mapMergeRequest(raw(1, { squash_commit_sha: null }))?.squashCommitSha).toBeNull()
   })
   it('converts ISO dates with offsets to epoch milliseconds', () => {
     expect(mapMergeRequest(raw(1, { merged_at: '2026-03-01T12:00:00+02:00' }))?.mergedAt).toBe(

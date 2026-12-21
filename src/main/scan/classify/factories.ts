@@ -37,6 +37,7 @@ export function branch(overrides: Partial<BranchFacts> = {}): BranchFacts {
     checkedOutInMain: false,
     isLongLived: false,
     mergedInto: null,
+    longLivedIn: [],
     localOnlyCommits: 0,
     lastReflogAt: daysAgo(5),
     mergeRequests: [],
@@ -52,6 +53,7 @@ export function mergeRequest(overrides: Partial<BranchMergeRequest> = {}): Branc
     sourceBranch: 'feat-x',
     targetBranch: 'main',
     sha: 'b'.repeat(40),
+    squashCommitSha: null,
     draft: false,
     hasConflicts: false,
     mergeStatus: null,
@@ -60,6 +62,7 @@ export function mergeRequest(overrides: Partial<BranchMergeRequest> = {}): Branc
     webUrl: 'https://gitlab.example.com/g/p/-/merge_requests/1',
     tipCovered: null,
     commitsAfter: null,
+    squashIn: null,
     ...overrides
   }
 }

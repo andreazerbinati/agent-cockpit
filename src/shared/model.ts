@@ -33,6 +33,11 @@ export interface MergeRequest {
   targetBranch: string
   /** Head commit of the source branch as GitLab last saw it. */
   sha: string | null
+  /**
+   * The commit a squash merge put on the target branch; null when the merge request was not
+   * squashed. Missing in data saved before the field existed: read it as null.
+   */
+  squashCommitSha: string | null
   draft: boolean
   hasConflicts: boolean
   mergeStatus: string | null
@@ -74,6 +79,12 @@ export interface BranchMergeRequest extends MergeRequest {
   tipCovered: boolean | null
   /** Merged MRs only: commits on the tip that are not in the MR's `sha`. Null when unknown. */
   commitsAfter: number | null
+  /**
+   * Merged MRs that cover the tip and were squashed only: the long-lived remote branches that
+   * contain the squash commit, in the order of `ProjectFacts.longLivedBranches`. Null otherwise,
+   * and when the squash commit is not in this repository.
+   */
+  squashIn: string[] | null
 }
 
 export interface BranchFacts {
@@ -94,6 +105,11 @@ export interface BranchFacts {
   isLongLived: boolean
   /** First long-lived remote branch that contains the tip, e.g. `origin/main`. */
   mergedInto: string | null
+  /**
+   * Every long-lived remote branch that contains the tip, in the order of
+   * `ProjectFacts.longLivedBranches`; `mergedInto` is its first element.
+   */
+  longLivedIn: string[]
   /** Commits reachable from the tip and from no remote-tracking ref. */
   localOnlyCommits: number | null
   /** Time of the newest reflog entry of the branch. */
@@ -166,12 +182,28 @@ export interface ProjectFacts {
 // Classified project: facts plus verdicts
 // ---------------------------------------------------------------------------
 
+/** Glossary "In a long-lived branch": whether the work of a branch is in one long-lived remote branch. */
+export interface LongLivedMerge {
+  /** The long-lived remote branch, e.g. `origin/dev`. */
+  longLived: string
+  /**
+   * `tip`: the long-lived branch contains the tip. `merge-request`: it does not, but a merged
+   * merge request that covers the tip put the work there (it contains the squash commit, or it is
+   * the target). `no`: neither.
+   */
+  state: 'tip' | 'merge-request' | 'no'
+  /** `merge-request` only: the merge request, the newest when there are several. */
+  iid?: number
+}
+
 export interface Branch extends BranchFacts {
   verdict: ClassVerdict
   /** Glossary "Unmerged branch": not long-lived, tip in no long-lived branch, not covered by a merged MR. */
   unmerged: boolean
   /** The merge request shown for the branch: opened, else newest merged, else closed. */
   mergeRequest: MergeRequest | null
+  /** One entry per long-lived remote branch of the project, in the order of `longLivedBranches`. */
+  longLivedMerges: LongLivedMerge[]
 }
 
 export interface Worktree extends WorktreeFacts {

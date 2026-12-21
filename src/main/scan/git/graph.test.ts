@@ -59,7 +59,8 @@ const classify = (f: ProjectFacts): ClassifiedProject => {
     ...b,
     verdict,
     unmerged: !b.isLongLived && b.mergedInto === null,
-    mergeRequest: null
+    mergeRequest: null,
+    longLivedMerges: []
   }))
   const worktrees: Worktree[] = f.worktrees.map((w) => ({
     ...w,

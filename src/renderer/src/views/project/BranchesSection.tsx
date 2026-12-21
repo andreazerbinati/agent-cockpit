@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { Branch, ItemClass, MergeRequestState, Project, SessionView } from '@shared/model'
+import type { Branch, ItemClass, LongLivedMerge, MergeRequestState, Project, SessionView } from '@shared/model'
 import { CLASS_LABEL, describeReason } from '@shared/reasons'
 import { useCockpit, fireAndForget } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
@@ -15,6 +15,7 @@ import { ClassBadge, ClassGlyph } from '../../components/ClassBadge'
 import { Button, LinkButton } from '../../components/Button'
 import { Section } from '../../components/Section'
 import { SessionChip } from '../../components/SessionChip'
+import { CheckIcon } from '../../components/icons'
 import { TABLE, TD, TH, TH_WRAP } from '../../components/table'
 
 const MR_STATE_LABEL: Record<MergeRequestState, string> = {
@@ -133,6 +134,39 @@ function MergeRequestCell({ branch }: { branch: Branch }) {
   )
 }
 
+/** "In origin/dev", "In origin/dev through merge request !12", "Not in origin/master". */
+function longLivedMergeLabel(merge: LongLivedMerge): string {
+  if (merge.state === 'no') return `Not in ${merge.longLived}`
+  if (merge.state === 'tip') return `In ${merge.longLived}`
+  return `In ${merge.longLived} through merge request !${merge.iid ?? '?'}`
+}
+
+/** Every long-lived branch of the project, marked by whether it has the work of the branch. */
+function LongLivedCell({ merges }: { merges: readonly LongLivedMerge[] }) {
+  if (merges.length === 0) return <span className="text-faint">–</span>
+  return (
+    <ul className="m-0 flex max-w-[220px] list-none flex-wrap gap-x-2.5 gap-y-0.5 p-0">
+      {merges.map((merge) => {
+        const label = longLivedMergeLabel(merge)
+        return (
+          <li
+            key={merge.longLived}
+            title={label}
+            aria-label={label}
+            className={`inline-flex items-center gap-1 whitespace-nowrap font-mono text-xs ${
+              merge.state === 'no' ? 'text-faint' : 'text-fg'
+            }`}
+          >
+            {merge.state === 'no' ? <span aria-hidden="true">–</span> : <CheckIcon size={12} />}
+            {merge.longLived.replace(/^origin\//, '')}
+            {merge.state === 'merge-request' && <span className="text-muted">!{merge.iid}</span>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 function SessionsCell({ sessions }: { sessions: SessionView[] }) {
   if (sessions.length === 0) return <span className="text-faint">–</span>
   return (
@@ -202,6 +236,12 @@ export function BranchesSection({ project, sessions }: { project: Project; sessi
               <th className={TH}>Branch</th>
               <th className={TH}>Branch class</th>
               <th className={TH}>Reason</th>
+              <th
+                className={TH}
+                title="Whether each long-lived branch has the work of the branch: it contains the tip, or a merged merge request put it there"
+              >
+                In long-lived
+              </th>
               <th className={TH}>Merge request</th>
               <th className={TH}>Sessions</th>
               <th className={TH}>Worktree</th>
@@ -215,7 +255,7 @@ export function BranchesSection({ project, sessions }: { project: Project; sessi
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={9} className={`${TD} text-muted`}>
+                <td colSpan={10} className={`${TD} text-muted`}>
                   {emptyRowText(project, shown, counts)}
                 </td>
               </tr>
@@ -240,6 +280,9 @@ export function BranchesSection({ project, sessions }: { project: Project; sessi
                   <ClassBadge cls={b.verdict.class} />
                 </td>
                 <td className={`${TD} max-w-[280px] text-muted`}>{describeReason(b.verdict)}</td>
+                <td className={TD}>
+                  <LongLivedCell merges={b.longLivedMerges} />
+                </td>
                 <td className={TD}>
                   <MergeRequestCell branch={b} />
                 </td>

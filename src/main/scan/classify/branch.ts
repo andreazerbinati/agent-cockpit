@@ -1,6 +1,6 @@
-import type { BranchFacts, ClassVerdict, Millis } from '@shared/model'
+import type { BranchFacts, ClassVerdict, LongLivedMerge, Millis } from '@shared/model'
 import { ageDays, isWithinDays, type ClassifyOptions } from './options'
-import type { BranchMergeRequests } from './merge-request'
+import { groupMergeRequests, type BranchMergeRequests } from './merge-request'
 import { verdict } from './verdict'
 
 export interface BranchInput {
@@ -115,4 +115,21 @@ export function adjustForWorktreeThatStays(current: ClassVerdict): ClassVerdict 
 export function isUnmergedBranch(branch: BranchFacts): boolean {
   if (branch.isLongLived || branch.mergedInto !== null) return false
   return !branch.mergeRequests.some((mr) => mr.state === 'merged' && mr.tipCovered === true)
+}
+
+/**
+ * Glossary "In a long-lived branch", for every long-lived remote branch of the project. A merged
+ * merge request counts only when it covers the tip, as for "Unmerged branch"; among several the
+ * newest wins.
+ */
+export function longLivedMerges(
+  branch: Pick<BranchFacts, 'longLivedIn' | 'mergeRequests'>,
+  longLivedBranches: readonly string[]
+): LongLivedMerge[] {
+  const covering = groupMergeRequests(branch.mergeRequests).merged.filter((mr) => mr.tipCovered === true)
+  return longLivedBranches.map((longLived): LongLivedMerge => {
+    if (branch.longLivedIn.includes(longLived)) return { longLived, state: 'tip' }
+    const mr = covering.find((m) => m.squashIn?.includes(longLived) || `origin/${m.targetBranch}` === longLived)
+    return mr ? { longLived, state: 'merge-request', iid: mr.iid } : { longLived, state: 'no' }
+  })
 }

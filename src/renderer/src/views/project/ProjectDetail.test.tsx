@@ -441,12 +441,46 @@ describe('ProjectDetail branches', () => {
       'Branch',
       'Branch class',
       'Reason',
+      'In long-lived',
       'Merge request',
       'Sessions',
       'Worktree',
       'Ahead / local only',
       'Upstream',
       'Tip'
+    ])
+  })
+
+  it('marks, for each long-lived branch, whether it has the work of the branch', async () => {
+    setupChanged(P.alpha, (p) => ({
+      ...p,
+      branches: p.branches.map((b) =>
+        b.name === 'spike/cache'
+          ? {
+              ...b,
+              longLivedMerges: [
+                { longLived: 'origin/main', state: 'no' },
+                { longLived: 'origin/develop', state: 'merge-request', iid: 9 }
+              ]
+            }
+          : b
+      )
+    }))
+    const table = await branchesTable()
+    fireEvent.click(within(screen.getByRole('region', { name: 'Branches' })).getByRole('button', { name: 'Show all' }))
+
+    const typo = within(table).getByText('fix/typo').closest('tr')!
+    expect(within(typo).getByTitle('In origin/main').textContent).toBe('main')
+    expect(within(typo).getByTitle('Not in origin/develop').textContent).toBe('–develop')
+
+    const spike = within(table).getByText('spike/cache').closest('tr')!
+    expect(within(spike).getByTitle('Not in origin/main')).toBeTruthy()
+    expect(within(spike).getByTitle('In origin/develop through merge request !9').textContent).toBe('develop!9')
+
+    const feat = within(table).getByText('feat/search').closest('tr')!
+    expect(within(feat).getAllByRole('listitem').map((li) => li.getAttribute('aria-label'))).toEqual([
+      'Not in origin/main',
+      'Not in origin/develop'
     ])
   })
 
@@ -461,7 +495,7 @@ describe('ProjectDetail branches', () => {
     expect(within(spike).queryByText('Profile the index build')).toBeNull()
 
     fireEvent.click(within(screen.getByRole('region', { name: 'Branches' })).getByRole('button', { name: 'Show all' }))
-    const main = within(table).getByText('main').closest('tr')!
+    const main = within(table).getByText('main', { selector: 'span' }).closest('tr')!
     expect(within(main).getByText('Profile the index build')).toBeTruthy()
     expect(within(main).queryByText('Wire up the search page')).toBeNull()
   })

@@ -41,6 +41,7 @@ export function mapMergeRequest(raw: unknown): MergeRequest | null {
     sourceBranch,
     targetBranch,
     sha: str(m.sha),
+    squashCommitSha: str(m.squash_commit_sha),
     draft: m.draft === true,
     hasConflicts: m.has_conflicts === true,
     mergeStatus: str(m.detailed_merge_status),

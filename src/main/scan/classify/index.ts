@@ -3,7 +3,8 @@ import {
   adjustForMainCheckout,
   adjustForWorktreeThatStays,
   classifyBranch,
-  isUnmergedBranch
+  isUnmergedBranch,
+  longLivedMerges
 } from './branch'
 import { groupMergeRequests, pickMergeRequest } from './merge-request'
 import { DEFAULT_CLASSIFY_OPTIONS, type ClassifyOptions } from './options'
@@ -39,7 +40,8 @@ export function classifyProject(
       ...branch,
       verdict: result,
       unmerged: isUnmergedBranch(branch),
-      mergeRequest: pickMergeRequest(mergeRequests)
+      mergeRequest: pickMergeRequest(mergeRequests),
+      longLivedMerges: longLivedMerges(branch, facts.longLivedBranches)
     }
   })
   const branchByName = new Map(branches.map((branch) => [branch.name, branch]))

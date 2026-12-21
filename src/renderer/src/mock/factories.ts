@@ -5,6 +5,7 @@ import type {
   ClassVerdict,
   Digest,
   ItemClass,
+  LongLivedMerge,
   MergeRequest,
   Project,
   SessionView,
@@ -53,6 +54,7 @@ export function makeMergeRequest(partial: Partial<MergeRequest> = {}): MergeRequ
     sourceBranch: source,
     targetBranch: 'main',
     sha: hex(source),
+    squashCommitSha: null,
     draft: false,
     hasConflicts: false,
     mergeStatus: 'can_be_merged',
@@ -64,7 +66,7 @@ export function makeMergeRequest(partial: Partial<MergeRequest> = {}): MergeRequ
 }
 
 export function makeBranchMergeRequest(partial: Partial<BranchMergeRequest> = {}): BranchMergeRequest {
-  return { ...makeMergeRequest(partial), tipCovered: null, commitsAfter: null, ...partial }
+  return { ...makeMergeRequest(partial), tipCovered: null, commitsAfter: null, squashIn: null, ...partial }
 }
 
 export function makeBranch(partial: Partial<Branch> & { name: string }): Branch {
@@ -78,12 +80,14 @@ export function makeBranch(partial: Partial<Branch> & { name: string }): Branch 
     checkedOutInMain: false,
     isLongLived: false,
     mergedInto: null,
+    longLivedIn: partial.mergedInto ? [partial.mergedInto] : [],
     localOnlyCommits: null,
     lastReflogAt: null,
     mergeRequests: [],
     verdict: verdict('keep'),
     unmerged: false,
     mergeRequest: null,
+    longLivedMerges: [],
     ...partial
   }
 }
@@ -153,17 +157,33 @@ export function makeDigest(partial: Partial<Digest> & { path: string }): Digest 
   }
 }
 
+/**
+ * `longLivedMerges` of a branch as the classification derives it, without the squash commit: the
+ * long-lived branches that contain the tip, then the target of a merged merge request that covers it.
+ */
+function mockLongLivedMerges(branch: Branch, longLivedBranches: readonly string[]): LongLivedMerge[] {
+  const covering = branch.mergeRequests.filter((mr) => mr.state === 'merged' && mr.tipCovered === true)
+  return longLivedBranches.map((longLived): LongLivedMerge => {
+    if (branch.longLivedIn.includes(longLived)) return { longLived, state: 'tip' }
+    const mr = covering.find((m) => `origin/${m.targetBranch}` === longLived)
+    return mr ? { longLived, state: 'merge-request', iid: mr.iid } : { longLived, state: 'no' }
+  })
+}
+
+/** A branch given without `longLivedMerges` gets them from the project's long-lived branches. */
 export function makeProject(partial: Partial<Project> & { name: string }): Project {
   const path = partial.path ?? `${ROOT}/${partial.name}`
+  const longLivedBranches = partial.longLivedBranches ?? ['origin/main']
+  const branches = (partial.branches ?? []).map((b) =>
+    b.longLivedMerges.length > 0 ? b : { ...b, longLivedMerges: mockLongLivedMerges(b, longLivedBranches) }
+  )
   return {
     id: path,
     path,
     origin: `git@gitlab.example.com:acme/${partial.name}.git`,
     defaultBranch: 'main',
-    longLivedBranches: ['origin/main'],
     mainCheckout: { path, branch: 'main', sha: hex(path), tree: makeTree() },
     worktrees: [],
-    branches: [],
     stashes: [],
     mergeRequestData: null,
     notes: [],
@@ -172,7 +192,9 @@ export function makeProject(partial: Partial<Project> & { name: string }): Proje
     sessionIds: [],
     local: { state: 'idle', error: null },
     network: { state: 'idle', fetchedAt: null, fetchError: null, mergeRequestsError: null },
-    ...partial
+    ...partial,
+    longLivedBranches,
+    branches
   }
 }
 

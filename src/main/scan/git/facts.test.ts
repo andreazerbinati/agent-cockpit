@@ -17,6 +17,7 @@ function mr(overrides: Partial<MergeRequest>): MergeRequest {
     sourceBranch: 'x',
     targetBranch: 'main',
     sha: null,
+    squashCommitSha: null,
     draft: false,
     hasConflicts: false,
     mergeStatus: null,
@@ -223,6 +224,110 @@ describe('readProjectFacts', () => {
   it('does not throw for a missing folder', async () => {
     const broken = await readProjectFacts(git, '/nonexistent/folder/for/cockpit', null, NOW)
     expect(broken.notes.map((n) => n.code)).toEqual(['read-failed'])
+  })
+})
+
+describe('long-lived branches that hold a branch', () => {
+  let root: string
+  let project: string
+  let git: Git
+  const sha: Record<string, string> = {}
+  const mergeRequests: MergeRequest[] = []
+  let facts: ProjectFacts
+
+  /**
+   * `promoted` is merged into dev and main, and reaches lab with dev. `squashed` is squashed into
+   * dev before lab takes dev. `in-dev` is merged into dev after that. `untouched` is merged nowhere.
+   */
+  beforeAll(async () => {
+    root = makeTempDir('cockpit-longlived-')
+    const origin = `${root}/origin.git`
+    project = `${root}/project`
+    initRepo(origin, true)
+    initRepo(project)
+    const base = commit(project, 'a.txt', '1\n', 'first')
+    gitSync(project, 'remote', 'add', 'origin', origin)
+    gitSync(project, 'branch', 'dev')
+    gitSync(project, 'branch', 'lab')
+    const featureBranch = (name: string, file: string): void => {
+      gitSync(project, 'checkout', '-q', '-b', name, base)
+      sha[name] = commit(project, file, `${name}\n`, name)
+    }
+    const mergeInto = (target: string, source: string): void => {
+      gitSync(project, 'checkout', '-q', target)
+      // The target is in the message: two merges of the same commits made in the same second would be one commit.
+      gitSync(project, 'merge', '-q', '--no-ff', '-m', `merge ${source} into ${target}`, source)
+    }
+
+    featureBranch('promoted', 'p.txt')
+    mergeInto('dev', 'promoted')
+    mergeInto('main', 'promoted')
+
+    featureBranch('squashed', 's.txt')
+    gitSync(project, 'checkout', '-q', 'dev')
+    gitSync(project, 'merge', '-q', '--squash', 'squashed')
+    gitSync(project, 'commit', '-q', '-m', 'squash of squashed')
+    sha['squash'] = gitSync(project, 'rev-parse', 'HEAD')
+    mergeInto('lab', 'dev')
+
+    featureBranch('in-dev', 'd.txt')
+    mergeInto('dev', 'in-dev')
+    featureBranch('untouched', 'u.txt')
+    gitSync(project, 'checkout', '-q', 'main')
+    gitSync(project, 'push', '-q', 'origin', 'main', 'dev', 'lab')
+
+    const squashedMr = (overrides: Partial<MergeRequest>): MergeRequest =>
+      mr({ sourceBranch: 'squashed', targetBranch: 'dev', sha: sha['squashed'] ?? null, ...overrides })
+    const saved = squashedMr({ iid: 4 }) as Partial<MergeRequest>
+    delete saved.squashCommitSha
+    mergeRequests.push(
+      squashedMr({ iid: 1, squashCommitSha: sha['squash'] ?? null }),
+      squashedMr({ iid: 2, squashCommitSha: 'f'.repeat(40) }),
+      squashedMr({ iid: 3, squashCommitSha: null }),
+      saved as MergeRequest,
+      mr({ iid: 5, sourceBranch: 'untouched', sha: sha['squashed'] ?? null, squashCommitSha: sha['squash'] ?? null }),
+      mr({ iid: 6, sourceBranch: 'promoted', sha: sha['promoted'] ?? null })
+    )
+    git = createGit((await findTool('git')) as string)
+    facts = await readProjectFacts(git, project, { readAt: 1, partial: false, mergeRequests }, NOW)
+  })
+  afterAll(() => removeDir(root))
+
+  const branch = (name: string): BranchFacts => {
+    const found = facts.branches.find((b) => b.name === name)
+    if (!found) throw new Error(`no branch ${name}`)
+    return found
+  }
+
+  it('lists every long-lived branch that contains the tip, in the order of the long-lived branches', () => {
+    expect(facts.longLivedBranches).toEqual(['origin/dev', 'origin/lab', 'origin/main'])
+    expect(branch('promoted').longLivedIn).toEqual(['origin/dev', 'origin/lab', 'origin/main'])
+    expect(branch('in-dev').longLivedIn).toEqual(['origin/dev'])
+    expect(branch('squashed').longLivedIn).toEqual([])
+    expect(branch('untouched').longLivedIn).toEqual([])
+    expect(branch('main').longLivedIn).toEqual(['origin/main'])
+  })
+
+  it('keeps the first of them as the branch it is merged into', () => {
+    expect(branch('promoted').mergedInto).toBe('origin/dev')
+    expect(branch('in-dev').mergedInto).toBe('origin/dev')
+    expect(branch('squashed').mergedInto).toBeNull()
+  })
+
+  it('lists the long-lived branches that contain the squash commit of a merged merge request', () => {
+    const byIid = new Map(branch('squashed').mergeRequests.map((m) => [m.iid, m]))
+    expect(byIid.get(1)).toMatchObject({ tipCovered: true, squashIn: ['origin/dev', 'origin/lab'] })
+    // the squash commit is not in the repository
+    expect(byIid.get(2)).toMatchObject({ tipCovered: true, squashIn: null })
+    // not squashed
+    expect(byIid.get(3)).toMatchObject({ tipCovered: true, squashCommitSha: null, squashIn: null })
+    // saved before the field existed
+    expect(byIid.get(4)).toMatchObject({ tipCovered: true, squashCommitSha: null, squashIn: null })
+  })
+
+  it('does not look for the squash commit of a merge request that does not cover the tip', () => {
+    expect(branch('untouched').mergeRequests).toMatchObject([{ iid: 5, tipCovered: false, squashIn: null }])
+    expect(branch('promoted').mergeRequests).toMatchObject([{ iid: 6, tipCovered: true, squashIn: null }])
   })
 })
 

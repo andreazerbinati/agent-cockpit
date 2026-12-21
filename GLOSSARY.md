@@ -55,6 +55,9 @@ _Avoid_: detached branch, orphan branch, stale branch
 A remote branch that other branches merge into and that is never itself merged away, such as the default branch.
 _Avoid_: main branch, trunk
 
+**In a long-lived branch**:
+The work of a branch is in a long-lived branch when that branch contains its tip, or when a merged merge request that covers its tip put it there: the long-lived branch contains the squash commit of the merge request, or is its target. The work can be in several long-lived branches at once.
+
 ### Reading
 
 **Local read**:

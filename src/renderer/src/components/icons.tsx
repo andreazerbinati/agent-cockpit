@@ -115,6 +115,11 @@ export const MergeRequestIcon = (p: IconProps) => (
     <path d="M4.5 5v6M11.5 11V7a2 2 0 0 0-2-2H8M9.5 3 8 5l1.5 2" />
   </Icon>
 )
+export const CheckIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m3 8.5 3 3 7-7" />
+  </Icon>
+)
 export const CloseIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="m4 4 8 8M12 4l-8 8" />

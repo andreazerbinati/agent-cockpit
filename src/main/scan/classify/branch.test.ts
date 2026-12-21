@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { classifyBranchOf as run, daysAgo, mainCheckout, mergeRequest, NOW } from './factories'
+import { longLivedMerges } from './branch'
+import { branch, classifyBranchOf as run, daysAgo, mainCheckout, mergeRequest, NOW } from './factories'
 
 const merged = (overrides: Parameters<typeof mergeRequest>[0] = {}) =>
   mergeRequest({ state: 'merged', mergedAt: Date.UTC(2026, 4, 2, 9, 30), ...overrides })
@@ -367,5 +368,81 @@ describe('time', () => {
   it('uses the given clock only', () => {
     const b = run({ tipDate: NOW - 100 * 86_400_000 })
     expect(b.verdict.data).toEqual({ days: 100 })
+  })
+})
+
+describe('long-lived branches that have the work of a branch', () => {
+  const LONG_LIVED = ['origin/dev', 'origin/lab', 'origin/master']
+  const states = (facts: Parameters<typeof branch>[0]) => longLivedMerges(branch(facts), LONG_LIVED)
+
+  it('has one entry per long-lived branch, in their order', () => {
+    expect(states({})).toEqual([
+      { longLived: 'origin/dev', state: 'no' },
+      { longLived: 'origin/lab', state: 'no' },
+      { longLived: 'origin/master', state: 'no' }
+    ])
+    expect(longLivedMerges(branch(), [])).toEqual([])
+  })
+
+  it('marks every long-lived branch that contains the tip, not only the first', () => {
+    expect(states({ mergedInto: 'origin/dev', longLivedIn: ['origin/dev', 'origin/master'] })).toEqual([
+      { longLived: 'origin/dev', state: 'tip' },
+      { longLived: 'origin/lab', state: 'no' },
+      { longLived: 'origin/master', state: 'tip' }
+    ])
+  })
+
+  it('marks the long-lived branches that contain the squash commit of a merged merge request', () => {
+    const mr = merged({ iid: 7, targetBranch: 'dev', tipCovered: true, squashIn: ['origin/dev', 'origin/lab'] })
+    expect(states({ mergeRequests: [mr] })).toEqual([
+      { longLived: 'origin/dev', state: 'merge-request', iid: 7 },
+      { longLived: 'origin/lab', state: 'merge-request', iid: 7 },
+      { longLived: 'origin/master', state: 'no' }
+    ])
+  })
+
+  it('marks the target of a merged merge request when the squash commit is unknown', () => {
+    const mr = merged({ iid: 7, targetBranch: 'lab', tipCovered: true, squashIn: null })
+    expect(states({ mergeRequests: [mr] }).map((m) => m.state)).toEqual(['no', 'merge-request', 'no'])
+  })
+
+  it('marks the target even when the squash commit is not in it yet, as before a fetch', () => {
+    const mr = merged({ iid: 7, targetBranch: 'dev', tipCovered: true, squashIn: [] })
+    expect(states({ mergeRequests: [mr] }).map((m) => m.state)).toEqual(['merge-request', 'no', 'no'])
+  })
+
+  it('prefers the tip to a merge request', () => {
+    const mr = merged({ iid: 7, targetBranch: 'dev', tipCovered: true })
+    expect(states({ mergedInto: 'origin/dev', longLivedIn: ['origin/dev'], mergeRequests: [mr] })[0]).toEqual({
+      longLived: 'origin/dev',
+      state: 'tip'
+    })
+  })
+
+  it('ignores a merge request that is not merged or does not cover the tip', () => {
+    const mrs = [
+      mergeRequest({ iid: 1, state: 'opened', targetBranch: 'dev' }),
+      mergeRequest({ iid: 2, state: 'closed', targetBranch: 'lab' }),
+      merged({ iid: 3, targetBranch: 'master', tipCovered: false, commitsAfter: 2 }),
+      merged({ iid: 4, targetBranch: 'master', tipCovered: null })
+    ]
+    expect(states({ mergeRequests: mrs }).map((m) => m.state)).toEqual(['no', 'no', 'no'])
+  })
+
+  it('names the newest of several merge requests', () => {
+    const older = merged({ iid: 3, targetBranch: 'dev', tipCovered: true, mergedAt: Date.UTC(2026, 3, 1) })
+    const newer = merged({ iid: 5, targetBranch: 'dev', tipCovered: true, mergedAt: Date.UTC(2026, 4, 1) })
+    expect(states({ mergeRequests: [older, newer] })[0]).toEqual({ longLived: 'origin/dev', state: 'merge-request', iid: 5 })
+  })
+
+  it('is given to every classified branch, for the long-lived branches of the project', () => {
+    const b = run(
+      { mergedInto: 'origin/dev', longLivedIn: ['origin/dev'] },
+      { longLivedBranches: ['origin/dev', 'origin/master'] }
+    )
+    expect(b.longLivedMerges).toEqual([
+      { longLived: 'origin/dev', state: 'tip' },
+      { longLived: 'origin/master', state: 'no' }
+    ])
   })
 })

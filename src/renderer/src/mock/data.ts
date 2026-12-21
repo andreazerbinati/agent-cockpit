@@ -72,6 +72,8 @@ export function createMockSnapshot(now: Millis): Snapshot {
     inMain?: boolean
     longLived?: boolean
     mergedInto?: string
+    /** Long-lived remote branches that contain the tip; `[mergedInto]` when absent. */
+    longLivedIn?: string[]
   }
   const branch = (
     name: string,
@@ -94,17 +96,19 @@ export function createMockSnapshot(now: Millis): Snapshot {
       worktreePath: o.worktreePath ?? null,
       checkedOutInMain: o.inMain ?? false,
       isLongLived: o.longLived ?? false,
-      mergedInto: o.mergedInto ?? null,
+      mergedInto: o.longLivedIn?.[0] ?? o.mergedInto ?? null,
+      longLivedIn: o.longLivedIn ?? (o.mergedInto ? [o.mergedInto] : []),
       mergeRequests: mrs,
       mergeRequest: mrs[0] ?? null
     })
   }
-  const longLived = (name: string, tip: number, inMain = false): Branch =>
+  const longLived = (name: string, tip: number, inMain = false, alsoIn: string[] = []): Branch =>
     branch(name, 'keep', 'long-lived', undefined, {
       tip,
       upstream: true,
       longLived: true,
-      inMain
+      inMain,
+      longLivedIn: [`origin/${name}`, ...alsoIn].sort()
     })
 
   const worktree = (
@@ -269,8 +273,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
           commitsAfter: 0
         }),
         tip: 2 * DAY,
-        upstream: true,
-        mergedInto: 'origin/main'
+        upstream: true
       }),
       branch('fix/cors-preflight', 'safe', 'merged-into-long-lived', { target: 'origin/main' }, {
         tip: 6 * DAY,
@@ -391,8 +394,13 @@ export function createMockSnapshot(now: Millis): Snapshot {
         tip: 4 * DAY,
         upstream: true
       }),
+      branch('fix/timeout-units', 'safe', 'merged-into-long-lived', { target: 'origin/develop' }, {
+        tip: 6 * DAY,
+        upstream: true,
+        mergedInto: 'origin/develop'
+      }),
       longLived('develop', 2 * HOUR, true),
-      longLived('main', 20 * DAY)
+      longLived('main', 20 * DAY, false, ['origin/develop'])
     ],
     mergeRequestData: mrData(26 * HOUR),
     network: net(26 * HOUR),
@@ -463,8 +471,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
           commitsAfter: 0
         }),
         tip: 5 * DAY,
-        upstream: true,
-        mergedInto: 'origin/main'
+        upstream: true
       }),
       longLived('main', DAY, true)
     ],
@@ -513,8 +520,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
           commitsAfter: 0
         }),
         tip: 12 * DAY,
-        upstream: true,
-        mergedInto: 'origin/main'
+        upstream: true
       }),
       longLived('main', 3 * DAY, true)
     ],

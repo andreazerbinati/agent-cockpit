@@ -32,6 +32,7 @@ export function toPlainMergeRequest(mr: BranchMergeRequest): MergeRequest {
     sourceBranch: mr.sourceBranch,
     targetBranch: mr.targetBranch,
     sha: mr.sha,
+    squashCommitSha: mr.squashCommitSha ?? null,
     draft: mr.draft,
     hasConflicts: mr.hasConflicts,
     mergeStatus: mr.mergeStatus,

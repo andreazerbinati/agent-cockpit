@@ -24,6 +24,7 @@ const data = (readAt: number): MergeRequestData => ({
       sourceBranch: 's',
       targetBranch: 'main',
       sha: null,
+      squashCommitSha: null,
       draft: false,
       hasConflicts: false,
       mergeStatus: null,

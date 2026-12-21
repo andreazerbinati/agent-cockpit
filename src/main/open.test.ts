@@ -32,6 +32,7 @@ const mergeRequest = (webUrl: string) => ({
   sourceBranch: 'x',
   targetBranch: 'main',
   sha: null,
+  squashCommitSha: null,
   draft: false,
   hasConflicts: false,
   mergeStatus: null,
