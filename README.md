@@ -20,6 +20,14 @@ npm run dev        # development mode (electron-vite)
 npm run dev:web    # the interface in a browser on port 5199, with invented data
 ```
 
+To open the app with a double click, without a Terminal window, generate the launcher once:
+
+```sh
+bash scripts/make-launcher.sh   # creates "Agent Cockpit.app" in the repository root
+```
+
+You can drag the launcher to the Dock or to `/Applications`. At each launch it builds the app and starts it; the output of the last launch is in `~/Library/Logs/Agent Cockpit.log`. It holds the absolute path of the repository, so run the script again if you move the repository. The app is not signed: the first time, right-click it and choose Open.
+
 `npm start` and `npm run dev` start Electron from a copy of `Electron.app` named Agent Cockpit, kept in `node_modules/.cache`, so the Dock and the menu bar show the app's name and icon. The copy is rebuilt when Electron or `build/icon.icns` changes.
 
 ## Checks
