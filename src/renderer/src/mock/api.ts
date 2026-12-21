@@ -1,9 +1,11 @@
 import { DISCUSSION_REJECTION_TEXT, discussionPrompt, resolveDiscussion } from '@shared/discussion'
 import type { CockpitApi, OpenTarget } from '@shared/ipc'
 import type { Millis, Project, ProjectGraph, Snapshot } from '@shared/model'
+import type { SkillsRead } from '@shared/skills'
 import { createMockSnapshot } from './data'
 import { MOCK_ACTION_EVENT } from './events'
 import { createMockGraph } from './graph'
+import { createMockSkills } from './skills'
 
 export type MockScenario = 'default' | 'empty'
 
@@ -158,6 +160,10 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
       if (!project) throw new Error(`Unknown project ${projectId}`)
       if (project.local.state === 'failed') throw new Error('git log failed: fatal: bad object HEAD')
       return createMockGraph(project, clock())
+    },
+    async getSkills(): Promise<SkillsRead> {
+      await sleep(step)
+      return createMockSkills(clock())
     },
     async openSession(sessionId) {
       announce(`Would open session ${sessionId} in the Claude app`)

@@ -9,7 +9,7 @@ import { ClassGlyph } from '../../components/ClassBadge'
 import { Button } from '../../components/Button'
 import { Spinner } from '../../components/Spinner'
 import { ThemeToggle } from '../../components/ThemeToggle'
-import { CloudDownIcon, InfoIcon, RefreshIcon, SearchIcon, WarningIcon } from '../../components/icons'
+import { CloudDownIcon, InfoIcon, RefreshIcon, SearchIcon, SkillIcon, WarningIcon } from '../../components/icons'
 
 export const FETCH_TOOLTIP =
   'Runs git fetch --prune in every project with a remote and reads its merge requests with glab and its open issues with gh. This is the only action that uses the network.'
@@ -70,10 +70,11 @@ interface TopBarProps {
   summary: Summary
   filter: string
   onFilterChange: (value: string) => void
+  onOpenSkills: () => void
 }
 
 export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
-  { snapshot, summary, filter, onFilterChange },
+  { snapshot, summary, filter, onFilterChange, onOpenSkills },
   filterRef
 ) {
   const api = useCockpit()
@@ -127,6 +128,13 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
             onClick={() => fireAndForget(api.refreshNetwork())}
           >
             Fetch &amp; merge requests
+          </Button>
+          <Button
+            icon={<SkillIcon />}
+            title="The skills of Claude Code, Cursor and Codex found on this computer"
+            onClick={onOpenSkills}
+          >
+            Skills
           </Button>
           <ThemeToggle />
         </div>

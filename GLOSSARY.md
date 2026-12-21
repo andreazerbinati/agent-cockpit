@@ -90,3 +90,24 @@ Probably finished, but something does not add up.
 **Keep**:
 Nothing to clean and nothing to check: a long-lived branch, a branch in sync with its remote, a branch just created, or a worktree that is locked or that the Claude app manages. A worktree the Claude app manages is Keep even when it has uncommitted changes.
 _Avoid_: ignored, unclassified
+
+### Skills
+
+**Agent**:
+An agentic coding tool whose skills the cockpit reads: Claude Code, Cursor or Codex.
+_Avoid_: vendor, tool, assistant
+
+**Skill**:
+A folder with a `SKILL.md` file that an agent can load as instructions for one kind of task, as one agent finds it. A folder that two agents find is two skills.
+_Avoid_: command, prompt, plugin (a plugin can hold several skills)
+
+**Skill scope**:
+Where an agent finds a skill: Personal (the developer's own folder of the agent), Project (a folder of a project), Account (synced from the developer's Claude account), Plugin (part of a Claude Code plugin) or Built-in (shipped and managed by the agent).
+_Avoid_: level, location
+
+**Skill invocation**:
+Who can start a skill: Automatic (the agent by itself when the description fits the task, and the developer by naming it), Manual (only the developer) or Agent only (only the agent).
+_Avoid_: trigger, activation, auto-invoked
+
+**Installed skill**:
+A personal skill whose folder is in the shared store `~/.agents/skills` and in its lock file, which names the repository it came from. A personal skill that is not in the lock file was written or copied by hand.

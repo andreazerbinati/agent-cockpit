@@ -1,6 +1,6 @@
 # Agent Cockpit
 
-Agent Cockpit is a read-only macOS app. It shows every git repository under `~/dev` that has open Claude Code sessions, extra worktrees or unmerged branches, with the class of each branch and worktree. It is built with Electron, React and TypeScript.
+Agent Cockpit is a read-only macOS app. It shows every git repository under `~/dev` that has open Claude Code sessions, extra worktrees or unmerged branches, with the class of each branch and worktree. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself. It is built with Electron, React and TypeScript.
 
 ## Requirements
 
@@ -40,18 +40,35 @@ It reads:
 - local git repositories, with read-only git commands;
 - the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`;
 - the front matter of the Markdown files in `~/dev/knowledge` (the digests); the rest of each file is never read.
+- when the skill inspector is opened or refreshed, the skill folders of the three agents (see below).
 
 It runs `git fetch --prune`, reads merge requests through `glab` and reads open issues through `gh` only when "Fetch & merge requests" is pressed.
 
 The issues it reads are those of the repositories on github.com that the account `gh` is signed in to can push to. For each of them it asks GitHub for the repository, to learn that, and then for its open issues; it sends nothing else.
 
-It never changes a working tree, branch, stash or session.
+It never changes a working tree, branch, stash, session or skill.
 
 From a commit selected in the lane graph, "Discuss in Claude" asks the Claude desktop app for a new Claude Code session about the branch of that commit, in the checkout of the branch and with a prompt ready to send. The cockpit only opens the link; what the session then does is outside it.
 
 Opening an issue opens its `https://github.com` link in the browser. The link comes from what `gh` returned and is checked against the issues shown before it is opened.
 
 Opening the artifact of a digest opens a `https://claude.ai` link in the browser. The link comes from the digest's front matter and is checked again before it is opened.
+
+## Skill inspector
+
+"Skills" in the top bar lists every skill folder that holds a `SKILL.md`, one row per agent that finds it:
+
+| Agent | Personal | Project | Other |
+| --- | --- | --- | --- |
+| Claude Code | `~/.claude/skills` | `.claude/skills` | `~/.claude/skills/synced` (Claude account), `~/.claude/plugins/synced` (plugins) |
+| Cursor | `~/.cursor/skills` | `.cursor/skills` | `~/.cursor/skills-cursor` (built-in) |
+| Codex | `~/.codex/skills`, `~/.agents/skills` | `.agents/skills` | `~/.codex/skills/.system` (built-in) |
+
+Project folders are read in the main checkout of each project of the perimeter. A personal skill that is a folder of `~/.agents/skills`, or a link to one, shows the repository that `~/.agents/.skill-lock.json` says it was installed from.
+
+Whether the agent may start a skill by itself comes from `disable-model-invocation` and `user-invocable` in the front matter for Claude Code, from `disable-model-invocation` for Cursor, and from `policy.allow_implicit_invocation` in `agents/openai.yaml` for Codex.
+
+Not shown: the skills built into Claude Code itself, which are not files; the commands of a plugin; whether a plugin or an account skill is enabled, which is not recorded in these folders.
 
 ## Layout
 
@@ -61,6 +78,7 @@ Opening the artifact of a digest opens a `https://claude.ai` link in the browser
 - `src/main/scan/network`: merge requests through `glab`, saved per project, and open issues through `gh`.
 - `src/main/sessions`: session reader.
 - `src/main/digests`: digest reader.
+- `src/main/skills`: skill reader.
 - `src/main/cockpit`: builds the snapshot.
 - `src/main/ipc.ts`, `src/main/open.ts`.
 - `src/renderer`: views and the lane graph.

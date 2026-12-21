@@ -7,6 +7,7 @@ import { createDefaultCockpit } from './cockpit'
 import { isFromMainFrame, registerIpc } from './ipc'
 import { createOpener } from './open'
 import { findTool } from './scan/git'
+import { createSkillReader } from './skills'
 import { blockNavigation, denyAllPermissions } from './window-security'
 import appIcon from '../../resources/icon.png?asset'
 
@@ -76,10 +77,14 @@ async function main(): Promise<void> {
     settingsFile: join(userData, 'settings.json')
   })
 
+  const skillReader = createSkillReader()
+
   registerIpc({
     ipcMain,
     cockpit,
     opener,
+    readSkills: () =>
+      skillReader.read(cockpit.getSnapshot().projects.map(({ id, name, path }) => ({ id, name, path }))),
     isTrustedSender: (event) =>
       mainWindow !== null &&
       !mainWindow.webContents.isDestroyed() &&

@@ -1,5 +1,6 @@
 import type { DiscussAction } from './discussion'
 import type { ProjectGraph, Snapshot } from './model'
+import type { SkillsRead } from './skills'
 
 /** Where a path can be opened. */
 export type OpenTarget = 'editor' | 'terminal' | 'finder'
@@ -19,6 +20,11 @@ export interface CockpitApi {
   refreshNetwork(projectId?: string): Promise<void>
   /** Commits of the unmerged branches of one project, for the lane graph. */
   getGraph(projectId: string): Promise<ProjectGraph>
+  /**
+   * Reads the skill folders of Claude Code, Cursor and Codex: the developer's own, the built-in ones,
+   * and those of the projects of the snapshot. Each call reads the disk again; nothing is cached.
+   */
+  getSkills(): Promise<SkillsRead>
   /** Opens an open session in the Claude desktop app. */
   openSession(sessionId: string): Promise<void>
   /** Opens a checkout of a known project in the editor, the terminal or the Finder. */
@@ -52,6 +58,7 @@ export const CHANNELS = {
   refreshLocal: 'cockpit:refresh-local',
   refreshNetwork: 'cockpit:refresh-network',
   getGraph: 'cockpit:get-graph',
+  getSkills: 'cockpit:get-skills',
   openSession: 'cockpit:open-session',
   openPath: 'cockpit:open-path',
   openMergeRequest: 'cockpit:open-merge-request',

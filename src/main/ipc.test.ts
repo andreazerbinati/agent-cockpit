@@ -87,14 +87,16 @@ describe('registerIpc', () => {
       openDigest: vi.fn().mockResolvedValue(undefined),
       openDigestArtifact: vi.fn().mockResolvedValue(undefined)
     }
+    const readSkills = vi.fn().mockResolvedValue('skills')
     registerIpc({
       ipcMain: ipcMain as never,
       cockpit: cockpit as unknown as Cockpit,
       opener: opener as Opener,
+      readSkills,
       isTrustedSender: () => trusted
     })
     const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({} as never, ...args)
-    return { handlers, cockpit, opener, call }
+    return { handlers, cockpit, opener, readSkills, call }
   }
 
   it('registers one handler per invokable channel', () => {
@@ -104,8 +106,10 @@ describe('registerIpc', () => {
   })
 
   it('forwards validated arguments', async () => {
-    const { cockpit, opener, call } = setup()
+    const { cockpit, opener, readSkills, call } = setup()
     expect(call(CHANNELS.getSnapshot)).toBe('snapshot')
+    expect(await call(CHANNELS.getSkills, 'ignored')).toBe('skills')
+    expect(readSkills).toHaveBeenCalledWith()
     await call(CHANNELS.refreshLocal)
     expect(cockpit.refreshLocal).toHaveBeenCalledWith(undefined)
     await call(CHANNELS.refreshNetwork, '/dev/a')

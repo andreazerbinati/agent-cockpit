@@ -1,6 +1,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { CHANNELS, type DigestTarget, type OpenTarget } from '@shared/ipc'
 import type { DiscussAction } from '@shared/discussion'
+import type { SkillsRead } from '@shared/skills'
 import type { Cockpit } from './cockpit'
 import type { Opener } from './open'
 
@@ -56,12 +57,14 @@ export interface IpcDeps {
   ipcMain: Pick<IpcMain, 'handle'>
   cockpit: Cockpit
   opener: Opener
+  /** Reads the skills of every agent and of the projects of the current snapshot. */
+  readSkills(): Promise<SkillsRead>
   /** True when the message comes from the app's own window. */
   isTrustedSender(event: IpcMainInvokeEvent): boolean
 }
 
 /** One handler per channel of `CHANNELS` that the renderer invokes (`snapshot` is the push channel). */
-export function registerIpc({ ipcMain, cockpit, opener, isTrustedSender }: IpcDeps): void {
+export function registerIpc({ ipcMain, cockpit, opener, readSkills, isTrustedSender }: IpcDeps): void {
   const handle = (
     channel: string,
     handler: (...args: unknown[]) => unknown
@@ -76,6 +79,7 @@ export function registerIpc({ ipcMain, cockpit, opener, isTrustedSender }: IpcDe
   handle(CHANNELS.refreshLocal, (projectId) => cockpit.refreshLocal(parseOptionalProjectId(projectId)))
   handle(CHANNELS.refreshNetwork, (projectId) => cockpit.refreshNetwork(parseOptionalProjectId(projectId)))
   handle(CHANNELS.getGraph, (projectId) => cockpit.getGraph(parseText(projectId, 'projectId')))
+  handle(CHANNELS.getSkills, () => readSkills())
   handle(CHANNELS.openSession, (sessionId) => opener.openSession(parseText(sessionId, 'sessionId')))
   handle(CHANNELS.openPath, (path, target) => opener.openPath(parseText(path, 'path'), parseTarget(target)))
   handle(CHANNELS.openMergeRequest, (url) => opener.openMergeRequest(parseText(url, 'url')))

@@ -12,6 +12,7 @@ const api: CockpitApi = {
   refreshLocal: (projectId) => ipcRenderer.invoke(CHANNELS.refreshLocal, projectId),
   refreshNetwork: (projectId) => ipcRenderer.invoke(CHANNELS.refreshNetwork, projectId),
   getGraph: (projectId) => ipcRenderer.invoke(CHANNELS.getGraph, projectId),
+  getSkills: () => ipcRenderer.invoke(CHANNELS.getSkills),
   openSession: (sessionId) => ipcRenderer.invoke(CHANNELS.openSession, sessionId),
   openPath: (path, target) => ipcRenderer.invoke(CHANNELS.openPath, path, target),
   openMergeRequest: (url) => ipcRenderer.invoke(CHANNELS.openMergeRequest, url),

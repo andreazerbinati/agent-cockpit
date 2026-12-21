@@ -31,6 +31,16 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Agent Cockpit' })).toBeTruthy()
   })
 
+  it('opens the skill inspector from the top bar and comes back', async () => {
+    const fake = createFakeApi(testSnapshot())
+    renderWithApi(<App />, fake)
+    fireEvent.click(await screen.findByRole('button', { name: 'Skills' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Skills' })).toBeTruthy()
+    expect(fake.api.getSkills).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Agent Cockpit' })).toBeTruthy()
+  })
+
   it('puts the keyboard focus back on the project button after returning', async () => {
     renderWithApi(<App />, createFakeApi(testSnapshot()))
     fireEvent.click(await screen.findByRole('button', { name: 'Open project bravo' }))

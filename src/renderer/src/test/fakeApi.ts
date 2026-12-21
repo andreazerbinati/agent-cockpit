@@ -1,6 +1,7 @@
 import { vi, type Mock } from 'vitest'
 import type { CockpitApi } from '@shared/ipc'
 import type { ProjectGraph, Snapshot } from '@shared/model'
+import type { SkillsRead } from '@shared/skills'
 
 type Spied = { [K in keyof CockpitApi]: Mock<CockpitApi[K]> }
 
@@ -12,7 +13,7 @@ export interface FakeApi {
 }
 
 /** A `CockpitApi` made of spies, over one snapshot that tests can replace with `push`. */
-export function createFakeApi(initial: Snapshot, graph?: ProjectGraph): FakeApi {
+export function createFakeApi(initial: Snapshot, graph?: ProjectGraph, skills?: SkillsRead): FakeApi {
   const listeners = new Set<(snapshot: Snapshot) => void>()
   const api: Spied = {
     getSnapshot: vi.fn(() => Promise.resolve(initial)),
@@ -29,6 +30,7 @@ export function createFakeApi(initial: Snapshot, graph?: ProjectGraph): FakeApi 
         graph ?? { projectId, commits: [], tips: [], longLived: [], truncated: false, readAt: 0 }
       )
     ),
+    getSkills: vi.fn(() => Promise.resolve(skills ?? { skills: [], readAt: 0, warnings: [] })),
     openSession: vi.fn(() => Promise.resolve()),
     openPath: vi.fn(() => Promise.resolve()),
     openMergeRequest: vi.fn(() => Promise.resolve()),

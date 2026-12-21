@@ -12,7 +12,7 @@ function Harness({ onOpen = () => undefined }: { onOpen?: (id: string) => void }
   const [quietOpen, setQuietOpen] = useState(false)
   const scrollTopRef = useRef(0)
   const ui: OverviewUi = { filter, setFilter, quietOpen, setQuietOpen, scrollTopRef }
-  return <Overview ui={ui} onOpenProject={onOpen} />
+  return <Overview ui={ui} onOpenProject={onOpen} onOpenSkills={() => undefined} />
 }
 
 function FocusHarness({ id }: { id: string }) {
@@ -20,7 +20,7 @@ function FocusHarness({ id }: { id: string }) {
   const [quietOpen, setQuietOpen] = useState(false)
   const scrollTopRef = useRef(0)
   const ui: OverviewUi = { filter, setFilter, quietOpen, setQuietOpen, scrollTopRef }
-  return <Overview ui={ui} onOpenProject={() => undefined} focusProjectId={id} />
+  return <Overview ui={ui} onOpenProject={() => undefined} onOpenSkills={() => undefined} focusProjectId={id} />
 }
 
 async function setup(snapshot: Snapshot = testSnapshot(), onOpen?: (id: string) => void): Promise<FakeApi> {

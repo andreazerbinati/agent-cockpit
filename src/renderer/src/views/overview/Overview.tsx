@@ -151,13 +151,15 @@ function Message({ title, children }: { title: string; children?: ReactNode }) {
 interface OverviewProps {
   ui: OverviewUi
   onOpenProject: (id: string) => void
+  /** Opens the skill inspector. */
+  onOpenSkills: () => void
   /** The project the developer just came back from: its button gets the keyboard focus on mount. */
   focusProjectId?: string | null
   /** Called once the focus was placed, so the caller can forget the id. */
   onFocusUsed?: () => void
 }
 
-export function Overview({ ui, onOpenProject, focusProjectId = null, onFocusUsed }: OverviewProps) {
+export function Overview({ ui, onOpenProject, onOpenSkills, focusProjectId = null, onFocusUsed }: OverviewProps) {
   const snapshot = useSnapshot()
   const filterRef = useRef<HTMLInputElement>(null)
   const scrollRef = useRef<HTMLElement>(null)
@@ -224,6 +226,7 @@ export function Overview({ ui, onOpenProject, focusProjectId = null, onFocusUsed
         summary={overview.summary}
         filter={ui.filter}
         onFilterChange={ui.setFilter}
+        onOpenSkills={onOpenSkills}
       />
       <main
         ref={scrollRef}

@@ -120,6 +120,11 @@ export const CheckIcon = (p: IconProps) => (
     <path d="m3 8.5 3 3 7-7" />
   </Icon>
 )
+export const SkillIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 1.75 9.6 6.4l4.65 1.6-4.65 1.6L8 14.25 6.4 9.6 1.75 8 6.4 6.4z" />
+  </Icon>
+)
 export const CloseIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="m4 4 8 8M12 4l-8 8" />

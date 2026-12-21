@@ -2,11 +2,12 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { MockToast } from './components/MockToast'
 import { Overview, type OverviewUi } from './views/overview/Overview'
 import { ProjectDetail } from './views/project/ProjectDetail'
+import { SkillsView } from './views/skills/SkillsView'
 
-type View = { kind: 'overview' } | { kind: 'project'; id: string }
+type View = { kind: 'overview' } | { kind: 'project'; id: string } | { kind: 'skills' }
 
 /**
- * The app shell: the overview or one project's detail. The view is plain React state; the overview's
+ * The app shell: the overview, one project's detail, or the skill inspector. The view is plain React state; the overview's
  * filter, quiet-list toggle and scroll offset live here so they survive a visit to a project.
  */
 export function App() {
@@ -26,13 +27,22 @@ export function App() {
     setView({ kind: 'project', id })
   }, [])
   const back = useCallback(() => setView({ kind: 'overview' }), [])
+  const openSkills = useCallback(() => setView({ kind: 'skills' }), [])
 
   const focusUsed = useCallback(() => setFocusProjectId(null), [])
 
   return (
     <div className="h-full bg-bg text-fg">
       {view.kind === 'overview' ? (
-        <Overview ui={ui} onOpenProject={openProject} focusProjectId={focusProjectId} onFocusUsed={focusUsed} />
+        <Overview
+          ui={ui}
+          onOpenProject={openProject}
+          onOpenSkills={openSkills}
+          focusProjectId={focusProjectId}
+          onFocusUsed={focusUsed}
+        />
+      ) : view.kind === 'skills' ? (
+        <SkillsView onBack={back} />
       ) : (
         <ProjectDetail key={view.id} projectId={view.id} onBack={back} />
       )}
