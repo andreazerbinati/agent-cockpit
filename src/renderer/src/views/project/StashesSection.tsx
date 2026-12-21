@@ -2,24 +2,25 @@ import type { Stash } from '@shared/model'
 import { useNow } from '../../state/useNow'
 import { formatAgo, formatDateTime } from '../../lib/format'
 import { ChevronRightIcon } from '../../components/icons'
+import { SECTION_FRAME, SECTION_TITLE } from '../../components/Section'
 import { TABLE, TD, TH } from '../../components/table'
 
 export function StashesSection({ stashes }: { stashes: Stash[] }) {
   const now = useNow()
   return (
-    <section aria-label="Stashes" className="border-t border-line px-6 py-4">
+    <section aria-label="Stashes" className={`${SECTION_FRAME} px-6`}>
       {stashes.length === 0 ? (
-        <h2 className="text-base font-semibold text-fg">
+        <h2 className={SECTION_TITLE}>
           Stashes <span className="font-normal text-muted">0</span>
         </h2>
       ) : (
         <details className="group">
-          <summary className="flex cursor-default list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-default list-none items-baseline gap-2 [&::-webkit-details-marker]:hidden">
             <ChevronRightIcon size={12} className="text-muted group-open:rotate-90" />
-            <h2 className="text-base font-semibold text-fg">Stashes</h2>
+            <h2 className={SECTION_TITLE}>Stashes</h2>
             <span className="text-muted">{stashes.length}</span>
           </summary>
-          <table className={`${TABLE} mt-2`}>
+          <table className={`${TABLE} mt-3`}>
             <thead>
               <tr>
                 <th className={TH}>Ref</th>

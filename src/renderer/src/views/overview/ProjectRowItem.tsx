@@ -64,7 +64,7 @@ export function ProjectRowItem({ row, onOpen }: { row: ProjectRow; onOpen: (id: 
 
   return (
     <li
-      className={`group relative border-b border-line px-4 py-2 hover:bg-hover ${
+      className={`group relative border-b border-line px-4 py-2 last:border-b-0 hover:bg-hover ${
         waiting ? 'before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-accent' : ''
       }`}
     >

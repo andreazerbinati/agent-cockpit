@@ -8,6 +8,7 @@ import { CLASS_LABEL } from '@shared/reasons'
 import { ClassGlyph } from '../../components/ClassBadge'
 import { Button } from '../../components/Button'
 import { ProjectStateMark } from '../../components/ProjectStateMark'
+import { Section, SECTION_FRAME, SECTION_TITLE } from '../../components/Section'
 import { SessionChip } from '../../components/SessionChip'
 import { Spinner } from '../../components/Spinner'
 import { ChevronRightIcon } from '../../components/icons'
@@ -70,7 +71,7 @@ function QuietRow({ row, onOpen }: { row: ProjectRow; onOpen: (id: string) => vo
         type="button"
         onClick={() => onOpen(project.id)}
         data-project-id={project.id}
-        className="flex w-full items-baseline gap-3 border-b border-line px-4 py-1.5 text-left hover:bg-hover"
+        className="flex w-full items-baseline gap-3 border-t border-line px-4 py-1.5 text-left hover:bg-hover"
       >
         <span className="w-48 shrink-0 truncate font-medium text-fg">{project.name}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{tildify(project.path)}</span>
@@ -91,7 +92,7 @@ function OutsideRow({ session }: { session: SessionView }) {
   const api = useCockpit()
   const now = useNow()
   return (
-    <li className="flex items-center gap-3 border-b border-line px-4 py-1.5">
+    <li className="flex items-center gap-3 border-t border-line px-4 py-1.5">
       <SessionChip session={session} />
       <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={session.cwd}>
         {tildify(session.cwd)}
@@ -111,7 +112,7 @@ function OutsideRow({ session }: { session: SessionView }) {
 function OutsideDigestRow({ digest }: { digest: Digest }) {
   const now = useNow()
   return (
-    <li className="flex items-center gap-3 border-b border-line px-4 py-1.5">
+    <li className="flex items-center gap-3 border-t border-line px-4 py-1.5">
       <span className="max-w-[40%] shrink-0 truncate text-fg" title={digest.title}>
         {digest.title}
       </span>
@@ -247,7 +248,7 @@ export function Overview({ ui, onOpenProject, focusProjectId = null, onFocusUsed
         ) : (
           <>
             {overview.active.length > 0 && (
-              <section aria-label="Active projects">
+              <section aria-label="Active projects" className="pb-6">
                 <ColumnHeader />
                 <ul className="m-0 list-none p-0">
                   {overview.active.map((row) => (
@@ -261,23 +262,25 @@ export function Overview({ ui, onOpenProject, focusProjectId = null, onFocusUsed
             )}
 
             {overview.quiet.length > 0 && (
-              <section aria-label="Quiet projects" className="mt-4">
-                <button
-                  type="button"
-                  aria-expanded={ui.quietOpen || overview.filtered}
-                  aria-controls="quiet-projects"
-                  onClick={() => ui.setQuietOpen(!ui.quietOpen)}
-                  className="flex w-full items-center gap-1.5 border-y border-line px-4 py-1.5 text-left text-muted hover:bg-hover hover:text-fg"
-                >
-                  <ChevronRightIcon
-                    size={12}
-                    className={ui.quietOpen || overview.filtered ? 'rotate-90' : ''}
-                  />
-                  {plural(overview.quiet.length, 'quiet project')}
-                  <span className="text-xs text-faint">nothing open and nothing unmerged</span>
-                </button>
+              <section aria-label="Quiet projects" className={SECTION_FRAME}>
+                <h2>
+                  <button
+                    type="button"
+                    aria-expanded={ui.quietOpen || overview.filtered}
+                    aria-controls="quiet-projects"
+                    onClick={() => ui.setQuietOpen(!ui.quietOpen)}
+                    className="flex w-full items-baseline gap-2 px-4 py-1 text-left hover:bg-hover"
+                  >
+                    <ChevronRightIcon
+                      size={12}
+                      className={`text-muted ${ui.quietOpen || overview.filtered ? 'rotate-90' : ''}`}
+                    />
+                    <span className={SECTION_TITLE}>{plural(overview.quiet.length, 'quiet project')}</span>
+                    <span className="text-sm font-normal text-muted">nothing open and nothing unmerged</span>
+                  </button>
+                </h2>
                 {(ui.quietOpen || overview.filtered) && (
-                  <ul id="quiet-projects" className="m-0 list-none p-0">
+                  <ul id="quiet-projects" className="m-0 mt-2 list-none p-0">
                     {overview.quiet.map((row) => (
                       <QuietRow key={row.project.id} row={row} onOpen={onOpenProject} />
                     ))}
@@ -287,38 +290,23 @@ export function Overview({ ui, onOpenProject, focusProjectId = null, onFocusUsed
             )}
 
             {overview.outside.length > 0 && (
-              <section aria-labelledby="outside-heading" className="mt-6 pb-6">
-                <h2
-                  id="outside-heading"
-                  className="px-4 pb-1 text-xs font-semibold uppercase tracking-wide text-faint"
-                >
-                  Sessions outside projects
-                </h2>
-                <ul className="m-0 list-none border-t border-line p-0">
+              <Section title="Sessions outside projects" count={overview.outside.length} flush>
+                <ul className="m-0 list-none p-0">
                   {overview.outside.map((s) => (
                     <OutsideRow key={s.id} session={s} />
                   ))}
                 </ul>
-              </section>
+              </Section>
             )}
 
             {overview.outsideDigests.length > 0 && (
-              <section
-                aria-labelledby="outside-digests-heading"
-                className={overview.outside.length > 0 ? 'pb-6' : 'mt-6 pb-6'}
-              >
-                <h2
-                  id="outside-digests-heading"
-                  className="px-4 pb-1 text-xs font-semibold uppercase tracking-wide text-faint"
-                >
-                  Digests outside projects
-                </h2>
-                <ul className="m-0 list-none border-t border-line p-0">
+              <Section title="Digests outside projects" count={overview.outsideDigests.length} flush>
+                <ul className="m-0 list-none p-0">
                   {overview.outsideDigests.map((d) => (
                     <OutsideDigestRow key={d.path} digest={d} />
                   ))}
                 </ul>
-              </section>
+              </Section>
             )}
           </>
         )}
