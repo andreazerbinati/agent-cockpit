@@ -4,15 +4,20 @@ import { useCockpit } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
 import {
   buildSkillsView,
+  groupWarnings,
   INVOCATION_HINT,
   INVOCATION_LABEL,
   NO_SKILL_FILTERS,
+  SKILL_SOURCES,
+  SOURCE_HINT,
+  SOURCE_LABEL,
   sourceLabel,
-  WARNING_TEXT,
+  warningText,
   type AgentFilter,
   type InvocationFilter,
   type SkillFilters,
-  type SkillGroup
+  type SkillGroup,
+  type SourceFilter
 } from '../../state/skills'
 import { formatAgo, formatDateTime, plural, tildify } from '../../lib/format'
 import { Button } from '../../components/Button'
@@ -72,20 +77,37 @@ function Choice<T extends string>({
   )
 }
 
+/** One line per kind of warning and skills folder; the box scrolls when the lines are many. */
 function Warnings({ warnings }: { warnings: SkillWarning[] }) {
-  if (warnings.length === 0) return null
+  const groups = useMemo(() => groupWarnings(warnings), [warnings])
+  if (groups.length === 0) return null
   return (
-    <ul aria-label="Warnings" className="m-0 mt-2 list-none space-y-0.5 p-0 text-sm">
-      {warnings.map((warning) => (
-        <li key={`${warning.agent}:${warning.code}:${warning.path}`} className="flex items-baseline gap-1.5">
-          <WarningIcon size={12} className="translate-y-0.5 text-muted" />
-          <span className="text-fg">{WARNING_TEXT[warning.code]}</span>
-          <span className="text-muted">{AGENT_LABEL[warning.agent]}</span>
-          <span className="min-w-0 truncate font-mono text-xs text-muted" title={warning.path}>
-            {tildify(warning.path)}
-          </span>
-        </li>
-      ))}
+    <ul aria-label="Warnings" className="m-0 mt-2 max-h-28 list-none space-y-0.5 overflow-y-auto p-0 text-sm">
+      {groups.map((group) => {
+        const [only] = group.names
+        const single = group.names.length === 1 && only !== undefined
+        return (
+          <li key={`${group.agent}:${group.code}:${group.dir}`} className="flex items-baseline gap-1.5">
+            <WarningIcon size={12} className="shrink-0 translate-y-0.5 text-muted" />
+            <span className="shrink-0 text-fg">{warningText(group.code, group.names.length)}</span>
+            <span className="shrink-0 text-muted">{AGENT_LABEL[group.agent]}</span>
+            {single ? (
+              <span className="min-w-0 truncate font-mono text-xs text-muted" title={`${group.dir}/${only}`}>
+                {tildify(`${group.dir}/${only}`)}
+              </span>
+            ) : (
+              <>
+                <span className="max-w-[45%] shrink-0 truncate font-mono text-xs text-muted" title={group.dir}>
+                  {tildify(group.dir)}
+                </span>
+                <span className="min-w-0 truncate text-xs text-faint" title={group.names.join('\n')}>
+                  {group.names.join(', ')}
+                </span>
+              </>
+            )}
+          </li>
+        )
+      })}
     </ul>
   )
 }
@@ -220,6 +242,17 @@ export function SkillsView({ onBack }: { onBack: () => void }) {
     ...SKILL_AGENTS.map((agent) => ({ value: agent, label: AGENT_LABEL[agent], count: view?.counts[agent] }))
   ]
 
+  // Only the sources that have a skill, and the one that is selected.
+  const sourceOptions: { value: SourceFilter; label: string; title: string; count?: number }[] = [
+    { value: 'all', label: 'All sources', title: 'Every skill' },
+    ...SKILL_SOURCES.filter((source) => (view?.sources[source] ?? 0) > 0 || filters.source === source).map((source) => ({
+      value: source,
+      label: SOURCE_LABEL[source],
+      title: SOURCE_HINT[source],
+      count: view?.sources[source]
+    }))
+  ]
+
   return (
     <div className="flex h-full flex-col">
       <header className="shrink-0 border-b border-line bg-surface px-6 py-3">
@@ -276,6 +309,12 @@ export function SkillsView({ onBack }: { onBack: () => void }) {
             value={filters.invocation}
             options={INVOCATION_FILTERS}
             onChange={(invocation) => setFilters((f) => ({ ...f, invocation }))}
+          />
+          <Choice
+            label="Source"
+            value={filters.source}
+            options={sourceOptions}
+            onChange={(source) => setFilters((f) => ({ ...f, source }))}
           />
           {read && <span title={formatDateTime(read.readAt)}>Skill folders read {formatAgo(read.readAt, now)}</span>}
         </div>

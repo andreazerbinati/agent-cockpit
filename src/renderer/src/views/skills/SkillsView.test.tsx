@@ -88,6 +88,30 @@ describe('SkillsView', () => {
     expect(screen.queryByRole('table', { name: 'Skills of Cursor' })).toBeNull()
   })
 
+  it('keeps the skills of one source, and offers only the sources that have a skill', async () => {
+    await setup()
+    const source = screen.getByRole('group', { name: 'Source' })
+    expect(within(source).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'All sources',
+      'Personal 3',
+      'Installed 1',
+      'Project 1',
+      'Built-in 1'
+    ])
+
+    fireEvent.click(within(source).getByRole('button', { name: 'Personal 3' }))
+    expect(within(source).getByRole('button', { name: 'Personal 3' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(table('Claude Code')).getAllByRole('row')).toHaveLength(3)
+    expect(screen.getByRole('region', { name: 'Claude Code' }).textContent).toContain('2 of 4')
+    expect(within(table('Claude Code')).queryByText('tdd')).toBeNull()
+    expect(within(table('Codex')).getByText('tdd')).toBeTruthy()
+    expect(screen.queryByRole('table', { name: 'Skills of Cursor' })).toBeNull()
+
+    fireEvent.click(within(source).getByRole('button', { name: 'Installed 1' }))
+    expect(screen.getAllByRole('table')).toHaveLength(1)
+    expect(within(rowOf('Claude Code', 'tdd')).getByText('Installed from mattpocock/skills')).toBeTruthy()
+  })
+
   it('filters by text and offers to clear filters without results', async () => {
     await setup()
     const filter = screen.getByRole('textbox', { name: 'Filter skills' })
@@ -128,6 +152,18 @@ describe('SkillsView', () => {
     expect(within(warnings).getByRole('listitem').textContent).toBe(
       'A link to a skill folder that is goneClaude Code~/.claude/skills/old-flow'
     )
+  })
+
+  it('shows the warnings about one skills folder as one line with the names', async () => {
+    const dir = '/Users/alex/dev/alpha/.agents/skills'
+    await setup({
+      ...skillsRead(),
+      warnings: ['ask', 'tdd', 'teach'].map((name) => ({ code: 'no-skill-file', agent: 'codex', path: `${dir}/${name}` }))
+    })
+    const items = within(screen.getByRole('list', { name: 'Warnings' })).getAllByRole('listitem')
+    expect(items.map((item) => item.textContent)).toEqual([
+      '3 folders with no SKILL.mdCodex~/dev/alpha/.agents/skillsask, tdd, teach'
+    ])
   })
 
   it('says so when there is no skill at all', async () => {

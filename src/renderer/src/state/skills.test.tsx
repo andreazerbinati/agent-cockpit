@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { SkillsRead } from '@shared/skills'
+import type { SkillsRead, SkillWarning } from '@shared/skills'
 import { makeSkill } from '../mock/skills'
-import { buildSkillsView, NO_SKILL_FILTERS, shortRepository, sourceLabel } from './skills'
+import { buildSkillsView, groupWarnings, NO_SKILL_FILTERS, shortRepository, sourceLabel, sourceOf, warningText } from './skills'
 
 const read: SkillsRead = {
   readAt: 0,
@@ -34,6 +34,61 @@ describe('sourceLabel', () => {
     expect(sourceLabel(makeSkill({ name: 'a', scope: 'account' }))).toBe('Claude account')
     expect(sourceLabel(makeSkill({ name: 'a', scope: 'plugin', plugin: 'notes' }))).toBe('Plugin notes')
     expect(sourceLabel(makeSkill({ name: 'a', scope: 'built-in' }))).toBe('Built-in')
+  })
+})
+
+describe('sourceOf', () => {
+  it('splits the personal skills into written by hand and installed, and keeps the other scopes', () => {
+    expect(sourceOf(makeSkill({ name: 'a' }))).toBe('personal')
+    expect(sourceOf(makeSkill({ name: 'a', installedFrom: 'owner/repo' }))).toBe('installed')
+    // Only a personal skill can be installed: the lock file is about the personal store.
+    expect(sourceOf(makeSkill({ name: 'a', scope: 'plugin', plugin: 'p', installedFrom: 'owner/repo' }))).toBe('plugin')
+    expect(sourceOf(makeSkill({ name: 'a', scope: 'built-in' }))).toBe('built-in')
+  })
+})
+
+describe('groupWarnings', () => {
+  const warning = (code: SkillWarning['code'], path: string, agent: SkillWarning['agent'] = 'claude'): SkillWarning => ({
+    code,
+    agent,
+    path
+  })
+
+  it('makes one group per kind, agent and skills folder', () => {
+    const groups = groupWarnings([
+      warning('no-skill-file', '/p/.agents/skills/a', 'codex'),
+      warning('broken-link', '/h/.claude/skills/old'),
+      warning('no-skill-file', '/p/.agents/skills/b', 'codex'),
+      warning('no-skill-file', '/h/.claude/skills/empty'),
+      warning('broken-link', '/p/.agents/skills/c', 'codex')
+    ])
+    expect(groups).toEqual([
+      { code: 'no-skill-file', agent: 'codex', dir: '/p/.agents/skills', names: ['a', 'b'] },
+      { code: 'broken-link', agent: 'claude', dir: '/h/.claude/skills', names: ['old'] },
+      { code: 'no-skill-file', agent: 'claude', dir: '/h/.claude/skills', names: ['empty'] },
+      { code: 'broken-link', agent: 'codex', dir: '/p/.agents/skills', names: ['c'] }
+    ])
+  })
+
+  it('counts a warning about a SKILL.md for the skill folder that holds it', () => {
+    expect(
+      groupWarnings([
+        warning('no-description', '/h/.claude/skills/draft/SKILL.md'),
+        warning('no-description', '/h/.claude/skills/other/SKILL.md'),
+        warning('unreadable-file', '/h/.claude/skills/locked/SKILL.md')
+      ])
+    ).toEqual([
+      { code: 'no-description', agent: 'claude', dir: '/h/.claude/skills', names: ['draft', 'other'] },
+      { code: 'unreadable-file', agent: 'claude', dir: '/h/.claude/skills', names: ['locked'] }
+    ])
+  })
+})
+
+describe('warningText', () => {
+  it('counts when there is more than one', () => {
+    expect(warningText('no-skill-file', 1)).toBe('A folder with no SKILL.md')
+    expect(warningText('no-skill-file', 22)).toBe('22 folders with no SKILL.md')
+    expect(warningText('broken-link', 2)).toBe('2 links to skill folders that are gone')
   })
 })
 
@@ -70,6 +125,34 @@ describe('buildSkillsView', () => {
     ])
     expect(manual.filtered).toBe(true)
     expect(manual.groups[0]?.total).toBe(3)
+  })
+
+  it('counts the skills of each source and keeps one source', () => {
+    const mixed: SkillsRead = {
+      ...read,
+      skills: [...read.skills, makeSkill({ name: 'pdf', scope: 'account' }), makeSkill({ agent: 'cursor', name: 'canvas', scope: 'built-in' })]
+    }
+    expect(buildSkillsView(mixed, NO_SKILL_FILTERS).sources).toEqual({
+      personal: 4,
+      installed: 1,
+      project: 0,
+      account: 1,
+      plugin: 0,
+      'built-in': 1
+    })
+
+    const personal = buildSkillsView(mixed, { ...NO_SKILL_FILTERS, source: 'personal' })
+    expect(names(personal)).toEqual([
+      ['claude', ['tidy-up', 'house-style']],
+      ['cursor', ['add-icon']],
+      ['codex', ['tdd']]
+    ])
+    expect(personal.filtered).toBe(true)
+    expect(personal.groups[0]?.total).toBe(4)
+    expect(names(buildSkillsView(mixed, { ...NO_SKILL_FILTERS, source: 'installed' }))).toEqual([['claude', ['tdd']]])
+    expect(names(buildSkillsView(mixed, { ...NO_SKILL_FILTERS, source: 'personal', invocation: 'auto', agent: 'claude' }))).toEqual([
+      ['claude', ['house-style']]
+    ])
   })
 
   it('matches every word of the text against name, description, source and path', () => {
