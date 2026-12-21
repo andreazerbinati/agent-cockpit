@@ -17,15 +17,16 @@ type GraphState =
 
 /**
  * The unmerged work of one project. It asks the API for the graph and handles loading, error,
- * and empty states; the lane graph draws the commits and says when the list was truncated. Under
- * the graph are the actions on the selected commit.
+ * and empty states; the lane graph draws the commits and says when the list was truncated. Above
+ * the graph are the actions on the selected commit, so that they stay in view while the graph
+ * scrolls inside its box.
  * `readAt` is the project's last local read: when it changes the graph is read again.
  */
 export function ProjectGraphPanel({ projectId, readAt }: { projectId: string; readAt: Millis }) {
   const api = useCockpit()
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<GraphState>({ status: 'loading' })
-  // The selection is kept here: the actions under the graph are about the selected commit.
+  // The selection is kept here: the actions above the graph are about the selected commit.
   const [selectedHash, setSelectedHash] = useState<string | null>(null)
   const project = useSnapshot()?.projects.find((p) => p.id === projectId)
 
@@ -70,13 +71,13 @@ export function ProjectGraphPanel({ projectId, readAt }: { projectId: string; re
           <p className="m-0 py-3 text-muted">No unmerged branches</p>
         ) : (
           <>
+            {project && <CommitDiscussion project={project} graph={state.graph} hash={selectedHash} />}
             <div
               className="overflow-hidden rounded border border-line"
               style={{ height: Math.min(state.graph.commits.length * ROW_HEIGHT + 48, MAX_GRAPH_HEIGHT) }}
             >
               <LaneGraph graph={state.graph} selectedHash={selectedHash} onSelectCommit={setSelectedHash} />
             </div>
-            {project && <CommitDiscussion project={project} graph={state.graph} hash={selectedHash} />}
           </>
         ))}
     </Section>
