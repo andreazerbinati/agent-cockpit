@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '@shared/model'
-import { createCockpit, systemTimers, type Cockpit } from './cockpit'
+import { DIGEST_INTERVAL_MS, createCockpit, systemTimers, type Cockpit } from './cockpit'
 import {
+  countKey,
   createHarness,
   deferred,
   makeBranch,
+  makeDigest,
   makeMergeRequestData,
   makeProject,
   makeSession,
@@ -726,5 +728,525 @@ describe('saved copy', () => {
     const count = h.emitted.length
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     expect(h.emitted).toHaveLength(count)
+  })
+})
+
+describe('digests', () => {
+  const COMMIT = 'abcdef1'
+  const NEW_COMMIT = '1234567'
+
+  /** A project `/dev/app` with the local branch `feat-x`, the worktree `/dev/app-wt` and `origin/main` as the trunk. */
+  function setup(options: HarnessOptions = {}): { h: Harness; cockpit: Cockpit } {
+    const built = build(options)
+    built.h.world.paths = ['/dev/app']
+    built.h.world.projects.set(
+      '/dev/app',
+      makeProject('/dev/app', {
+        branches: [makeBranch('feat-x')],
+        worktrees: [makeWorktree('/dev/app-wt')]
+      })
+    )
+    return built
+  }
+
+  const publish = (h: Harness, ...digests: ReturnType<typeof makeDigest>[]): void => {
+    h.world.digests = { digests, readAt: h.world.digests.readAt + 1, folderFound: true, warnings: [] }
+  }
+
+  const digestOf = (cockpit: Cockpit, path: string) => cockpit.getSnapshot().digests.find((d) => d.path === path)
+
+  it('joins each digest to the project that contains its path, through the main checkout or a worktree', async () => {
+    const { h, cockpit } = setup()
+    publish(
+      h,
+      makeDigest('/k/main.md', { projectPath: '/dev/app' }),
+      makeDigest('/k/inside.md', { projectPath: '/dev/app/src/deep' }),
+      makeDigest('/k/worktree.md', { projectPath: '/dev/app-wt' }),
+      makeDigest('/k/unknown.md', { projectPath: '/dev/elsewhere' }),
+      makeDigest('/k/prefix.md', { projectPath: '/dev/app-wt-two' }),
+      makeDigest('/k/none.md', { projectPath: null })
+    )
+    await cockpit.start()
+    await settle()
+    const byPath = new Map(cockpit.getSnapshot().digests.map((d) => [d.path, d.projectId]))
+    expect(byPath.get('/k/main.md')).toBe('/dev/app')
+    expect(byPath.get('/k/inside.md')).toBe('/dev/app')
+    expect(byPath.get('/k/worktree.md')).toBe('/dev/app')
+    expect(byPath.get('/k/unknown.md')).toBeNull()
+    expect(byPath.get('/k/prefix.md')).toBeNull()
+    expect(byPath.get('/k/none.md')).toBeNull()
+    expect(cockpit.getSnapshot().digests.map((d) => d.path)).toEqual([
+      '/k/main.md',
+      '/k/inside.md',
+      '/k/worktree.md',
+      '/k/unknown.md',
+      '/k/prefix.md',
+      '/k/none.md'
+    ])
+  })
+
+  it('keeps every field of the digest, in the order the reader gave', async () => {
+    const { h, cockpit } = setup()
+    const first = makeDigest('/k/a.md', { title: 'A', summary: 's', projectPath: '/dev/app', artifactUrl: 'https://claude.ai/x', sessionIds: ['local_1'], updatedAt: 9 })
+    publish(h, first, makeDigest('/k/b.md', { updatedAt: 3 }))
+    await cockpit.start()
+    await settle()
+    expect(cockpit.getSnapshot().digests[0]).toEqual({ ...first, projectId: '/dev/app', age: null })
+    expect(cockpit.getSnapshot().digests[1]?.path).toBe('/k/b.md')
+  })
+
+  it('has no digests and an unread folder before the first read, and mirrors the read afterwards', async () => {
+    const { h, cockpit } = setup()
+    expect(cockpit.getSnapshot().digests).toEqual([])
+    expect(cockpit.getSnapshot().digestsRead).toEqual({ readAt: null, root: '/dev/knowledge', folderFound: true, warnings: [] })
+    h.world.digests = { digests: [], readAt: 777, folderFound: false, warnings: ['unreadable-file'] }
+    await cockpit.start()
+    await settle()
+    expect(cockpit.getSnapshot().digestsRead).toEqual({
+      readAt: 777,
+      root: '/dev/knowledge',
+      folderFound: false,
+      warnings: ['unreadable-file']
+    })
+  })
+
+  describe('age', () => {
+    it('counts on the local branch of the digest when the project has it', async () => {
+      const { h, cockpit } = setup()
+      h.world.counts.set(countKey('/dev/app', COMMIT, 'refs/heads/feat-x'), 4)
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app-wt', branch: 'feat-x', commit: COMMIT }))
+      await cockpit.start()
+      await settle()
+      expect(digestOf(cockpit, '/k/a.md')?.age).toEqual({ ref: 'feat-x', commitsSince: 4 })
+      expect(h.calls.countCommits).toEqual([countKey('/dev/app', COMMIT, 'refs/heads/feat-x')])
+    })
+
+    it('counts on origin/<default branch> when the branch is gone or the digest names none', async () => {
+      const { h, cockpit } = setup()
+      h.world.counts.set(countKey('/dev/app', COMMIT, 'refs/remotes/origin/main'), 7)
+      publish(
+        h,
+        makeDigest('/k/gone.md', { projectPath: '/dev/app', branch: 'deleted', commit: COMMIT }),
+        makeDigest('/k/none.md', { projectPath: '/dev/app', branch: null, commit: COMMIT })
+      )
+      await cockpit.start()
+      await settle()
+      expect(digestOf(cockpit, '/k/gone.md')?.age).toEqual({ ref: 'origin/main', commitsSince: 7 })
+      expect(digestOf(cockpit, '/k/none.md')?.age).toEqual({ ref: 'origin/main', commitsSince: 7 })
+    })
+
+    it('takes the first long-lived branch when the default one is not among them, and HEAD when there is none', async () => {
+      const { h, cockpit } = setup()
+      h.world.paths = ['/dev/app', '/dev/dev-only', '/dev/bare']
+      h.world.projects.set('/dev/dev-only', makeProject('/dev/dev-only', { defaultBranch: 'main', longLivedBranches: ['origin/develop'] }))
+      h.world.projects.set('/dev/bare', makeProject('/dev/bare', { longLivedBranches: [] }))
+      h.world.counts.set(countKey('/dev/dev-only', COMMIT, 'refs/remotes/origin/develop'), 2)
+      h.world.counts.set(countKey('/dev/bare', COMMIT, 'HEAD'), 3)
+      publish(
+        h,
+        makeDigest('/k/dev.md', { projectPath: '/dev/dev-only', commit: COMMIT }),
+        makeDigest('/k/bare.md', { projectPath: '/dev/bare', branch: 'whatever', commit: COMMIT })
+      )
+      await cockpit.start()
+      await settle()
+      expect(digestOf(cockpit, '/k/dev.md')?.age).toEqual({ ref: 'origin/develop', commitsSince: 2 })
+      expect(digestOf(cockpit, '/k/bare.md')?.age).toEqual({ ref: 'HEAD', commitsSince: 3 })
+    })
+
+    it('never passes the text of the digest to git: the branch is only compared, the ref is built from the project', async () => {
+      const { h, cockpit } = setup()
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', branch: '--output=/tmp/x', commit: COMMIT }))
+      await cockpit.start()
+      await settle()
+      expect(h.calls.countCommits).toEqual([countKey('/dev/app', COMMIT, 'refs/remotes/origin/main')])
+    })
+
+    it('is null without a commit, without a project and when the count fails', async () => {
+      const { h, cockpit } = setup()
+      h.world.counts.set(countKey('/dev/app', COMMIT, 'refs/remotes/origin/main'), null)
+      publish(
+        h,
+        makeDigest('/k/no-commit.md', { projectPath: '/dev/app', commit: null }),
+        makeDigest('/k/no-project.md', { projectPath: '/dev/elsewhere', commit: COMMIT }),
+        makeDigest('/k/null-path.md', { projectPath: null, commit: COMMIT }),
+        makeDigest('/k/failed.md', { projectPath: '/dev/app', commit: COMMIT })
+      )
+      await cockpit.start()
+      await settle()
+      for (const path of ['/k/no-commit.md', '/k/no-project.md', '/k/null-path.md', '/k/failed.md']) {
+        expect(digestOf(cockpit, path)?.age, path).toBeNull()
+      }
+      expect(h.calls.countCommits).toEqual([countKey('/dev/app', COMMIT, 'refs/remotes/origin/main')])
+    })
+
+    it('is null until the count arrives, and the snapshot never waits for it', async () => {
+      const { h, cockpit } = setup()
+      const gate = deferred()
+      const key = countKey('/dev/app', COMMIT, 'refs/remotes/origin/main')
+      h.world.countGates.set(key, gate)
+      h.world.counts.set(key, 5)
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await cockpit.start()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(digestOf(cockpit, '/k/a.md')).toMatchObject({ projectId: '/dev/app', age: null })
+      expect(last(h).digests[0]).toMatchObject({ path: '/k/a.md', age: null })
+      const emits = h.emitted.length
+
+      gate.release()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(digestOf(cockpit, '/k/a.md')?.age).toEqual({ ref: 'origin/main', commitsSince: 5 })
+      expect(h.emitted.length).toBeGreaterThan(emits)
+      expect(last(h).digests[0]?.age).toEqual({ ref: 'origin/main', commitsSince: 5 })
+    })
+
+    it('counts again only when the commit, the ref, the project or the read of the project changed', async () => {
+      const { h, cockpit } = setup()
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await cockpit.start()
+      await settle()
+      expect(h.calls.countCommits).toHaveLength(1)
+
+      // The same digests read again, a perimeter-free interval and a focus: nothing to recount.
+      cockpit.onWindowFocus()
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(h.calls.digestReads).toBeGreaterThan(1)
+      expect(h.calls.countCommits).toHaveLength(1)
+
+      // The project is read again.
+      await vi.advanceTimersByTimeAsync(1)
+      await cockpit.refreshLocal('/dev/app')
+      await settle()
+      expect(h.calls.countCommits).toHaveLength(2)
+
+      // The commit changes.
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: NEW_COMMIT }))
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(h.calls.countCommits).toHaveLength(3)
+      expect(h.calls.countCommits[2]).toBe(countKey('/dev/app', NEW_COMMIT, 'refs/remotes/origin/main'))
+
+      // The ref changes: the branch of the digest now exists.
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: NEW_COMMIT, branch: 'feat-x' }))
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(h.calls.countCommits).toHaveLength(4)
+      expect(h.calls.countCommits[3]).toBe(countKey('/dev/app', NEW_COMMIT, 'refs/heads/feat-x'))
+    })
+
+    it('does not count again for a change of the text of the digest that is not its commit, branch or project', async () => {
+      const { h, cockpit } = setup()
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await cockpit.start()
+      await settle()
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT, title: 'new title', updatedAt: 99 }))
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(digestOf(cockpit, '/k/a.md')?.title).toBe('new title')
+      expect(h.calls.countCommits).toHaveLength(1)
+    })
+
+    it('caches a failed count as null and does not retry it', async () => {
+      const { h, cockpit } = setup()
+      h.deps.git!.countCommits = (path, from, to) => {
+        h.calls.countCommits.push(countKey(path, from, to))
+        return Promise.reject(new Error('git exploded'))
+      }
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await cockpit.start()
+      await settle()
+      await vi.advanceTimersByTimeAsync(3 * DIGEST_INTERVAL_MS)
+      expect(digestOf(cockpit, '/k/a.md')?.age).toBeNull()
+      expect(h.calls.countCommits).toHaveLength(1)
+    })
+
+    it('keeps showing the previous count while the project is counted again, and emits only when the count differs', async () => {
+      const { h, cockpit } = setup()
+      const key = countKey('/dev/app', COMMIT, 'refs/remotes/origin/main')
+      h.world.counts.set(key, 5)
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await cockpit.start()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(digestOf(cockpit, '/k/a.md')?.age?.commitsSince).toBe(5)
+
+      const gate = deferred()
+      h.world.countGates.set(key, gate)
+      await vi.advanceTimersByTimeAsync(1)
+      await cockpit.refreshLocal('/dev/app')
+      await vi.advanceTimersByTimeAsync(300)
+      expect(digestOf(cockpit, '/k/a.md')?.age?.commitsSince).toBe(5)
+
+      const emits = h.emitted.length
+      gate.release()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(h.emitted).toHaveLength(emits)
+
+      h.world.countGates.delete(key)
+      h.world.counts.set(key, 6)
+      await vi.advanceTimersByTimeAsync(1)
+      await cockpit.refreshLocal('/dev/app')
+      await vi.advanceTimersByTimeAsync(300)
+      expect(digestOf(cockpit, '/k/a.md')?.age?.commitsSince).toBe(6)
+      expect(h.emitted.length).toBeGreaterThan(emits)
+    })
+
+    it('counts work that arrives while a pass is running, without another trigger', async () => {
+      const { h, cockpit } = setup()
+      const gate = deferred()
+      const key = countKey('/dev/app', COMMIT, 'refs/remotes/origin/main')
+      h.world.countGates.set(key, gate)
+      h.world.counts.set(key, 5)
+      h.world.counts.set(countKey('/dev/app', NEW_COMMIT, 'refs/remotes/origin/main'), 8)
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await cockpit.start()
+      await settle()
+      expect(h.calls.countCommits).toEqual([key])
+
+      // While the first count waits: a second digest is read and the project is read again.
+      publish(
+        h,
+        makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }),
+        makeDigest('/k/b.md', { projectPath: '/dev/app', commit: NEW_COMMIT })
+      )
+      cockpit.onWindowFocus()
+      await vi.advanceTimersByTimeAsync(1)
+      await cockpit.refreshLocal('/dev/app')
+      expect(digestOf(cockpit, '/k/b.md')).toMatchObject({ age: null })
+
+      // Nothing else happens from here: no timer tick, no focus, no read.
+      const reads = h.calls.digestReads
+      gate.release()
+      await Promise.resolve()
+      await settle()
+      expect(h.calls.digestReads).toBe(reads)
+      expect(digestOf(cockpit, '/k/a.md')?.age).toEqual({ ref: 'origin/main', commitsSince: 5 })
+      expect(digestOf(cockpit, '/k/b.md')?.age).toEqual({ ref: 'origin/main', commitsSince: 8 })
+      expect(h.calls.countCommits).toHaveLength(3)
+    })
+
+    it('changes nothing and emits nothing when a count finishes after stop', async () => {
+      const { h, cockpit } = setup()
+      const gate = deferred()
+      const key = countKey('/dev/app', COMMIT, 'refs/remotes/origin/main')
+      h.world.countGates.set(key, gate)
+      h.world.counts.set(key, 5)
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await cockpit.start()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(h.calls.countCommits).toEqual([key])
+
+      await cockpit.stop()
+      const emits = h.emitted.length
+      gate.release()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(h.emitted).toHaveLength(emits)
+      expect(digestOf(cockpit, '/k/a.md')?.age).toBeNull()
+      expect(h.calls.countCommits).toHaveLength(1)
+    })
+
+    it('drops the count of a digest that is gone and of a project that is gone', async () => {
+      const { h, cockpit } = setup()
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await cockpit.start()
+      await settle()
+      expect(h.calls.countCommits).toHaveLength(1)
+
+      publish(h)
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(cockpit.getSnapshot().digests).toEqual([])
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(h.calls.countCommits).toHaveLength(2)
+
+      h.world.paths = []
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(digestOf(cockpit, '/k/a.md')).toMatchObject({ projectId: null, age: null })
+      h.world.paths = ['/dev/app']
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(digestOf(cockpit, '/k/a.md')).toMatchObject({ projectId: '/dev/app' })
+      expect(h.calls.countCommits).toHaveLength(3)
+    })
+  })
+
+  describe('reads', () => {
+    it('reads once at the start, without delaying the first read of the perimeter', async () => {
+      const { h, cockpit } = setup()
+      const gate = deferred()
+      h.deps.digestReader = {
+        read: async () => {
+          h.calls.digestReads += 1
+          await gate.promise
+          return h.world.digests
+        }
+      }
+      await cockpit.start()
+      expect(h.calls.digestReads).toBe(1)
+      expect(h.calls.readFacts).toEqual(['/dev/app'])
+      expect(cockpit.getSnapshot().projects).toHaveLength(1)
+      gate.release()
+    })
+
+    it('reads on the timer, every thirty seconds', async () => {
+      const { h, cockpit } = setup()
+      await cockpit.start()
+      await settle()
+      expect(h.calls.digestReads).toBe(1)
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS - 1)
+      expect(h.calls.digestReads).toBe(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(h.calls.digestReads).toBe(2)
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(h.calls.digestReads).toBe(3)
+    })
+
+    it('reads on window focus, whatever the age of the last perimeter read', async () => {
+      const { h, cockpit } = setup()
+      await cockpit.start()
+      await settle()
+      const before = h.calls.digestReads
+      cockpit.onWindowFocus()
+      await settle()
+      expect(h.calls.digestReads).toBe(before + 1)
+      expect(h.calls.discover).toBe(1)
+    })
+
+    it('reads at the start of every whole-perimeter read', async () => {
+      const { h, cockpit } = setup()
+      await cockpit.start()
+      await settle()
+      const before = h.calls.digestReads
+      await cockpit.refreshLocal()
+      expect(h.calls.digestReads).toBe(before + 1)
+      await cockpit.refreshLocal('/dev/app')
+      expect(h.calls.digestReads).toBe(before + 1)
+    })
+
+    it('runs one read at a time', async () => {
+      const { h, cockpit } = setup()
+      const gate = deferred()
+      let running = 0
+      let peak = 0
+      h.deps.digestReader = {
+        read: async () => {
+          h.calls.digestReads += 1
+          running += 1
+          peak = Math.max(peak, running)
+          await gate.promise
+          running -= 1
+          return h.world.digests
+        }
+      }
+      await cockpit.start()
+      cockpit.onWindowFocus()
+      cockpit.onWindowFocus()
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(h.calls.digestReads).toBe(1)
+      gate.release()
+      await settle()
+      expect(peak).toBe(1)
+      cockpit.onWindowFocus()
+      await settle()
+      expect(h.calls.digestReads).toBe(2)
+    })
+
+    it('keeps the previous digests when a read fails, and recovers on the next one', async () => {
+      const { h, cockpit } = setup()
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app' }))
+      await cockpit.start()
+      await settle()
+      const readAt = cockpit.getSnapshot().digestsRead.readAt
+      h.world.failDigests = true
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(cockpit.getSnapshot().digests.map((d) => d.path)).toEqual(['/k/a.md'])
+      expect(cockpit.getSnapshot().digestsRead.readAt).toBe(readAt)
+
+      h.world.failDigests = false
+      publish(h, makeDigest('/k/b.md'))
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(cockpit.getSnapshot().digests.map((d) => d.path)).toEqual(['/k/b.md'])
+    })
+
+    it('still reads the perimeter when the first digest read fails', async () => {
+      const { h, cockpit } = setup()
+      h.world.failDigests = true
+      await cockpit.start()
+      await settle()
+      expect(cockpit.getSnapshot().projects).toHaveLength(1)
+      expect(cockpit.getSnapshot().digests).toEqual([])
+    })
+
+    it('emits when the digests change and not when a read returns the same ones', async () => {
+      const { h, cockpit } = setup()
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await cockpit.start()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(last(h).digests).toHaveLength(1)
+
+      const emits = h.emitted.length
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(h.emitted).toHaveLength(emits)
+
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }), makeDigest('/k/b.md'))
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(h.emitted.length).toBeGreaterThan(emits)
+      expect(last(h).digests.map((d) => d.path)).toEqual(['/k/a.md', '/k/b.md'])
+
+      const afterChange = h.emitted.length
+      h.world.digests = { ...h.world.digests, warnings: ['no-front-matter'] }
+      await vi.advanceTimersByTimeAsync(DIGEST_INTERVAL_MS)
+      expect(h.emitted.length).toBeGreaterThan(afterChange)
+      expect(last(h).digestsRead.warnings).toEqual(['no-front-matter'])
+    })
+
+    it('does nothing after stop: no read, no timer, no emit', async () => {
+      const { h, cockpit } = setup()
+      await cockpit.start()
+      await settle()
+      await cockpit.stop()
+      const reads = h.calls.digestReads
+      const emits = h.emitted.length
+      cockpit.onWindowFocus()
+      publish(h, makeDigest('/k/a.md'))
+      await vi.advanceTimersByTimeAsync(10 * DIGEST_INTERVAL_MS)
+      expect(h.calls.digestReads).toBe(reads)
+      expect(h.emitted).toHaveLength(emits)
+    })
+
+    it('drops a read that finishes after stop', async () => {
+      const { h, cockpit } = setup()
+      const gate = deferred()
+      h.deps.digestReader = {
+        read: async () => {
+          h.calls.digestReads += 1
+          await gate.promise
+          return { digests: [makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT })], readAt: 5, folderFound: true, warnings: [] }
+        }
+      }
+      await cockpit.start()
+      await cockpit.stop()
+      const emits = h.emitted.length
+      gate.release()
+      await settle()
+      expect(h.emitted).toHaveLength(emits)
+      expect(h.calls.countCommits).toEqual([])
+      expect(cockpit.getSnapshot().digests).toEqual([])
+    })
+
+    it('reads nothing without git', async () => {
+      const { h, cockpit } = setup({ git: false })
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await cockpit.start()
+      cockpit.onWindowFocus()
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(h.calls.digestReads).toBe(0)
+      expect(h.calls.countCommits).toEqual([])
+      expect(last(h).digests).toEqual([])
+      expect(last(h).digestsRead).toEqual({ readAt: null, root: '/dev/knowledge', folderFound: true, warnings: [] })
+    })
+
+    it('does not save the digests with the projects', async () => {
+      const { h, cockpit } = setup()
+      publish(h, makeDigest('/k/a.md', { projectPath: '/dev/app', commit: COMMIT }))
+      await cockpit.start()
+      await cockpit.stop()
+      expect(JSON.stringify(h.calls.snapshotSaves)).not.toContain('/k/a.md')
+    })
   })
 })

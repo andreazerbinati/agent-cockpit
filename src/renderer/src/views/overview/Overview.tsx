@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react'
-import type { SessionView } from '@shared/model'
+import type { Digest, SessionView } from '@shared/model'
 import { useCockpit, useSnapshot, fireAndForget } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
 import { buildOverview, type ProjectRow } from '../../state/selectors'
@@ -11,6 +11,7 @@ import { ProjectStateMark } from '../../components/ProjectStateMark'
 import { SessionChip } from '../../components/SessionChip'
 import { Spinner } from '../../components/Spinner'
 import { ChevronRightIcon } from '../../components/icons'
+import { DigestActions } from '../project/DigestsSection'
 import { ProjectRowItem, ROW_GRID } from './ProjectRowItem'
 import { TopBar } from './TopBar'
 
@@ -49,6 +50,9 @@ function ColumnHeader() {
         </span>
       ))}
       <span className={h}>Stashes</span>
+      <span className={h} title="Digests about the project">
+        Digests
+      </span>
       <span className={h} title="Open merge requests">
         Open MRs
       </span>
@@ -74,6 +78,7 @@ function QuietRow({ row, onOpen }: { row: ProjectRow; onOpen: (id: string) => vo
         {counts.stashes > 0 && (
           <span className="text-xs text-muted">{plural(counts.stashes, 'stash', 'stashes')}</span>
         )}
+        {counts.digests > 0 && <span className="text-xs text-muted">{plural(counts.digests, 'digest')}</span>}
         <span className="w-20 shrink-0 text-right text-xs text-muted">
           {counts.lastActivityAt > 0 ? formatAgo(counts.lastActivityAt, now) : ''}
         </span>
@@ -99,6 +104,30 @@ function OutsideRow({ session }: { session: SessionView }) {
       >
         Open in Claude
       </Button>
+    </li>
+  )
+}
+
+function OutsideDigestRow({ digest }: { digest: Digest }) {
+  const now = useNow()
+  return (
+    <li className="flex items-center gap-3 border-b border-line px-4 py-1.5">
+      <span className="max-w-[40%] shrink-0 truncate text-fg" title={digest.title}>
+        {digest.title}
+      </span>
+      {digest.summary && (
+        <span className="min-w-0 flex-1 truncate text-xs text-muted" title={digest.summary}>
+          {digest.summary}
+        </span>
+      )}
+      <span
+        className={`min-w-0 truncate font-mono text-xs text-muted ${digest.summary ? 'max-w-[30%] shrink-0' : 'flex-1'}`}
+        title={digest.projectPath ?? undefined}
+      >
+        {digest.projectPath === null ? 'No project recorded' : tildify(digest.projectPath)}
+      </span>
+      <span className="text-xs text-muted">{formatAgo(digest.updatedAt, now)}</span>
+      <DigestActions digest={digest} compact />
     </li>
   )
 }
@@ -178,7 +207,7 @@ export function Overview({ ui, onOpenProject, focusProjectId = null, onFocusUsed
 
   const nothingMatches =
     overview.filtered &&
-    overview.active.length + overview.quiet.length + overview.outside.length === 0
+    overview.active.length + overview.quiet.length + overview.outside.length + overview.outsideDigests.length === 0
 
   return (
     <div className="flex h-full flex-col">
@@ -268,6 +297,25 @@ export function Overview({ ui, onOpenProject, focusProjectId = null, onFocusUsed
                 <ul className="m-0 list-none border-t border-line p-0">
                   {overview.outside.map((s) => (
                     <OutsideRow key={s.id} session={s} />
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {overview.outsideDigests.length > 0 && (
+              <section
+                aria-labelledby="outside-digests-heading"
+                className={overview.outside.length > 0 ? 'pb-6' : 'mt-6 pb-6'}
+              >
+                <h2
+                  id="outside-digests-heading"
+                  className="px-4 pb-1 text-xs font-semibold uppercase tracking-wide text-faint"
+                >
+                  Digests outside projects
+                </h2>
+                <ul className="m-0 list-none border-t border-line p-0">
+                  {overview.outsideDigests.map((d) => (
+                    <OutsideDigestRow key={d.path} digest={d} />
                   ))}
                 </ul>
               </section>

@@ -240,6 +240,68 @@ export interface SessionView extends OpenSession {
 }
 
 // ---------------------------------------------------------------------------
+// Digests
+// ---------------------------------------------------------------------------
+
+/**
+ * Glossary "Digest", as the digest reader returns it: the front matter of one Markdown file of the
+ * knowledge folder. The body of the file is never read into the model.
+ */
+export interface DigestFacts {
+  /** Absolute path of the Markdown file; the digest's identity. */
+  path: string
+  /** `title` of the front matter; the file name without `.md` when absent. */
+  title: string
+  /** `summary` of the front matter: one sentence. */
+  summary: string | null
+  /** `project` of the front matter: absolute path of the project's main repository. */
+  projectPath: string | null
+  /** `branch` of the front matter: the branch the digest is about. */
+  branch: string | null
+  /** `commit` of the front matter, 7 to 40 lowercase hex digits: the commit the digest was written against. */
+  commit: string | null
+  /** `sessions` of the front matter: desktop session ids (`local_<uuid>`) the digest was distilled from. */
+  sessionIds: string[]
+  /** `artifact` of the front matter, kept only when it is an `https://claude.ai/` URL. */
+  artifactUrl: string | null
+  /** `updated` of the front matter (`YYYY-MM-DD`, local midnight); the file's mtime when absent or invalid. */
+  updatedAt: Millis
+}
+
+export interface DigestsRead {
+  /** Newest `updatedAt` first. */
+  digests: DigestFacts[]
+  readAt: Millis
+  /** False when the knowledge folder does not exist. */
+  folderFound: boolean
+  /** Stable codes for format problems, e.g. `no-front-matter`, `unreadable-file`. Never file text. */
+  warnings: string[]
+}
+
+/** How far the project has moved since the commit a digest was written against. */
+export interface DigestAge {
+  /**
+   * The ref the commits were counted on: the digest's `branch` when the project has that local
+   * branch, else the project's default long-lived remote branch (e.g. `origin/main`), else its
+   * first long-lived remote branch, else `HEAD`.
+   */
+  ref: string
+  /** Commits reachable from `ref` and not from the digest's `commit`. 0 means nothing changed since. */
+  commitsSince: number
+}
+
+/** A digest joined to the project of the snapshot it is about. */
+export interface Digest extends DigestFacts {
+  /**
+   * Id of the project one of whose checkouts contains `projectPath` (the longest checkout path
+   * wins, as for sessions), so the path of a worktree gives its project; null when there is none.
+   */
+  projectId: string | null
+  /** Null without a project, without a `commit`, or when the commit is not in the repository. */
+  age: DigestAge | null
+}
+
+// ---------------------------------------------------------------------------
 // Snapshot: what the renderer shows
 // ---------------------------------------------------------------------------
 
@@ -271,6 +333,16 @@ export interface Snapshot {
   perimeter: { root: string; maxDepth: number }
   tools: { git: string | null; glab: string | null }
   sessionsRead: { readAt: Millis | null; storeFound: boolean; warnings: string[] }
+  /** Every digest of the knowledge folder, newest `updatedAt` first. Not saved between runs. */
+  digests: Digest[]
+  digestsRead: {
+    /** Null before the first read. */
+    readAt: Millis | null
+    /** Absolute path of the knowledge folder. */
+    root: string
+    folderFound: boolean
+    warnings: string[]
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -3,13 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GraphCommit, ProjectGraph, Snapshot } from '@shared/model'
-import { makeBranch, makeProject, makeSession, makeWorktree } from './cockpit/testing'
+import { makeBranch, makeDigest, makeProject, makeSession, makeWorktree } from './cockpit/testing'
 import {
   DEFAULT_OPEN_SETTINGS,
   OpenRejectedError,
   assertAbsolutePath,
   createOpener,
+  digestArtifactUrl,
   discussionUrl,
+  findDigest,
   isAbsolutePath,
   isKnownCheckout,
   isValidAppName,
@@ -18,6 +20,7 @@ import {
   parseOpenSettings,
   planDiscussion,
   sessionUrl,
+  validateArtifactUrl,
   validateMergeRequestUrl
 } from './open'
 
@@ -36,6 +39,16 @@ const mergeRequest = (webUrl: string) => ({
   updatedAt: null,
   webUrl
 })
+
+const DIGEST = '/dev/knowledge/app/topic.md'
+const DIGEST_PLAIN = '/dev/knowledge/app/plain.md'
+const ARTIFACT = 'https://claude.ai/artifacts/abc'
+
+/** The snapshot with the artifact URL of `DIGEST` replaced. */
+function withArtifactUrl(artifactUrl: string | null): Snapshot {
+  const base = snapshot()
+  return { ...base, digests: base.digests.map((d) => (d.path === DIGEST ? { ...d, artifactUrl } : d)) }
+}
 
 function snapshot(): Snapshot {
   return {
@@ -67,7 +80,13 @@ function snapshot(): Snapshot {
     fromDisk: false,
     perimeter: { root: '/dev', maxDepth: 5 },
     tools: { git: '/usr/bin/git', glab: null },
-    sessionsRead: { readAt: 0, storeFound: true, warnings: [] }
+    sessionsRead: { readAt: 0, storeFound: true, warnings: [] },
+    digests: [
+      { ...makeDigest(DIGEST, { artifactUrl: ARTIFACT }), projectId: '/dev/app', age: null },
+      { ...makeDigest(DIGEST_PLAIN), projectId: null, age: null },
+      { ...makeDigest('/dev/knowledge/app/notes.txt', { artifactUrl: ARTIFACT }), projectId: null, age: null }
+    ],
+    digestsRead: { readAt: 0, root: '/dev/knowledge', folderFound: true, warnings: [] }
   }
 }
 
@@ -112,6 +131,83 @@ describe('validateMergeRequestUrl', () => {
     expect(() => validateMergeRequestUrl(snapshot(), 'https://evil.example.com/')).toThrow('Unknown merge request')
     expect(() => validateMergeRequestUrl(snapshot(), 'file:///etc/passwd')).toThrow()
     expect(() => validateMergeRequestUrl(snapshot(), 'not a url')).toThrow('Not a URL')
+  })
+})
+
+describe('findDigest', () => {
+  it('finds a digest of the snapshot by its exact path', () => {
+    expect(findDigest(snapshot(), DIGEST).path).toBe(DIGEST)
+    expect(findDigest(snapshot(), DIGEST_PLAIN).path).toBe(DIGEST_PLAIN)
+  })
+
+  it('rejects an unknown path, a relative path, a path that is not Markdown and a path that only looks alike', () => {
+    expect(() => findDigest(snapshot(), '/dev/knowledge/app/other.md')).toThrow('Unknown digest')
+    expect(() => findDigest(snapshot(), '/dev/knowledge/app/../app/topic.md')).toThrow('Unknown digest')
+    expect(() => findDigest(snapshot(), '/dev/knowledge/app/topic.md/')).toThrow(OpenRejectedError)
+    expect(() => findDigest(snapshot(), 'app/topic.md')).toThrow('The path must be absolute')
+    expect(() => findDigest(snapshot(), '-a.md')).toThrow('The path must be absolute')
+    expect(() => findDigest(snapshot(), '')).toThrow(OpenRejectedError)
+    expect(() => findDigest(snapshot(), undefined)).toThrow(OpenRejectedError)
+    // A path of the snapshot that is not a Markdown file is refused before the lookup.
+    expect(() => findDigest(snapshot(), '/dev/knowledge/app/notes.txt')).toThrow('Not a Markdown file')
+    // A checkout is not a digest.
+    expect(() => findDigest(snapshot(), '/dev/app')).toThrow(OpenRejectedError)
+  })
+})
+
+describe('validateArtifactUrl', () => {
+  it('accepts an https URL on claude.ai', () => {
+    expect(validateArtifactUrl(ARTIFACT)).toBe(ARTIFACT)
+    expect(validateArtifactUrl('https://claude.ai/public/artifacts/x?y=1#z')).toBe('https://claude.ai/public/artifacts/x?y=1#z')
+  })
+
+  it('returns the normalized URL, which is what the browser receives', () => {
+    expect(validateArtifactUrl('https://claude.ai')).toBe('https://claude.ai/')
+    expect(validateArtifactUrl('https://CLAUDE.AI/artifacts/abc')).toBe(ARTIFACT)
+    // A backslash is a slash in an https URL, and a missing `//` is accepted: the host is still claude.ai.
+    expect(validateArtifactUrl('https://claude.ai\\@evil.example.com/')).toBe('https://claude.ai/@evil.example.com/')
+    expect(validateArtifactUrl('https:\\\\claude.ai\\x')).toBe('https://claude.ai/x')
+    expect(validateArtifactUrl('https:claude.ai/x')).toBe('https://claude.ai/x')
+    expect(validateArtifactUrl('https://claude.ai:443/x')).toBe('https://claude.ai/x')
+  })
+
+  it('rejects other schemes, other hosts, credentials, garbage and non-text', () => {
+    for (const url of [
+      'http://claude.ai/artifacts/abc',
+      'claude://claude.ai/artifacts/abc',
+      'file:///etc/passwd',
+      'javascript:alert(1)',
+      'https://evil.example.com/',
+      'https://claude.ai.evil.example.com/',
+      'https://evilclaude.ai/',
+      'https://www.claude.ai/',
+      'https://claude.ai.@evil.example.com/',
+      'https://user@claude.ai/',
+      'https://user:secret@claude.ai/',
+      'https://:secret@claude.ai/',
+      'https://claude.ai:8443/x',
+      'https://claude.ai:80/x',
+      'not a url',
+      ''
+    ]) {
+      expect(() => validateArtifactUrl(url), url).toThrow(OpenRejectedError)
+    }
+    expect(() => validateArtifactUrl(null)).toThrow('The digest has no artifact')
+    expect(() => validateArtifactUrl(undefined)).toThrow(OpenRejectedError)
+    expect(() => validateArtifactUrl(7)).toThrow(OpenRejectedError)
+  })
+})
+
+describe('digestArtifactUrl', () => {
+  it('gives the validated artifact URL of a digest of the snapshot', () => {
+    expect(digestArtifactUrl(snapshot(), DIGEST)).toBe(ARTIFACT)
+  })
+
+  it('rejects a digest without an artifact, an unknown digest, and a URL that does not validate', () => {
+    expect(() => digestArtifactUrl(snapshot(), DIGEST_PLAIN)).toThrow('The digest has no artifact')
+    expect(() => digestArtifactUrl(snapshot(), '/dev/knowledge/app/other.md')).toThrow('Unknown digest')
+    expect(() => digestArtifactUrl(withArtifactUrl('https://evil.example.com/x'), DIGEST)).toThrow(OpenRejectedError)
+    expect(() => digestArtifactUrl(withArtifactUrl('http://claude.ai/x'), DIGEST)).toThrow(OpenRejectedError)
   })
 })
 
@@ -245,7 +341,7 @@ describe('planDiscussion', () => {
 })
 
 describe('createOpener', () => {
-  function setup() {
+  function setup(current: () => Snapshot = snapshot) {
     const shell = { openExternal: vi.fn().mockResolvedValue(undefined), showItemInFolder: vi.fn() }
     const clipboard = { writeText: vi.fn() }
     const run = vi.fn().mockResolvedValue(undefined)
@@ -254,7 +350,7 @@ describe('createOpener', () => {
       shell,
       clipboard,
       run,
-      getSnapshot: snapshot,
+      getSnapshot: current,
       getGraph,
       settingsFile: '/nonexistent/settings.json'
     })
@@ -327,5 +423,77 @@ describe('createOpener', () => {
     const { shell, opener } = setup()
     await opener.openMergeRequest('https://gitlab.example.com/g/app/-/merge_requests/1')
     expect(shell.openExternal).toHaveBeenCalledWith('https://gitlab.example.com/g/app/-/merge_requests/1')
+  })
+
+  it('opens the Markdown file of a digest in the editor, with an absolute path after -a', async () => {
+    const { shell, run, opener } = setup()
+    await opener.openDigest(DIGEST, 'editor')
+    expect(run).toHaveBeenCalledExactlyOnceWith('/usr/bin/open', ['-a', 'Visual Studio Code', DIGEST])
+    expect(shell.showItemInFolder).not.toHaveBeenCalled()
+    expect(shell.openExternal).not.toHaveBeenCalled()
+  })
+
+  it('shows the Markdown file of a digest in the Finder and starts no program', async () => {
+    const { shell, run, opener } = setup()
+    await opener.openDigest(DIGEST_PLAIN, 'finder')
+    expect(shell.showItemInFolder).toHaveBeenCalledExactlyOnceWith(DIGEST_PLAIN)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('launches nothing for a rejected digest path or target', async () => {
+    const { shell, run, opener } = setup()
+    for (const target of ['editor', 'finder'] as const) {
+      for (const path of ['/etc/passwd', '/dev/knowledge/app/other.md', '/dev/knowledge/app/notes.txt', '/dev/app', '-a', 'topic.md', '']) {
+        await expect(opener.openDigest(path, target), `${target} ${path}`).rejects.toThrow(OpenRejectedError)
+      }
+    }
+    for (const target of ['terminal', '', 'nope', undefined, 7]) {
+      await expect(opener.openDigest(DIGEST, target as never)).rejects.toThrow('Unknown target')
+    }
+    expect(shell.openExternal).not.toHaveBeenCalled()
+    expect(shell.showItemInFolder).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('checks a digest against the snapshot of the moment, so a digest that is gone is rejected', async () => {
+    let current = snapshot()
+    const { run, opener } = setup(() => current)
+    await opener.openDigest(DIGEST, 'editor')
+    current = { ...current, digests: [] }
+    await expect(opener.openDigest(DIGEST, 'editor')).rejects.toThrow('Unknown digest')
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the artifact of a digest in the browser', async () => {
+    const { shell, run, opener } = setup()
+    await opener.openDigestArtifact(DIGEST)
+    expect(shell.openExternal).toHaveBeenCalledExactlyOnceWith(ARTIFACT)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('opens the normalized URL, never the raw string', async () => {
+    for (const [raw, href] of [
+      ['https:\\\\claude.ai\\x', 'https://claude.ai/x'],
+      ['https://claude.ai\\@evil.example.com/', 'https://claude.ai/@evil.example.com/'],
+      ['https:claude.ai/x', 'https://claude.ai/x']
+    ] as const) {
+      const { shell, opener } = setup(() => withArtifactUrl(raw))
+      await opener.openDigestArtifact(DIGEST)
+      expect(shell.openExternal).toHaveBeenCalledExactlyOnceWith(href)
+    }
+  })
+
+  it('opens nothing for a digest without an artifact, an unknown digest or an artifact URL that does not validate', async () => {
+    const { shell, opener } = setup()
+    await expect(opener.openDigestArtifact(DIGEST_PLAIN)).rejects.toThrow(OpenRejectedError)
+    await expect(opener.openDigestArtifact('/dev/knowledge/app/notes.txt')).rejects.toThrow(OpenRejectedError)
+    await expect(opener.openDigestArtifact('https://claude.ai/artifacts/abc')).rejects.toThrow(OpenRejectedError)
+    await expect(opener.openDigestArtifact('')).rejects.toThrow(OpenRejectedError)
+    for (const url of ['http://claude.ai/x', 'https://evil.example.com/x', 'https://user:pw@claude.ai/x', 'https://claude.ai:8443/x', 'javascript:alert(1)']) {
+      const bad = setup(() => withArtifactUrl(url))
+      await expect(bad.opener.openDigestArtifact(DIGEST), url).rejects.toThrow(OpenRejectedError)
+      expect(bad.shell.openExternal).not.toHaveBeenCalled()
+    }
+    expect(shell.openExternal).not.toHaveBeenCalled()
   })
 })

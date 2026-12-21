@@ -24,6 +24,23 @@ _Avoid_: live session, active session
 What an open session is doing now: running, waiting for the developer, or idle.
 _Avoid_: session status
 
+### Digests
+
+**Digest**:
+A Markdown file in the knowledge folder that keeps what one or more sessions found out about one topic of a project: decisions and their reasons, discoveries, dead ends and open questions. Its front matter names the project, the branch, the commit it was written against, the sessions it comes from and its artifact. One digest per topic, updated when the topic is worked on again; most sessions produce none.
+_Avoid_: note (a note is a remark on a project's read), insight, knowledge file, crystal
+
+**Knowledge folder**:
+The folder that holds the digests, `~/dev/knowledge`, with one subfolder per project. It lies outside the projects, so a digest is never committed to a project's repository.
+
+**Artifact**:
+The page published on claude.ai from a digest, for the developer to read. The digest is the source and what an agent reads; the artifact is derived from it and published again when the digest changes.
+_Avoid_: report, page
+
+**Digest age**:
+The number of commits on the digest's branch, or on the project's default branch when that branch is gone, since the commit the digest was written against.
+_Avoid_: staleness, freshness
+
 ### Worktrees and branches
 
 **Extra worktree**:

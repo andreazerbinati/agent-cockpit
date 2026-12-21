@@ -3,7 +3,7 @@ import { CLASS_LABEL } from '@shared/reasons'
 import { PROBLEM_LABEL, openMergeRequests, projectProblems, readFailure, type ProjectRow } from '../../state/selectors'
 import { useCockpit, fireAndForget } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
-import { formatAgo, tildify } from '../../lib/format'
+import { formatAgo, plural, tildify } from '../../lib/format'
 import { ClassGlyph } from '../../components/ClassBadge'
 import { LinkButton } from '../../components/Button'
 import { ProjectStateMark } from '../../components/ProjectStateMark'
@@ -11,7 +11,7 @@ import { SessionChip } from '../../components/SessionChip'
 
 /** Column template shared by the header and the rows. Below the `wide` breakpoint the sessions move to a second line. */
 export const ROW_GRID =
-  'grid items-start gap-x-3 grid-cols-[minmax(0,1fr)_104px_84px_48px_48px_48px_72px_104px_92px] wide:grid-cols-[minmax(180px,1fr)_minmax(0,1.6fr)_104px_84px_48px_48px_48px_72px_104px_92px]'
+  'grid items-start gap-x-3 grid-cols-[minmax(0,1fr)_104px_84px_48px_48px_48px_72px_72px_104px_92px] wide:grid-cols-[minmax(180px,1fr)_minmax(0,1.6fr)_104px_84px_48px_48px_48px_72px_72px_104px_92px]'
 
 const MAX_CHIPS = 4
 const MAX_MR_LINKS = 2
@@ -144,6 +144,11 @@ export function ProjectRowItem({ row, onOpen }: { row: ProjectRow; onOpen: (id: 
 
         <div className={`text-sm ${dim}`} title={withNote(`${counts.stashes} stashes`)}>
           {counts.stashes === 0 ? DASH : <span className="text-fg">{counts.stashes}</span>}
+        </div>
+
+        {/* Not dimmed after a failed read: digests come from the knowledge folder, not from the read of the project. */}
+        <div className="text-sm" title={plural(counts.digests, 'digest')}>
+          {counts.digests === 0 ? DASH : <span className="text-fg">{counts.digests}</span>}
         </div>
 
         {/* Not dimmed after a failed read: the links still work. Only the dash says its number is old. */}

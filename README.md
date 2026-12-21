@@ -37,13 +37,16 @@ npm run compare    # checks that the cockpit gives the same facts and classes as
 It reads:
 
 - local git repositories, with read-only git commands;
-- the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`.
+- the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`;
+- the front matter of the Markdown files in `~/dev/knowledge` (the digests); the rest of each file is never read.
 
 It runs `git fetch --prune` and reads merge requests through `glab` only when "Fetch & merge requests" is pressed.
 
 It never changes a working tree, branch, stash or session.
 
 From a commit selected in the lane graph, "Discuss in Claude" asks the Claude desktop app for a new Claude Code session about the branch of that commit, in the checkout of the branch and with a prompt ready to send. The cockpit only opens the link; what the session then does is outside it.
+
+Opening the artifact of a digest opens a `https://claude.ai` link in the browser. The link comes from the digest's front matter and is checked again before it is opened.
 
 ## Layout
 
@@ -52,6 +55,7 @@ From a commit selected in the lane graph, "Discuss in Claude" asks the Claude de
 - `src/main/scan/classify`: class rules, pure.
 - `src/main/scan/network`: merge requests through `glab`, saved per project.
 - `src/main/sessions`: session reader.
+- `src/main/digests`: digest reader.
 - `src/main/cockpit`: builds the snapshot.
 - `src/main/ipc.ts`, `src/main/open.ts`.
 - `src/renderer`: views and the lane graph.

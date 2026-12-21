@@ -32,7 +32,9 @@ export function createFakeApi(initial: Snapshot, graph?: ProjectGraph): FakeApi 
     openSession: vi.fn(() => Promise.resolve()),
     openPath: vi.fn(() => Promise.resolve()),
     openMergeRequest: vi.fn(() => Promise.resolve()),
-    discussCommit: vi.fn(() => Promise.resolve())
+    discussCommit: vi.fn(() => Promise.resolve()),
+    openDigest: vi.fn(() => Promise.resolve()),
+    openDigestArtifact: vi.fn(() => Promise.resolve())
   }
   return {
     api,

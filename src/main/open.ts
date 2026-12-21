@@ -10,8 +10,8 @@ import {
   type DiscussAction,
   type DiscussionTarget
 } from '@shared/discussion'
-import type { OpenTarget } from '@shared/ipc'
-import type { ProjectGraph, Snapshot } from '@shared/model'
+import type { DigestTarget, OpenTarget } from '@shared/ipc'
+import type { Digest, ProjectGraph, Snapshot } from '@shared/model'
 
 export const OPEN_BINARY = '/usr/bin/open'
 export const SESSION_ID_PATTERN = /^local_[0-9a-f-]{36}$/
@@ -152,6 +152,40 @@ export function planDiscussion(snapshot: Snapshot, graph: ProjectGraph, projectI
   return { target, prompt, url: discussionUrl(target.folder, prompt) }
 }
 
+/** The digest of the snapshot whose Markdown file is exactly `path`. Rejects a relative path, a file that is not `.md` and unknown paths. */
+export function findDigest(snapshot: Snapshot, path: unknown): Digest {
+  assertAbsolutePath(path)
+  if (!path.endsWith('.md')) throw new OpenRejectedError('Not a Markdown file')
+  const digest = snapshot.digests.find((candidate) => candidate.path === path)
+  if (digest === undefined) throw new OpenRejectedError('Unknown digest')
+  return digest
+}
+
+/**
+ * The URL, normalized, when it is `https://claude.ai/...` with no credentials and no port. The digest reader checks
+ * it too; it is checked again here because this module is what launches the browser.
+ */
+export function validateArtifactUrl(url: unknown): string {
+  if (typeof url !== 'string') throw new OpenRejectedError('The digest has no artifact')
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new OpenRejectedError('Not a URL')
+  }
+  if (parsed.protocol !== 'https:') throw new OpenRejectedError('Only https URLs can be opened')
+  if (parsed.hostname !== 'claude.ai') throw new OpenRejectedError('Not an artifact on claude.ai')
+  if (parsed.port !== '') throw new OpenRejectedError('The URL must not name a port')
+  if (parsed.username !== '' || parsed.password !== '') throw new OpenRejectedError('The URL must not carry credentials')
+  // The normalized form: what is validated is exactly what the browser receives.
+  return parsed.href
+}
+
+/** The artifact URL of a digest of the snapshot, validated. */
+export function digestArtifactUrl(snapshot: Snapshot, path: unknown): string {
+  return validateArtifactUrl(findDigest(snapshot, path).artifactUrl)
+}
+
 export interface OpenDeps {
   shell: {
     openExternal(url: string): Promise<void>
@@ -173,6 +207,8 @@ export interface Opener {
   openPath(path: string, target: OpenTarget): Promise<void>
   openMergeRequest(url: string): Promise<void>
   discussCommit(projectId: string, hash: string, action: DiscussAction): Promise<void>
+  openDigest(path: string, target: DigestTarget): Promise<void>
+  openDigestArtifact(path: string): Promise<void>
 }
 
 function defaultRun(binary: string, args: string[]): Promise<void> {
@@ -220,6 +256,21 @@ export function createOpener(deps: OpenDeps): Opener {
       const discussion = planDiscussion(deps.getSnapshot(), graph, projectId, hash)
       if (action === 'copy') deps.clipboard.writeText(discussion.prompt)
       else await deps.shell.openExternal(discussion.url)
+    },
+
+    async openDigest(path, target) {
+      if (target !== 'editor' && target !== 'finder') throw new OpenRejectedError('Unknown target')
+      const digest = findDigest(deps.getSnapshot(), path)
+      if (target === 'finder') {
+        deps.shell.showItemInFolder(digest.path)
+        return
+      }
+      const settings = await loadOpenSettings(deps.settingsFile)
+      await run(OPEN_BINARY, openApplicationArgs(settings.editorApp, digest.path))
+    },
+
+    async openDigestArtifact(path) {
+      await deps.shell.openExternal(digestArtifactUrl(deps.getSnapshot(), path))
     }
   }
 }

@@ -1,6 +1,7 @@
 // Pure functions over the snapshot: counts, sorting and filtering for the overview and the detail.
 import type {
   Branch,
+  Digest,
   ItemClass,
   MergeRequest,
   Millis,
@@ -30,6 +31,8 @@ export interface ProjectCounts {
   /** Over the branches and the extra worktrees that are on no branch (a branch worktree takes its branch's class). */
   classes: ClassCounts
   stashes: number
+  /** Digests about the project. They never make it active or a problem. */
+  digests: number
   openMergeRequests: number
   lastActivityAt: Millis
 }
@@ -37,6 +40,7 @@ export interface ProjectCounts {
 export interface ProjectRow {
   project: Project
   sessions: SessionView[]
+  digests: Digest[]
   counts: ProjectCounts
 }
 
@@ -55,6 +59,8 @@ export interface Overview {
   quiet: ProjectRow[]
   /** Sessions whose working directory is in no project. */
   outside: SessionView[]
+  /** Digests that name no project of the list. */
+  outsideDigests: Digest[]
   summary: Summary
   /** True when a filter text was given. */
   filtered: boolean
@@ -137,6 +143,17 @@ export function groupSessionsByProject(
   return groups
 }
 
+/** Digests grouped by project id, in the order they arrive; `null` collects the ones about no project. */
+export function groupDigestsByProject(digests: readonly Digest[]): Map<string | null, Digest[]> {
+  const groups = new Map<string | null, Digest[]>()
+  for (const digest of digests) {
+    const list = groups.get(digest.projectId)
+    if (list) list.push(digest)
+    else groups.set(digest.projectId, [digest])
+  }
+  return groups
+}
+
 export function classCountsOfBranches(branches: readonly Branch[]): ClassCounts {
   const counts = emptyClassCounts()
   for (const branch of branches) counts[branch.verdict.class]++
@@ -160,7 +177,11 @@ export function lastActivityAt(project: Project, sessions: readonly SessionView[
   return latest
 }
 
-export function countProject(project: Project, sessions: readonly SessionView[]): ProjectCounts {
+export function countProject(
+  project: Project,
+  sessions: readonly SessionView[],
+  digests: readonly Digest[]
+): ProjectCounts {
   const classes = emptyClassCounts()
   for (const branch of project.branches) classes[branch.verdict.class]++
   for (const worktree of project.worktrees) {
@@ -179,6 +200,7 @@ export function countProject(project: Project, sessions: readonly SessionView[])
     unmergedBranches: unmerged,
     classes,
     stashes: project.stashes.length,
+    digests: digests.length,
     openMergeRequests: openMergeRequests(project).length,
     lastActivityAt: lastActivityAt(project, sessions)
   }
@@ -200,13 +222,14 @@ export function sortRows(rows: readonly ProjectRow[]): ProjectRow[] {
 export function matchesQuery(row: ProjectRow, query: string): boolean {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (terms.length === 0) return true
-  const { project, sessions } = row
+  const { project, sessions, digests } = row
   const haystack = [
     project.name,
     project.path,
     ...project.branches.map((b) => b.name),
     ...project.worktrees.flatMap((w) => [w.path, w.branch ?? '']),
-    ...sessions.flatMap((s) => [s.title, s.branch ?? ''])
+    ...sessions.flatMap((s) => [s.title, s.branch ?? '']),
+    ...digests.flatMap((d) => [d.title, d.summary ?? '', d.branch ?? ''])
   ]
     .join('\n')
     .toLowerCase()
@@ -230,14 +253,17 @@ function isListedActive(row: ProjectRow): boolean {
 
 export function buildOverview(snapshot: Snapshot, query = ''): Overview {
   const groups = groupSessionsByProject(snapshot.sessions)
+  const digestGroups = groupDigestsByProject(snapshot.digests)
   const rows = snapshot.projects
     .map((project): ProjectRow => {
       const sessions = groups.get(project.id) ?? []
-      return { project, sessions, counts: countProject(project, sessions) }
+      const digests = digestGroups.get(project.id) ?? []
+      return { project, sessions, digests, counts: countProject(project, sessions, digests) }
     })
     .filter((row) => matchesQuery(row, query))
   const sorted = sortRows(rows)
   const outside = groups.get(null) ?? []
+  const outsideDigests = digestGroups.get(null) ?? []
   const needle = query.trim().toLowerCase()
   return {
     active: sorted.filter(isListedActive),
@@ -245,6 +271,11 @@ export function buildOverview(snapshot: Snapshot, query = ''): Overview {
     outside: needle
       ? outside.filter((s) => `${s.title}\n${s.cwd}`.toLowerCase().includes(needle))
       : outside,
+    outsideDigests: needle
+      ? outsideDigests.filter((d) =>
+          `${d.title}\n${d.summary ?? ''}\n${d.projectPath ?? ''}`.toLowerCase().includes(needle)
+        )
+      : outsideDigests,
     summary: summarize(snapshot),
     filtered: needle.length > 0
   }

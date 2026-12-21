@@ -16,6 +16,8 @@ const api: CockpitApi = {
   openPath: (path, target) => ipcRenderer.invoke(CHANNELS.openPath, path, target),
   openMergeRequest: (url) => ipcRenderer.invoke(CHANNELS.openMergeRequest, url),
   discussCommit: (projectId, hash, action) => ipcRenderer.invoke(CHANNELS.discussCommit, projectId, hash, action),
+  openDigest: (path, target) => ipcRenderer.invoke(CHANNELS.openDigest, path, target),
+  openDigestArtifact: (path) => ipcRenderer.invoke(CHANNELS.openDigestArtifact, path)
 }
 
 contextBridge.exposeInMainWorld('cockpit', api)

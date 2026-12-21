@@ -7,6 +7,7 @@ import {
   classCountsOfBranches,
   countProject,
   filterBranches,
+  groupDigestsByProject,
   groupSessionsByProject,
   matchesQuery,
   oldestLocalRead,
@@ -29,7 +30,8 @@ function projectOf(path: string) {
 describe('counts', () => {
   it('counts one project', () => {
     const sessions = groupSessionsByProject(snapshot.sessions).get(P.alpha) ?? []
-    const counts = countProject(projectOf(P.alpha), sessions)
+    const digests = groupDigestsByProject(snapshot.digests).get(P.alpha) ?? []
+    const counts = countProject(projectOf(P.alpha), sessions, digests)
     expect(counts.sessions).toEqual({ waiting: 1, running: 1, idle: 0, total: 2 })
     expect(counts.extraWorktrees).toBe(2)
     expect(counts.dirtyWorktrees).toBe(1)
@@ -37,6 +39,28 @@ describe('counts', () => {
     expect(counts.classes).toEqual({ pending: 1, review: 1, safe: 1, keep: 1 })
     expect(counts.stashes).toBe(1)
     expect(counts.openMergeRequests).toBe(1)
+    expect(counts.digests).toBe(5)
+  })
+
+  it('counts no digest for a project without one, and never makes it active or a problem', () => {
+    const delta = buildOverview(snapshot).active.find((r) => r.project.name === 'delta')!
+    expect(delta.counts.digests).toBe(0)
+    const echo = buildOverview(snapshot).quiet.find((r) => r.project.name === 'echo')!
+    expect(echo.counts.digests).toBe(1)
+    expect(echo.project.active).toBe(false)
+    expect(summarize(snapshot)).toEqual(summarize({ ...snapshot, digests: [] }))
+  })
+
+  it('groups the digests by project, keeping their order, and collects the ones outside projects', () => {
+    const groups = groupDigestsByProject(snapshot.digests)
+    expect(groups.get(P.alpha)!.map((d) => d.title)).toEqual([
+      'Search ranking decisions',
+      'Index build profile',
+      'Cache spike dead ends',
+      'Release checklist',
+      'Legacy importer'
+    ])
+    expect(groups.get(null)!.map((d) => d.title)).toEqual(['Vendor API quirks', 'Untethered ideas'])
   })
 
   it('counts a detached worktree once and leaves a branch worktree to its branch', () => {
@@ -49,7 +73,7 @@ describe('counts', () => {
       unmerged: true,
       verdict: { class: 'review' as const, reason: 'detached-local-commits' }
     }
-    const counts = countProject({ ...base, worktrees: [...base.worktrees, detached] }, [])
+    const counts = countProject({ ...base, worktrees: [...base.worktrees, detached] }, [], [])
     expect(counts.classes.review).toBe(2)
     expect(counts.classes.keep).toBe(1)
     expect(counts.unmergedBranches).toBe(3)
@@ -97,6 +121,23 @@ describe('overview', () => {
   it('filters the sessions outside projects too', () => {
     expect(buildOverview(snapshot, 'scratch pad').outside).toHaveLength(1)
     expect(buildOverview(snapshot, 'bravo').outside).toHaveLength(0)
+  })
+
+  it('filters on the title, summary and branch of the digests of a project', () => {
+    expect(buildOverview(snapshot, 'config loader migration').active.map((r) => r.project.name)).toEqual(['bravo'])
+    expect(buildOverview(snapshot, 'order of the migration').active.map((r) => r.project.name)).toEqual(['bravo'])
+    expect(buildOverview(snapshot, 'build cache').quiet.map((r) => r.project.name)).toEqual(['echo'])
+    expect(buildOverview(snapshot, 'ranking').active.map((r) => r.project.name)).toEqual(['alpha'])
+  })
+
+  it('lists the digests outside projects and filters them on title, summary and project path', () => {
+    expect(buildOverview(snapshot).outsideDigests.map((d) => d.title)).toEqual(['Vendor API quirks', 'Untethered ideas'])
+    expect(buildOverview(snapshot, 'vendor api').outsideDigests).toHaveLength(1)
+    expect(buildOverview(snapshot, 'documentation does not say').outsideDigests).toHaveLength(1)
+    expect(buildOverview(snapshot, 'legacy-tool').outsideDigests).toHaveLength(1)
+    expect(buildOverview(snapshot, 'bravo').outsideDigests).toHaveLength(0)
+    const none = buildOverview(snapshot, 'zzz')
+    expect(none.outsideDigests).toEqual([])
   })
 
   it('matches every project on an empty query', () => {

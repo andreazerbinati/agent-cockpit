@@ -3,6 +3,7 @@ import type {
   Branch,
   BranchMergeRequest,
   ClassVerdict,
+  Digest,
   ItemClass,
   MergeRequest,
   Project,
@@ -136,6 +137,22 @@ export function makeSession(partial: Partial<SessionView> & { id: string }): Ses
   }
 }
 
+export function makeDigest(partial: Partial<Digest> & { path: string }): Digest {
+  return {
+    title: 'Untitled digest',
+    summary: null,
+    projectPath: null,
+    branch: null,
+    commit: null,
+    sessionIds: [],
+    artifactUrl: null,
+    updatedAt: 0,
+    projectId: null,
+    age: null,
+    ...partial
+  }
+}
+
 export function makeProject(partial: Partial<Project> & { name: string }): Project {
   const path = partial.path ?? `${ROOT}/${partial.name}`
   return {
@@ -180,6 +197,8 @@ export function makeSnapshot(partial: Partial<Snapshot> = {}): Snapshot {
     perimeter: { root: ROOT, maxDepth: 5 },
     tools: { git: '/usr/bin/git', glab: '/opt/homebrew/bin/glab' },
     sessionsRead: { readAt: 0, storeFound: true, warnings: [] },
+    digests: [],
+    digestsRead: { readAt: 0, root: `${ROOT}/knowledge`, folderFound: true, warnings: [] },
     ...partial,
     projects,
     sessions

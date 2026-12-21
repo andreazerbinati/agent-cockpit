@@ -44,6 +44,8 @@ describe('assertReadAllowed', () => {
     ['rev-list', '--count', 'HEAD', '--not', '--remotes'],
     ['rev-list', '--count', `${SHA}..${SHA2}`],
     ['rev-list', '--count', `^${SHA}`, 'refs/heads/main'],
+    ['rev-list', '--count', 'refs/heads/main', '--not', SHA],
+    ['rev-list', '--count', 'refs/remotes/origin/main', '--not', SHA],
     // merge-base
     ['merge-base', '--is-ancestor', SHA, SHA2],
     ['merge-base', '--is-ancestor', 'abcd', 'HEAD'],

@@ -11,6 +11,7 @@ import { ThemeToggle } from '../../components/ThemeToggle'
 import { ArrowLeftIcon, CloudDownIcon, CodeIcon, FolderIcon, RefreshIcon, TerminalIcon, WarningIcon } from '../../components/icons'
 import { BranchesSection } from './BranchesSection'
 import { CheckoutsSection } from './CheckoutsSection'
+import { DigestsSection } from './DigestsSection'
 import { ProjectGraphPanel } from './ProjectGraphPanel'
 import { SessionsSection } from './SessionsSection'
 import { StashesSection } from './StashesSection'
@@ -202,6 +203,10 @@ export function ProjectDetail({ projectId, onBack }: { projectId: string; onBack
     () => sortSessions(snapshot?.sessions.filter((s) => s.projectId === projectId) ?? []),
     [snapshot, projectId]
   )
+  const digests = useMemo(
+    () => snapshot?.digests.filter((d) => d.projectId === projectId) ?? [],
+    [snapshot, projectId]
+  )
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -231,6 +236,7 @@ export function ProjectDetail({ projectId, onBack }: { projectId: string; onBack
       <main className="min-h-0 flex-1 overflow-y-auto pb-8">
         {failure && <ReadFailedBanner failure={failure} />}
         <SessionsSection project={project} sessions={sessions} />
+        <DigestsSection digests={digests} sessions={snapshot?.sessions ?? []} />
         <CheckoutsSection project={project} sessions={sessions} />
         {/* The keys reset both sections on another project. They differ: siblings with one key are duplicated. */}
         <ProjectGraphPanel key={`graph:${project.id}`} projectId={project.id} readAt={project.readAt} />

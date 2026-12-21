@@ -12,6 +12,7 @@ import appIcon from '../../resources/icon.png?asset'
 
 const PERIMETER_ROOT = join(homedir(), 'dev')
 const PERIMETER_DEPTH = 5
+const KNOWLEDGE_ROOT = join(PERIMETER_ROOT, 'knowledge')
 
 let mainWindow: BrowserWindow | null = null
 let quitting = false
@@ -58,6 +59,7 @@ async function main(): Promise<void> {
     glabPath,
     root: PERIMETER_ROOT,
     maxDepth: PERIMETER_DEPTH,
+    digestRoot: KNOWLEDGE_ROOT,
     storeDirectory: userData,
     emit: (snapshot: Snapshot) => {
       const contents = mainWindow?.webContents

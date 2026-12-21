@@ -95,7 +95,7 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
               ref={filterRef}
               type="text"
               value={filter}
-              placeholder="Filter projects, branches, sessions"
+              placeholder="Filter projects, branches, sessions, digests"
               onChange={(e) => onFilterChange(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {

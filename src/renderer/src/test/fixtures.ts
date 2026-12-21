@@ -1,6 +1,7 @@
 import type { Snapshot } from '@shared/model'
 import {
   makeBranch,
+  makeDigest,
   makeBranchMergeRequest,
   makeProject,
   makeSession,
@@ -12,6 +13,7 @@ import {
   verdict
 } from '../mock/factories'
 
+export const KNOWLEDGE = `${ROOT}/knowledge`
 const HOME_GONE = '/Users/alex/.claude/worktrees/alpha'
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -30,6 +32,7 @@ export const P = {
  * alpha: a waiting and a running session, a dirty extra worktree, branches of every class, two MRs.
  * bravo: one running session. foxtrot: one idle session, recent. charlie: only an unmerged branch.
  * delta, echo: quiet. One session outside any project.
+ * Digests: five about alpha (one per column state), one about bravo, one about echo, two outside any project.
  */
 export function testSnapshot(now = Date.now()): Snapshot {
   const ago = (ms: number): number => now - ms
@@ -183,9 +186,97 @@ export function testSnapshot(now = Date.now()): Snapshot {
     })
   ]
 
+  const digests = [
+    makeDigest({
+      path: `${KNOWLEDGE}/alpha/search-ranking.md`,
+      title: 'Search ranking decisions',
+      summary: 'Why the ranking stays lexical for now.',
+      projectPath: P.alpha,
+      projectId: P.alpha,
+      branch: 'feat/search',
+      commit: 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0',
+      sessionIds: ['local_a1', 'local_gone'],
+      artifactUrl: 'https://claude.ai/artifacts/search-ranking',
+      updatedAt: ago(2 * HOUR),
+      age: { ref: 'feat/search', commitsSince: 0 }
+    }),
+    makeDigest({
+      path: `${KNOWLEDGE}/alpha/index-build.md`,
+      title: 'Index build profile',
+      projectPath: P.alpha,
+      projectId: P.alpha,
+      branch: 'main',
+      commit: 'b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1',
+      sessionIds: ['local_a2'],
+      updatedAt: ago(DAY),
+      age: { ref: 'main', commitsSince: 12 }
+    }),
+    makeDigest({
+      path: `${KNOWLEDGE}/alpha/cache-spike.md`,
+      title: 'Cache spike dead ends',
+      summary: 'Three approaches that did not hold.',
+      projectPath: P.alpha,
+      projectId: P.alpha,
+      branch: 'spike/cache',
+      commit: 'c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1b2',
+      updatedAt: ago(3 * DAY),
+      age: { ref: 'origin/main', commitsSince: 1 }
+    }),
+    makeDigest({
+      path: `${KNOWLEDGE}/bravo/config-loader.md`,
+      title: 'Config loader migration',
+      summary: 'Order of the migration steps.',
+      projectPath: P.bravo,
+      projectId: P.bravo,
+      branch: 'main',
+      commit: 'e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1b2c3d4',
+      updatedAt: ago(4 * DAY),
+      age: { ref: 'main', commitsSince: 3 }
+    }),
+    makeDigest({
+      path: `${KNOWLEDGE}/alpha/release-checklist.md`,
+      title: 'Release checklist',
+      projectPath: P.alpha,
+      projectId: P.alpha,
+      updatedAt: ago(5 * DAY),
+      age: null
+    }),
+    makeDigest({
+      path: `${KNOWLEDGE}/alpha/legacy-importer.md`,
+      title: 'Legacy importer',
+      projectPath: P.alpha,
+      projectId: P.alpha,
+      branch: 'main',
+      commit: 'd4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1b2c3',
+      updatedAt: ago(6 * DAY),
+      age: null
+    }),
+    makeDigest({
+      path: `${KNOWLEDGE}/echo/build-cache.md`,
+      title: 'Build cache layout',
+      projectPath: P.echo,
+      projectId: P.echo,
+      updatedAt: ago(8 * DAY)
+    }),
+    makeDigest({
+      path: `${KNOWLEDGE}/legacy-tool/vendor-quirks.md`,
+      title: 'Vendor API quirks',
+      summary: 'What the vendor API does that its documentation does not say.',
+      projectPath: '/Users/alex/dev/legacy-tool',
+      artifactUrl: 'https://claude.ai/artifacts/vendor-quirks',
+      updatedAt: ago(10 * DAY)
+    }),
+    makeDigest({
+      path: `${KNOWLEDGE}/loose/untethered.md`,
+      title: 'Untethered ideas',
+      updatedAt: ago(12 * DAY)
+    })
+  ]
+
   return makeSnapshot({
     projects: [delta, charlie, foxtrot, bravo, echo, alpha],
     sessions,
+    digests,
     generatedAt: now,
     sessionsRead: { readAt: now, storeFound: true, warnings: [] }
   })

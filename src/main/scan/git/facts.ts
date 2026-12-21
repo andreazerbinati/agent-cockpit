@@ -68,6 +68,28 @@ function count(out: Out): number | null {
   return out.ok && /^\d+$/.test(out.text) ? Number(out.text) : null
 }
 
+/**
+ * Commits reachable from `to` and not from `from`, as `rev-list --count <to> --not <from>`. Null
+ * when git fails (for example `from` is not in the repository), when the call is not allowed, or
+ * when git warns that a revision is ambiguous (an abbreviated hash that is also a ref name: git
+ * takes the ref and exits 0, so the count would be of something else). It never throws for a bad
+ * revision. Git runs with `LC_ALL=C`, so the warning text is stable.
+ */
+export async function countCommitsBetween(
+  git: GitReader,
+  projectPath: string,
+  from: string,
+  to: string
+): Promise<number | null> {
+  try {
+    const result = await git.read(projectPath, ['rev-list', '--count', to, '--not', from])
+    if (result.stderr.includes('is ambiguous')) return null
+    return count({ ok: result.code === 0, text: stripNewlines(result.stdout) })
+  } catch {
+    return null
+  }
+}
+
 function lines(text: string): string[] {
   return text.split(/\r?\n/).filter((l) => l !== '')
 }

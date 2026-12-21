@@ -2,6 +2,8 @@
 import type {
   Branch,
   ClassifiedProject,
+  DigestFacts,
+  DigestsRead,
   MergeRequestData,
   OpenSession,
   Project,
@@ -94,6 +96,21 @@ export function makeSession(id: string, cwd: string, overrides: Partial<OpenSess
   }
 }
 
+export function makeDigest(path: string, overrides: Partial<DigestFacts> = {}): DigestFacts {
+  return {
+    path,
+    title: 'a digest',
+    summary: null,
+    projectPath: null,
+    branch: null,
+    commit: null,
+    sessionIds: [],
+    artifactUrl: null,
+    updatedAt: 1,
+    ...overrides
+  }
+}
+
 export function makeMergeRequestData(readAt = 1): MergeRequestData {
   return { readAt, partial: false, mergeRequests: [] }
 }
@@ -127,7 +144,16 @@ export interface World {
   fetchResults: Map<string, { code: number; stderr: string }>
   mergeRequestResult: { data: MergeRequestData | null; error: string | null }
   failSessions: boolean
+  digests: DigestsRead
+  failDigests: boolean
+  /** `countCommits` result per `<projectPath> <commit> <ref>`; defaults to `defaultCount`. */
+  counts: Map<string, number | null>
+  defaultCount: number | null
+  /** `countCommits` waits for the gate of its key, when there is one. */
+  countGates: Map<string, Deferred>
 }
+
+export const countKey = (projectPath: string, commit: string, ref: string): string => `${projectPath} ${commit} ${ref}`
 
 export interface Harness {
   world: World
@@ -141,6 +167,9 @@ export interface Harness {
     readMergeRequests: string[]
     classify: number
     sessionReads: number
+    digestReads: number
+    /** One entry per call: `<projectPath> <commit> <ref>`, as the git reader received them. */
+    countCommits: string[]
     snapshotSaves: Project[][]
     mergeRequestSaves: string[]
     mergeRequestLoads: string[]
@@ -163,7 +192,12 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     stored: new Map(),
     fetchResults: new Map(),
     mergeRequestResult: { data: makeMergeRequestData(), error: null },
-    failSessions: false
+    failSessions: false,
+    digests: { digests: [], readAt: 1, folderFound: true, warnings: [] },
+    failDigests: false,
+    counts: new Map(),
+    defaultCount: 0,
+    countGates: new Map()
   }
   const emitted: Snapshot[] = []
   const calls: Harness['calls'] = {
@@ -174,6 +208,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     readMergeRequests: [],
     classify: 0,
     sessionReads: 0,
+    digestReads: 0,
+    countCommits: [],
     snapshotSaves: [],
     mergeRequestSaves: [],
     mergeRequestLoads: []
@@ -218,6 +254,12 @@ export function createHarness(options: HarnessOptions = {}): Harness {
             fetchPrune: (path) => {
               calls.fetchPrune.push(path)
               return Promise.resolve(world.fetchResults.get(path) ?? { code: 0, stderr: '' })
+            },
+            countCommits: async (path, from, to) => {
+              const key = countKey(path, from, to)
+              calls.countCommits.push(key)
+              await world.countGates.get(key)?.promise
+              return world.counts.has(key) ? (world.counts.get(key) ?? null) : world.defaultCount
             }
           },
     glab: options.glab
@@ -239,6 +281,13 @@ export function createHarness(options: HarnessOptions = {}): Harness {
         return world.failSessions ? Promise.reject(new Error('no store')) : Promise.resolve(world.sessions)
       }
     },
+    digestReader: {
+      read: () => {
+        calls.digestReads += 1
+        return world.failDigests ? Promise.reject(new Error('no folder')) : Promise.resolve(world.digests)
+      }
+    },
+    digestRoot: '/dev/knowledge',
     mergeRequestStore: {
       load: (path) => {
         calls.mergeRequestLoads.push(path)

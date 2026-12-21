@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CHANNELS } from '@shared/ipc'
 import type { Cockpit } from './cockpit'
-import { isFromMainFrame, parseDiscussAction, parseOptionalProjectId, parseTarget, parseText, registerIpc } from './ipc'
+import { isFromMainFrame, parseDigestTarget, parseDiscussAction, parseOptionalProjectId, parseTarget, parseText, registerIpc } from './ipc'
 import type { Opener } from './open'
 
 describe('argument validation', () => {
@@ -39,6 +39,16 @@ describe('parseDiscussAction', () => {
   })
 })
 
+describe('parseDigestTarget', () => {
+  it('accepts editor and finder only', () => {
+    expect(parseDigestTarget('editor')).toBe('editor')
+    expect(parseDigestTarget('finder')).toBe('finder')
+    for (const bad of ['terminal', '', 'Editor', undefined, null, 1, {}]) {
+      expect(() => parseDigestTarget(bad)).toThrow(TypeError)
+    }
+  })
+})
+
 describe('isFromMainFrame', () => {
   const mainFrame = { name: 'main' }
   const contents = { mainFrame }
@@ -72,7 +82,9 @@ describe('registerIpc', () => {
       openSession: vi.fn().mockResolvedValue(undefined),
       openPath: vi.fn().mockResolvedValue(undefined),
       openMergeRequest: vi.fn().mockResolvedValue(undefined),
-      discussCommit: vi.fn().mockResolvedValue(undefined)
+      discussCommit: vi.fn().mockResolvedValue(undefined),
+      openDigest: vi.fn().mockResolvedValue(undefined),
+      openDigestArtifact: vi.fn().mockResolvedValue(undefined)
     }
     registerIpc({
       ipcMain: ipcMain as never,
@@ -103,6 +115,12 @@ describe('registerIpc', () => {
     expect(opener.openPath).toHaveBeenCalledWith('/dev/a', 'finder')
     await call(CHANNELS.discussCommit, '/dev/a', 'abc123', 'copy')
     expect(opener.discussCommit).toHaveBeenCalledWith('/dev/a', 'abc123', 'copy')
+    await call(CHANNELS.openDigest, '/dev/knowledge/a/x.md', 'editor')
+    expect(opener.openDigest).toHaveBeenCalledWith('/dev/knowledge/a/x.md', 'editor')
+    await call(CHANNELS.openDigest, '/dev/knowledge/a/x.md', 'finder')
+    expect(opener.openDigest).toHaveBeenLastCalledWith('/dev/knowledge/a/x.md', 'finder')
+    await call(CHANNELS.openDigestArtifact, '/dev/knowledge/a/x.md')
+    expect(opener.openDigestArtifact).toHaveBeenCalledWith('/dev/knowledge/a/x.md')
   })
 
   it('rejects bad arguments without calling the service', () => {
@@ -114,9 +132,16 @@ describe('registerIpc', () => {
     expect(() => call(CHANNELS.discussCommit, '/dev/a', 'abc123', 'send')).toThrow(TypeError)
     expect(() => call(CHANNELS.discussCommit, '/dev/a', 7, 'open')).toThrow(TypeError)
     expect(() => call(CHANNELS.discussCommit, undefined, 'abc123', 'open')).toThrow(TypeError)
+    expect(() => call(CHANNELS.openDigest, '/dev/knowledge/a/x.md', 'terminal')).toThrow(TypeError)
+    expect(() => call(CHANNELS.openDigest, 7, 'editor')).toThrow(TypeError)
+    expect(() => call(CHANNELS.openDigest, '', 'finder')).toThrow(TypeError)
+    expect(() => call(CHANNELS.openDigestArtifact, undefined)).toThrow(TypeError)
+    expect(() => call(CHANNELS.openDigestArtifact, {})).toThrow(TypeError)
     expect(cockpit.getGraph).not.toHaveBeenCalled()
     expect(opener.openPath).not.toHaveBeenCalled()
     expect(opener.discussCommit).not.toHaveBeenCalled()
+    expect(opener.openDigest).not.toHaveBeenCalled()
+    expect(opener.openDigestArtifact).not.toHaveBeenCalled()
   })
 
   it('rejects an untrusted sender', () => {

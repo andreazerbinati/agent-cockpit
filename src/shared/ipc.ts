@@ -31,7 +31,17 @@ export interface CockpitApi {
    * and nothing sent; `copy` puts the same prompt on the clipboard. See `shared/discussion.ts`.
    */
   discussCommit(projectId: string, hash: string, action: DiscussAction): Promise<void>
+  /**
+   * Opens the Markdown file of a digest of the snapshot in the editor, or shows it in the Finder.
+   * `path` is the digest's `path`.
+   */
+  openDigest(path: string, target: DigestTarget): Promise<void>
+  /** Opens the artifact of a digest of the snapshot in the browser. `path` is the digest's `path`. */
+  openDigestArtifact(path: string): Promise<void>
 }
+
+/** Where the Markdown file of a digest can be opened. */
+export type DigestTarget = 'editor' | 'finder'
 
 /** Channel names, one per `CockpitApi` method, plus the snapshot push. */
 export const CHANNELS = {
@@ -44,4 +54,6 @@ export const CHANNELS = {
   openPath: 'cockpit:open-path',
   openMergeRequest: 'cockpit:open-merge-request',
   discussCommit: 'cockpit:discuss-commit',
+  openDigest: 'cockpit:open-digest',
+  openDigestArtifact: 'cockpit:open-digest-artifact',
 } as const

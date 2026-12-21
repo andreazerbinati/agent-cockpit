@@ -29,7 +29,66 @@ describe('mock snapshot', () => {
   })
 })
 
+describe('mock digests', () => {
+  const snapshot = createMockSnapshot(Date.now())
+
+  it('covers every case of the digest views', () => {
+    const { digests } = snapshot
+    expect(digests.length).toBeGreaterThanOrEqual(6)
+    expect(digests.some((d) => d.age?.commitsSince === 0 && d.artifactUrl !== null)).toBe(true)
+    expect(digests.some((d) => d.age !== null && d.age.commitsSince >= 10 && d.age.ref === d.branch)).toBe(true)
+    expect(digests.some((d) => d.age?.ref === 'origin/main' || d.age?.ref === 'origin/develop')).toBe(true)
+    expect(digests.some((d) => d.age === null && d.artifactUrl === null && d.projectId !== null)).toBe(true)
+    expect(digests.some((d) => d.projectId === null)).toBe(true)
+    const open = new Set(snapshot.sessions.map((s) => s.id))
+    expect(digests.some((d) => d.sessionIds.some((id) => open.has(id)))).toBe(true)
+  })
+
+  it('names only projects of the snapshot, and the project of each digest by its path', () => {
+    const ids = new Set(snapshot.projects.map((p) => p.id))
+    for (const digest of snapshot.digests) {
+      if (digest.projectId !== null) {
+        expect(ids.has(digest.projectId)).toBe(true)
+        expect(digest.projectPath).toBe(digest.projectId)
+      } else {
+        expect(digest.projectPath === null || !ids.has(digest.projectPath)).toBe(true)
+      }
+    }
+  })
+
+  it('is sorted newest first and read from the knowledge folder', () => {
+    const times = snapshot.digests.map((d) => d.updatedAt)
+    expect(times).toEqual([...times].sort((a, b) => b - a))
+    expect(snapshot.digestsRead.folderFound).toBe(true)
+    expect(snapshot.digestsRead.root).toMatch(/\/knowledge$/)
+  })
+})
+
 describe('mock api', () => {
+  it('announces what the digest buttons would do', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    try {
+      const api = createMockApi({ initialReadMs: null })
+      const { digests } = await api.getSnapshot()
+      const digest = digests.find((d) => d.artifactUrl !== null)!
+      await api.openDigest(digest.path, 'editor')
+      await api.openDigest(digest.path, 'finder')
+      await api.openDigestArtifact(digest.path)
+      expect(info.mock.calls.map((c) => c[0])).toEqual([
+        `[cockpit mock] Would open ${digest.path} in the editor`,
+        `[cockpit mock] Would open ${digest.path} in the Finder`,
+        `[cockpit mock] Would open the artifact ${digest.artifactUrl} in the browser`
+      ])
+    } finally {
+      info.mockRestore()
+    }
+  })
+
+  it('has no digest in the empty scenario', async () => {
+    const api = createMockApi({ initialReadMs: null, scenario: 'empty' })
+    expect((await api.getSnapshot()).digests).toEqual([])
+  })
+
   it('pushes snapshots while a network refresh runs', async () => {
     const api = createMockApi({ initialReadMs: null, stepMs: 1 })
     const seen: Snapshot[] = []

@@ -37,7 +37,7 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
 
   const fresh = createMockSnapshot(clock())
   const finished: Snapshot =
-    options.scenario === 'empty' ? { ...fresh, projects: [], sessions: [] } : fresh
+    options.scenario === 'empty' ? { ...fresh, projects: [], sessions: [], digests: [] } : fresh
 
   const loading: Snapshot = {
     ...finished,
@@ -46,7 +46,7 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
     fromDisk: true,
     projects: finished.projects.map((p) => ({ ...p, readAt: p.readAt - 20 * 3_600_000 }))
   }
-  const withoutProjects: Snapshot = { ...loading, projects: [], sessions: [] }
+  const withoutProjects: Snapshot = { ...loading, projects: [], sessions: [], digests: [] }
 
   let current: Snapshot =
     options.initialReadMs === null ? finished : options.scenario === 'empty' ? withoutProjects : loading
@@ -166,6 +166,13 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
     },
     async openMergeRequest(url) {
       announce(`Would open ${url} in the browser`)
+    },
+    async openDigest(path, target) {
+      announce(`Would open ${path} in the ${target === 'editor' ? 'editor' : 'Finder'}`)
+    },
+    async openDigestArtifact(path) {
+      const digest = current.digests.find((d) => d.path === path)
+      announce(`Would open the artifact ${digest?.artifactUrl ?? `of ${path}`} in the browser`)
     },
     async discussCommit(projectId, hash, action) {
       const project = current.projects.find((p) => p.id === projectId)

@@ -1,5 +1,5 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
-import { CHANNELS, type OpenTarget } from '@shared/ipc'
+import { CHANNELS, type DigestTarget, type OpenTarget } from '@shared/ipc'
 import type { DiscussAction } from '@shared/discussion'
 import type { Cockpit } from './cockpit'
 import type { Opener } from './open'
@@ -23,6 +23,11 @@ export function parseTarget(value: unknown): OpenTarget {
     throw new TypeError('target must be editor, terminal or finder')
   }
   return value as OpenTarget
+}
+
+export function parseDigestTarget(value: unknown): DigestTarget {
+  if (value !== 'editor' && value !== 'finder') throw new TypeError('target must be editor or finder')
+  return value
 }
 
 export function parseDiscussAction(value: unknown): DiscussAction {
@@ -77,4 +82,8 @@ export function registerIpc({ ipcMain, cockpit, opener, isTrustedSender }: IpcDe
   handle(CHANNELS.discussCommit, (projectId, hash, action) =>
     opener.discussCommit(parseText(projectId, 'projectId'), parseText(hash, 'hash'), parseDiscussAction(action))
   )
+  handle(CHANNELS.openDigest, (path, target) =>
+    opener.openDigest(parseText(path, 'path'), parseDigestTarget(target))
+  )
+  handle(CHANNELS.openDigestArtifact, (path) => opener.openDigestArtifact(parseText(path, 'path')))
 }

@@ -2,5 +2,5 @@ export { createGit, findTool, ALLOWED_SUBCOMMANDS, ALLOWED_VERBS, TOOL_FOLDERS, 
 export type { Git, GitReader, GitResult, CreateGitOptions, ReadOptions } from './runner'
 export { discoverProjects } from './discover'
 export type { DiscoverOptions } from './discover'
-export { readProjectFacts } from './facts'
+export { countCommitsBetween, readProjectFacts } from './facts'
 export { readProjectGraph } from './graph'

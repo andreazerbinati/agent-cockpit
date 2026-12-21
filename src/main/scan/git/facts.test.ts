@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BranchFacts, MergeRequest, MergeRequestData, ProjectFacts } from '@shared/model'
 import { parseOrigin } from '../network'
-import { isLongLivedName, parseWorktreeList, readProjectFacts, stripUserinfo, worktreeOrigin } from './facts'
+import { countCommitsBetween, isLongLivedName, parseWorktreeList, readProjectFacts, stripUserinfo, worktreeOrigin } from './facts'
 import { createGit, findTool } from './runner'
 import type { Git } from './runner'
-import { buildFixture, git as gitSync, initRepo, makeTempDir, removeDir } from './testRepos'
+import { buildFixture, commit, git as gitSync, initRepo, makeTempDir, removeDir } from './testRepos'
 import type { Fixture } from './testRepos'
 
 const NOW = 1_800_000_000_000
@@ -318,5 +318,71 @@ describe('pure helpers', () => {
       { path: '/r wt', head: 'bbb', branch: null, detached: true, locked: true, prunable: false },
       { path: '/gone', head: 'ccc', branch: 'x', detached: false, locked: false, prunable: true }
     ])
+  })
+})
+
+describe('countCommitsBetween', () => {
+  let fixture: Fixture
+  let git: Git
+
+  beforeAll(async () => {
+    fixture = buildFixture()
+    git = createGit((await findTool('git')) as string)
+  })
+  afterAll(() => fixture.cleanup())
+
+  const count = (from: string, to: string) => countCommitsBetween(git, fixture.project, from, to)
+
+  it('counts the commits of a local branch, a remote branch and HEAD that the commit does not have', async () => {
+    const base = fixture.sha['base'] as string
+    expect(await count(base, 'refs/heads/feat-pushed')).toBe(1)
+    expect(await count(base, 'refs/remotes/origin/main')).toBe(1)
+    expect(await count(base.slice(0, 7), 'refs/heads/feat-ahead')).toBe(2)
+    expect(await count(base, 'HEAD')).toBe(1)
+  })
+
+  it('counts zero when the commit is the tip or reaches it, and counts only what the commit does not have', async () => {
+    const tip = fixture.sha['feat-pushed'] as string
+    expect(await count(tip, 'refs/heads/feat-pushed')).toBe(0)
+    expect(await count(fixture.sha['main'] as string, 'refs/remotes/origin/main')).toBe(0)
+    expect(await count(fixture.sha['main'] as string, 'refs/heads/feat-pushed')).toBe(1)
+    expect(await count(fixture.sha['base'] as string, 'refs/heads/main')).toBe(1)
+  })
+
+  it('gives null, never an error, for a commit that is not in the repository or a ref that does not exist', async () => {
+    expect(await count('deadbeef0', 'refs/heads/main')).toBeNull()
+    expect(await count(fixture.sha['base'] as string, 'refs/heads/no-such-branch')).toBeNull()
+  })
+
+  it('gives null for arguments the allow-list refuses', async () => {
+    const base = fixture.sha['base'] as string
+    expect(await count('--all', 'refs/heads/main')).toBeNull()
+    expect(await count(base, 'refs/heads/a..b')).toBeNull()
+    expect(await count(base, 'main')).toBeNull()
+    expect(await count(base, '')).toBeNull()
+  })
+
+  it('reads the repository only: nothing in it changes', async () => {
+    const before = gitSync(fixture.project, 'for-each-ref', '--format=%(refname) %(objectname)')
+    await count(fixture.sha['base'] as string, 'refs/heads/feat-pushed')
+    expect(gitSync(fixture.project, 'for-each-ref', '--format=%(refname) %(objectname)')).toBe(before)
+  })
+
+  it('gives null for an abbreviated hash that is also the name of a branch, and still counts with the full hash', async () => {
+    const root = makeTempDir()
+    try {
+      const repo = `${root}/ambiguous`
+      initRepo(repo)
+      const first = commit(repo, 'a.txt', '1\n', 'first')
+      commit(repo, 'a.txt', '2\n', 'second')
+      const prefix = first.slice(0, 7)
+      // Git takes the branch for the abbreviated name, exits 0 and only warns on stderr.
+      gitSync(repo, 'branch', prefix, 'HEAD')
+      const counts = (from: string) => countCommitsBetween(git, repo, from, 'refs/heads/main')
+      expect(await counts(prefix)).toBeNull()
+      expect(await counts(first)).toBe(1)
+    } finally {
+      removeDir(root)
+    }
   })
 })

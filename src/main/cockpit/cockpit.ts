@@ -1,5 +1,9 @@
 import type {
   ClassifiedProject,
+  Digest,
+  DigestAge,
+  DigestFacts,
+  DigestsRead,
   Millis,
   MergeRequestData,
   OpenSession,
@@ -11,12 +15,14 @@ import type {
   Snapshot
 } from '@shared/model'
 import { mapLimit } from '../scan/git/concurrency'
+import { chooseAgeRef, placeDigest } from './digest-join'
 import { checkoutsOf, isActiveProject, placeSession, type Checkout } from './session-join'
 import type { SnapshotStore } from './snapshot-store'
 
 export const LOCAL_CONCURRENCY = 6
 export const NETWORK_CONCURRENCY = 4
 export const SESSION_INTERVAL_MS = 5_000
+export const DIGEST_INTERVAL_MS = 30_000
 export const LOCAL_INTERVAL_MS = 5 * 60_000
 export const FOCUS_STALE_MS = 60_000
 /** At most four snapshots per second. */
@@ -47,6 +53,8 @@ export interface GitReaders {
   readGraph(project: ClassifiedProject, now: Millis): Promise<ProjectGraph>
   /** The only writing call: `git fetch --prune`. Called by the network refresh and nowhere else. */
   fetchPrune(projectPath: string): Promise<{ code: number; stderr: string }>
+  /** Commits reachable from `to` and not from `from`; null when git fails, e.g. `from` is not in the repository. Never throws. */
+  countCommits(projectPath: string, from: string, to: string): Promise<number | null>
 }
 
 /** What the service needs from glab. Absent when there is no glab binary. */
@@ -71,6 +79,9 @@ export interface CockpitDeps {
   glab: GlabReader | null
   classify(facts: ProjectFacts, now: Millis): ClassifiedProject
   sessionReader: { read(): Promise<SessionsRead> }
+  digestReader: { read(): Promise<DigestsRead> }
+  /** Absolute path of the knowledge folder. */
+  digestRoot: string
   mergeRequestStore: MergeRequestStorage
   snapshotStore: SnapshotStore
   now(): Millis
@@ -90,6 +101,17 @@ export interface Cockpit {
   refreshNetwork(projectId?: string): Promise<void>
   getGraph(projectId: string): Promise<ProjectGraph>
   onWindowFocus(): void
+}
+
+interface AgePlan {
+  /** Project, commit and shown ref: what a count is about. */
+  identity: string
+  /** The identity and the read of the project the count was made on. */
+  key: string
+  project: ClassifiedProject
+  commit: string
+  gitRef: string
+  shown: string
 }
 
 interface Entry {
@@ -161,6 +183,13 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   let rawSessions: OpenSession[] = []
   let sessionsInfo: Snapshot['sessionsRead'] = { readAt: null, storeFound: true, warnings: [] }
   let sessionsSignature: string | null = null
+  let rawDigests: DigestFacts[] = []
+  let digestsInfo: Snapshot['digestsRead'] = { readAt: null, root: deps.digestRoot, folderFound: true, warnings: [] }
+  let digestsSignature: string | null = null
+  /** The last count per digest path; `identity` says what was counted, `key` also on which read of the project. */
+  const ageCache = new Map<string, { identity: string; key: string; age: DigestAge | null }>()
+  let agesRunning: Promise<void> | null = null
+  let agesAgain = false
   let fromDisk = false
   let reading = false
   let started = false
@@ -171,9 +200,11 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   const networkInflight = new Map<string, Promise<void>>()
   let perimeterRead: Promise<void> | null = null
   let sessionsBusy = false
+  let digestsBusy = false
   const graphCache = new Map<string, { readAt: Millis; promise: Promise<ProjectGraph> }>()
 
   let sessionTimer: TimerHandle | null = null
+  let digestTimer: TimerHandle | null = null
   let localTimer: TimerHandle | null = null
   let emitTimer: TimerHandle | null = null
   let lastEmitAt: Millis | null = null
@@ -196,9 +227,34 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     }
   }
 
-  function buildSnapshot(): Snapshot {
+  function allCheckouts(): Checkout[] {
     const checkouts: Checkout[] = []
     for (const entry of entries.values()) checkouts.push(...checkoutsOf(entry.data))
+    return checkouts
+  }
+
+  /** What the age of a digest depends on; null when it has no age to count. */
+  function planAge(digest: DigestFacts, projectId: string | null): AgePlan | null {
+    if (projectId === null || digest.commit === null) return null
+    const project = entries.get(projectId)?.data
+    if (project === undefined) return null
+    const { gitRef, shown } = chooseAgeRef(project, digest.branch)
+    const identity = [projectId, digest.commit, shown].join('\0')
+    return { identity, key: `${identity}\0${project.readAt}`, project, commit: digest.commit, gitRef, shown }
+  }
+
+  /**
+   * The count of the cache, while it is for the same project, commit and ref. A new read of the
+   * project recounts but keeps showing the previous count until the new one arrives.
+   */
+  function ageOf(digest: DigestFacts, projectId: string | null): DigestAge | null {
+    const plan = planAge(digest, projectId)
+    const cached = plan === null ? undefined : ageCache.get(digest.path)
+    return plan !== null && cached !== undefined && cached.identity === plan.identity ? cached.age : null
+  }
+
+  function buildSnapshot(): Snapshot {
+    const checkouts = allCheckouts()
 
     const sessions: SessionView[] = []
     const idsByProject = new Map<string, string[]>()
@@ -216,6 +272,14 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       .map((entry) => toProject(entry, idsByProject.get(entry.data.path) ?? []))
       .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
 
+    const digests: Digest[] =
+      git === null
+        ? []
+        : rawDigests.map((digest) => {
+            const projectId = placeDigest(digest.projectPath, checkouts)
+            return { ...digest, projectId, age: ageOf(digest, projectId) }
+          })
+
     return {
       projects,
       sessions,
@@ -224,7 +288,9 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       fromDisk,
       perimeter: { root: deps.root, maxDepth: deps.maxDepth },
       tools: { git: git?.path ?? null, glab: glab?.path ?? null },
-      sessionsRead: sessionsInfo
+      sessionsRead: sessionsInfo,
+      digests,
+      digestsRead: digestsInfo
     }
   }
 
@@ -333,6 +399,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     entries.set(path, result)
     scheduleSave()
     requestEmit()
+    void computeAges()
   }
 
   function readOne(path: string, announce: boolean, knownOnly = false): Promise<void> {
@@ -347,6 +414,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     if (git === null) return
     reading = true
     requestEmit()
+    void readDigests()
     try {
       let paths: string[] | null = null
       try {
@@ -373,6 +441,8 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       scheduleSave()
       requestEmit()
     }
+    // Not awaited: a slow count must not keep the perimeter read from finishing.
+    void computeAges()
   }
 
   function refreshLocalAll(): Promise<void> {
@@ -493,6 +563,87 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   }
 
   // ---------------------------------------------------------------------------
+  // Digests
+  // ---------------------------------------------------------------------------
+
+  async function readDigests(): Promise<void> {
+    if (digestsBusy || stopped || git === null) return
+    digestsBusy = true
+    try {
+      const read = await deps.digestReader.read()
+      if (stopped) return
+      rawDigests = read.digests
+      digestsInfo = { readAt: read.readAt, root: deps.digestRoot, folderFound: read.folderFound, warnings: read.warnings }
+      const signature = JSON.stringify([read.digests, read.folderFound, read.warnings])
+      if (signature !== digestsSignature) {
+        digestsSignature = signature
+        requestEmit()
+      }
+      void computeAges()
+    } catch {
+      // Keep the digests of the previous read.
+    } finally {
+      digestsBusy = false
+    }
+  }
+
+  /** One count per digest whose project, commit, ref or read of the project changed; never more than one pass at a time. */
+  function computeAges(): Promise<void> {
+    if (stopped || git === null) return Promise.resolve()
+    if (agesRunning !== null) {
+      agesAgain = true
+      return agesRunning
+    }
+    // `agesRunning` is cleared in the same synchronous step that decides no pass is left, so a call
+    // can never land between the last pass and the clearing and be dropped.
+    const task = (async () => {
+      try {
+        do {
+          agesAgain = false
+          await countPendingAges(git)
+        } while (agesAgain && !stopped)
+      } finally {
+        agesRunning = null
+      }
+    })().catch(() => undefined)
+    agesRunning = task
+    return task
+  }
+
+  async function countPendingAges(reader: GitReaders): Promise<void> {
+    const checkouts = allCheckouts()
+    const wanted = new Map<string, AgePlan>()
+    for (const digest of rawDigests) {
+      const plan = planAge(digest, placeDigest(digest.projectPath, checkouts))
+      if (plan !== null) wanted.set(digest.path, plan)
+    }
+    for (const path of [...ageCache.keys()]) if (!wanted.has(path)) ageCache.delete(path)
+
+    const pending = rawDigests.filter((digest) => {
+      const plan = wanted.get(digest.path)
+      return plan !== undefined && ageCache.get(digest.path)?.key !== plan.key
+    })
+    let changed = false
+    await mapLimit(pending, LOCAL_CONCURRENCY, async (digest) => {
+      const plan = wanted.get(digest.path)
+      if (plan === undefined) return
+      let count: number | null
+      try {
+        count = await reader.countCommits(plan.project.path, plan.commit, plan.gitRef)
+      } catch {
+        count = null
+      }
+      if (stopped) return
+      const age: DigestAge | null = count === null ? null : { ref: plan.shown, commitsSince: count }
+      const previous = ageCache.get(digest.path)
+      ageCache.set(digest.path, { identity: plan.identity, key: plan.key, age })
+      const before = previous?.identity === plan.identity ? previous.age : null
+      if (before?.ref !== age?.ref || before?.commitsSince !== age?.commitsSince) changed = true
+    })
+    if (changed) requestEmit()
+  }
+
+  // ---------------------------------------------------------------------------
   // Graph
   // ---------------------------------------------------------------------------
 
@@ -540,7 +691,10 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
 
     await readSessions()
     if (stopped) return
+    // Not awaited: the first read of the perimeter must not wait for the knowledge folder.
+    void readDigests()
     sessionTimer = timers.setInterval(() => void readSessions(), SESSION_INTERVAL_MS)
+    digestTimer = timers.setInterval(() => void readDigests(), DIGEST_INTERVAL_MS)
     localTimer = timers.setInterval(() => void refreshLocalAll(), LOCAL_INTERVAL_MS)
     await refreshLocalAll()
   }
@@ -549,9 +703,10 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     stopped = true
     if (sessionTimer !== null) timers.clearInterval(sessionTimer)
     if (localTimer !== null) timers.clearInterval(localTimer)
+    if (digestTimer !== null) timers.clearInterval(digestTimer)
     if (emitTimer !== null) timers.clearTimeout(emitTimer)
     if (saveTimer !== null) timers.clearTimeout(saveTimer)
-    sessionTimer = localTimer = emitTimer = saveTimer = null
+    sessionTimer = localTimer = digestTimer = emitTimer = saveTimer = null
     if (saveDirty) await writeSaved()
     else await saveChain
   }
@@ -559,6 +714,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   function onWindowFocus(): void {
     if (stopped || !started || git === null) return
     void readSessions()
+    void readDigests()
     if (lastLocalFinishedAt !== null && deps.now() - lastLocalFinishedAt > FOCUS_STALE_MS) {
       void refreshLocalAll()
     }

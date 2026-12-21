@@ -121,6 +121,99 @@ describe('Overview', () => {
     expect(within(section).getByText('~/Documents/scratch')).toBeTruthy()
   })
 
+  describe('digests', () => {
+    it('names the Digests column after Stashes in the header', async () => {
+      await setup()
+      const header = screen.getByRole('region', { name: 'Active projects' })
+      const labels = within(header).getAllByText(/^(Stashes|Digests|Open MRs)$/).map((el) => el.textContent)
+      expect(labels).toEqual(['Stashes', 'Digests', 'Open MRs'])
+    })
+
+    it('shows the number of digests of an active row, and a dash when there is none', async () => {
+      await setup()
+      const alpha = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+      const count = within(alpha).getByTitle('5 digests')
+      expect(count.textContent).toBe('5')
+      expect(count.className).not.toContain('opacity-50')
+      const bravo = screen.getByRole('button', { name: 'Open project bravo' }).closest('li')!
+      expect(within(bravo).getByTitle('1 digest').textContent).toBe('1')
+      const charlie = screen.getByRole('button', { name: 'Open project charlie' }).closest('li')!
+      expect(within(charlie).getByTitle('0 digests').textContent).toBe('–')
+    })
+
+    it('shows the number of digests of a quiet row, only when there is one', async () => {
+      await setup()
+      fireEvent.click(screen.getByRole('button', { name: /1 quiet project/ }))
+      const echo = screen.getByRole('button', { name: /^echo/ })
+      expect(within(echo).getByText('1 digest')).toBeTruthy()
+    })
+
+    it('does not mention digests in a quiet row without any', async () => {
+      const snapshot = testSnapshot()
+      await setup({ ...snapshot, digests: snapshot.digests.filter((d) => d.projectId !== P.echo) })
+      fireEvent.click(screen.getByRole('button', { name: /1 quiet project/ }))
+      expect(within(screen.getByRole('button', { name: /^echo/ })).queryByText(/digest/)).toBeNull()
+    })
+
+    it('does not make a project active or count it in the summary', async () => {
+      await setup()
+      // echo has a digest and stays quiet; the summary is the one of the snapshot without digests.
+      expect(screen.getByText('4 active projects')).toBeTruthy()
+      expect(screen.getByRole('button', { name: /1 quiet project/ })).toBeTruthy()
+    })
+
+    it('finds a project by the title of one of its digests', async () => {
+      await setup()
+      fireEvent.change(screen.getByRole('textbox', { name: 'Filter projects' }), {
+        target: { value: 'config loader migration' }
+      })
+      expect(rowNames()).toEqual(['bravo'])
+    })
+
+    it('lists the digests outside projects with their controls', async () => {
+      const fake = await setup()
+      const section = screen.getByRole('region', { name: 'Digests outside projects' })
+      expect(within(section).getAllByRole('listitem')).toHaveLength(2)
+      const vendor = within(section).getByText('Vendor API quirks').closest('li')!
+      expect(within(vendor).getByText('What the vendor API does that its documentation does not say.')).toBeTruthy()
+      expect(within(vendor).getByText('~/dev/legacy-tool').className).toContain('font-mono')
+      expect(within(vendor).getByText('10 d ago')).toBeTruthy()
+      fireEvent.click(within(vendor).getByRole('button', { name: 'Open the artifact of Vendor API quirks' }))
+      fireEvent.click(within(vendor).getByRole('button', { name: 'Open the digest Vendor API quirks in the editor' }))
+      fireEvent.click(within(vendor).getByRole('button', { name: 'Show the digest Vendor API quirks in the Finder' }))
+      const path = testSnapshot().digests.find((d) => d.title === 'Vendor API quirks')!.path
+      expect(fake.api.openDigestArtifact).toHaveBeenCalledWith(path)
+      expect(fake.api.openDigest.mock.calls).toEqual([
+        [path, 'editor'],
+        [path, 'finder']
+      ])
+    })
+
+    it('says no project was recorded and offers no artifact button without an artifact', async () => {
+      await setup()
+      const row = screen.getByText('Untethered ideas').closest('li')!
+      expect(within(row).getByText('No project recorded')).toBeTruthy()
+      expect(within(row).queryByRole('button', { name: /artifact/ })).toBeNull()
+    })
+
+    it('filters the digests outside projects and keeps the section out when none matches', async () => {
+      await setup()
+      const filter = screen.getByRole('textbox', { name: 'Filter projects' })
+      fireEvent.change(filter, { target: { value: 'vendor api' } })
+      const section = screen.getByRole('region', { name: 'Digests outside projects' })
+      expect(within(section).getAllByRole('listitem')).toHaveLength(1)
+      fireEvent.change(filter, { target: { value: 'bravo' } })
+      expect(screen.queryByRole('region', { name: 'Digests outside projects' })).toBeNull()
+    })
+
+    it('does not say that nothing matches while only a digest outside projects does', async () => {
+      await setup()
+      fireEvent.change(screen.getByRole('textbox', { name: 'Filter projects' }), { target: { value: 'untethered' } })
+      expect(screen.queryByText(/No project matches/)).toBeNull()
+      expect(screen.getByRole('region', { name: 'Digests outside projects' })).toBeTruthy()
+    })
+  })
+
   it('asks the API to refresh when the buttons are pressed', async () => {
     const fake = await setup()
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))

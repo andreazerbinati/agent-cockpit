@@ -3,6 +3,7 @@
 import type {
   Branch,
   BranchMergeRequest,
+  Digest,
   GitOperation,
   ItemClass,
   MergeRequestState,
@@ -22,6 +23,7 @@ import {
   fakeSha,
   makeBranch,
   makeBranchMergeRequest,
+  makeDigest,
   makeProject,
   makeSession,
   makeSnapshot,
@@ -683,6 +685,89 @@ export function createMockSnapshot(now: Millis): Snapshot {
     })
   ]
 
+  // ---------------------------------------------------------------------------------------------
+  // Digests: newest first. Every age case, with and without an artifact, one outside any project.
+  // ---------------------------------------------------------------------------------------------
+  const knowledge = `${ROOT}/knowledge`
+  const artifact = (slug: string): string => `https://claude.ai/artifacts/${fakeSha(slug).slice(0, 12)}`
+  const digests: Digest[] = [
+    makeDigest({
+      path: `${knowledge}/harbor-api/retry-and-backoff.md`,
+      title: 'Retry and backoff policy of the payment client',
+      summary: 'Why retries use full jitter with a budget per request, and what we tried before.',
+      projectPath: harbor,
+      projectId: harbor,
+      branch: 'fix/retry-backoff',
+      commit: fakeSha('harbor-retry'),
+      sessionIds: ['local_a1', 'local_a3'],
+      artifactUrl: artifact('harbor-retry'),
+      updatedAt: ago(5 * HOUR),
+      age: { ref: 'fix/retry-backoff', commitsSince: 0 }
+    }),
+    makeDigest({
+      path: `${knowledge}/lumen-web/design-tokens.md`,
+      title: 'Design tokens: naming and layering',
+      summary: 'Three layers of tokens, the naming rule and the migration order for the old theme.',
+      projectPath: lumen,
+      projectId: lumen,
+      branch: 'refactor/design-tokens',
+      commit: fakeSha('lumen-tokens'),
+      sessionIds: ['local_b2'],
+      artifactUrl: artifact('lumen-tokens'),
+      updatedAt: ago(2 * DAY),
+      age: { ref: 'refactor/design-tokens', commitsSince: 14 }
+    }),
+    makeDigest({
+      path: `${knowledge}/atlas-sdk/streaming-transport.md`,
+      title: 'Streaming transport: options and what was ruled out',
+      summary: 'Server-sent events against WebSockets for the client, with the proxy limits that decided it.',
+      projectPath: atlas,
+      projectId: atlas,
+      branch: 'feat/transport-sse',
+      commit: fakeSha('atlas-transport'),
+      sessionIds: ['cli_c1', 'local_c0'],
+      updatedAt: ago(4 * DAY),
+      age: { ref: 'origin/develop', commitsSince: 6 }
+    }),
+    makeDigest({
+      path: `${knowledge}/harbor-api/rate-limit-algorithms.md`,
+      title: 'Rate limit algorithms compared',
+      summary: 'Token bucket against sliding window, with the numbers from the load test.',
+      projectPath: harbor,
+      projectId: harbor,
+      branch: 'feat/rate-limits',
+      commit: fakeSha('harbor-rate'),
+      updatedAt: ago(6 * DAY),
+      age: { ref: 'feat/rate-limits', commitsSince: 2 }
+    }),
+    makeDigest({
+      path: `${knowledge}/quill-docs/information-architecture.md`,
+      title: 'Documentation information architecture',
+      summary: 'How the guides, the reference and the tutorials should be split.',
+      projectPath: quill,
+      projectId: quill,
+      updatedAt: ago(9 * DAY)
+    }),
+    makeDigest({
+      path: `${knowledge}/cobalt-utils/benchmark-methodology.md`,
+      title: 'Benchmark methodology',
+      projectPath: `${ROOT}/cobalt-utils`,
+      projectId: `${ROOT}/cobalt-utils`,
+      branch: 'main',
+      commit: fakeSha('cobalt-bench'),
+      updatedAt: ago(15 * DAY),
+      age: null
+    }),
+    makeDigest({
+      path: `${knowledge}/legacy-gateway/vendor-api-quirks.md`,
+      title: 'Vendor API quirks',
+      summary: 'What the vendor API does that its documentation does not say.',
+      projectPath: `${ROOT}/legacy-gateway`,
+      artifactUrl: artifact('legacy-quirks'),
+      updatedAt: ago(21 * DAY)
+    })
+  ]
+
   const projects = [
     quietProjects[0]!,
     harborProject,
@@ -703,8 +788,10 @@ export function createMockSnapshot(now: Millis): Snapshot {
   return makeSnapshot({
     projects,
     sessions,
+    digests,
     generatedAt: now,
     perimeter: { root: ROOT, maxDepth: 5 },
-    sessionsRead: { readAt: ago(40_000), storeFound: true, warnings: [] }
+    sessionsRead: { readAt: ago(40_000), storeFound: true, warnings: [] },
+    digestsRead: { readAt: ago(40_000), root: knowledge, folderFound: true, warnings: [] }
   })
 }

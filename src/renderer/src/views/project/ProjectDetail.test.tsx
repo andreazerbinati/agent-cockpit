@@ -256,6 +256,49 @@ describe('ProjectDetail sessions', () => {
   })
 })
 
+describe('ProjectDetail digests', () => {
+  it('shows the digests of this project, after the open sessions', async () => {
+    setup()
+    const region = await screen.findByRole('region', { name: /Digests/ })
+    const titles = within(region)
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => within(row).getAllByRole('cell')[0]!.firstElementChild!.textContent)
+    expect(titles).toEqual([
+      'Search ranking decisions',
+      'Index build profile',
+      'Cache spike dead ends',
+      'Release checklist',
+      'Legacy importer'
+    ])
+    expect(within(region).queryByText('Config loader migration')).toBeNull()
+    expect(within(region).queryByText('Vendor API quirks')).toBeNull()
+    const sessions = screen.getByRole('region', { name: 'Open sessions' })
+    expect(sessions.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows only the digest of another project there', async () => {
+    setup(P.bravo)
+    const region = await screen.findByRole('region', { name: /Digests/ })
+    expect(within(region).getByText('Config loader migration')).toBeTruthy()
+    expect(within(region).queryByText('Search ranking decisions')).toBeNull()
+  })
+
+  it('says so when the project has no digest', async () => {
+    setup(P.charlie)
+    expect(await screen.findByText('No digest about this project.')).toBeTruthy()
+  })
+
+  it('opens the artifact and the file of a digest through the API', async () => {
+    const { fake } = setup()
+    const region = await screen.findByRole('region', { name: /Digests/ })
+    fireEvent.click(within(region).getByRole('button', { name: 'Open the artifact of Search ranking decisions' }))
+    expect(fake.api.openDigestArtifact).toHaveBeenCalledWith(testSnapshot().digests[0]!.path)
+    fireEvent.click(within(region).getByRole('button', { name: 'Open the digest Release checklist in the editor' }))
+    expect(fake.api.openDigest).toHaveBeenCalledWith(expect.stringContaining('release-checklist.md'), 'editor')
+  })
+})
+
 describe('ProjectDetail checkouts', () => {
   it('shows the main checkout and each extra worktree', async () => {
     setup()
