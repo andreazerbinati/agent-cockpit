@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Snapshot } from '@shared/model'
+import { DEFAULT_SCAN_DEPTH, DEFAULT_SCAN_EXCLUDE } from '@shared/settings'
 import { findTool } from '../scan/git'
 import { createDefaultCockpit } from './compose'
 
@@ -20,9 +21,16 @@ describe.skipIf(process.env['COCKPIT_REAL'] !== '1')('the service over the real 
         gitPath,
         glabPath: null,
         ghPath: null,
-        root: join(homedir(), 'dev'),
-        maxDepth: 5,
-        digestRoot: join(homedir(), 'dev', 'knowledge'),
+        settings: {
+          load: () =>
+            Promise.resolve({
+              folders: [join(homedir(), 'dev')],
+              foldersFromFile: false,
+              maxDepth: DEFAULT_SCAN_DEPTH,
+              exclude: [...DEFAULT_SCAN_EXCLUDE],
+              knowledgeFolder: join(homedir(), 'dev', 'knowledge')
+            })
+        },
         storeDirectory,
         emit: () => {
           emits += 1

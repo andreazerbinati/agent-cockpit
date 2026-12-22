@@ -1,8 +1,19 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CHANNELS } from '@shared/ipc'
+import { MAX_SCAN_EXCLUDE } from '@shared/settings'
 import type { Cockpit } from './cockpit'
-import { isFromMainFrame, parseDigestTarget, parseDiscussAction, parseOptionalProjectId, parseTarget, parseText, registerIpc } from './ipc'
+import {
+  isFromMainFrame,
+  parseDigestTarget,
+  parseDiscussAction,
+  parseOptionalProjectId,
+  parseScanOptions,
+  parseTarget,
+  parseText,
+  registerIpc
+} from './ipc'
 import type { Opener } from './open'
+import type { SettingsActions } from './settings-actions'
 
 describe('argument validation', () => {
   it('accepts non-empty strings only', () => {
@@ -49,6 +60,41 @@ describe('parseDigestTarget', () => {
   })
 })
 
+describe('parseScanOptions', () => {
+  it('gives a fresh object with the two fields only', () => {
+    const value = { maxDepth: 3, exclude: ['archive'], folders: ['/etc'] }
+    const parsed = parseScanOptions(value)
+    expect(parsed).toEqual({ maxDepth: 3, exclude: ['archive'] })
+    expect(parsed.exclude).not.toBe(value.exclude)
+    expect(parseScanOptions({ maxDepth: 1, exclude: [] })).toEqual({ maxDepth: 1, exclude: [] })
+  })
+
+  it('accepts the longest list and the longest name', () => {
+    const exclude = Array.from({ length: MAX_SCAN_EXCLUDE }, () => 'a'.repeat(255))
+    expect(parseScanOptions({ maxDepth: 1, exclude }).exclude).toEqual(exclude)
+  })
+
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['a string', 'x'],
+    ['an array', [3, []]],
+    ['an array that carries the fields', Object.assign([], { maxDepth: 3, exclude: [] })],
+    ['no depth', { exclude: [] }],
+    ['a depth that is a string', { maxDepth: '3', exclude: [] }],
+    ['a depth that is not a number', { maxDepth: NaN, exclude: [] }],
+    ['an infinite depth', { maxDepth: Infinity, exclude: [] }],
+    ['no list', { maxDepth: 3 }],
+    ['a list that is an object', { maxDepth: 3, exclude: { length: 0 } }],
+    ['a name that is not a string', { maxDepth: 3, exclude: ['a', 1] }],
+    ['a list with a hole', { maxDepth: 3, exclude: Object.assign(new Array(2), { 0: 'a' }) }],
+    ['a name that is too long', { maxDepth: 3, exclude: ['a'.repeat(256)] }],
+    ['a list that is too long', { maxDepth: 3, exclude: new Array(MAX_SCAN_EXCLUDE + 1).fill('a') }]
+  ])('rejects %s', (_name, value) => {
+    expect(() => parseScanOptions(value)).toThrow(TypeError)
+  })
+})
+
 describe('isFromMainFrame', () => {
   const mainFrame = { name: 'main' }
   const contents = { mainFrame }
@@ -87,16 +133,25 @@ describe('registerIpc', () => {
       openDigest: vi.fn().mockResolvedValue(undefined),
       openDigestArtifact: vi.fn().mockResolvedValue(undefined)
     }
+    const settings = {
+      get: vi.fn().mockResolvedValue('settings'),
+      addScanFolders: vi.fn().mockResolvedValue('added'),
+      removeScanFolder: vi.fn().mockResolvedValue('removed'),
+      setScanOptions: vi.fn().mockResolvedValue('set'),
+      chooseKnowledgeFolder: vi.fn().mockResolvedValue('chosen'),
+      showSettingsFile: vi.fn().mockResolvedValue(undefined)
+    }
     const readSkills = vi.fn().mockResolvedValue('skills')
     registerIpc({
       ipcMain: ipcMain as never,
       cockpit: cockpit as unknown as Cockpit,
       opener: opener as Opener,
+      settings: settings as SettingsActions,
       readSkills,
       isTrustedSender: () => trusted
     })
     const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({} as never, ...args)
-    return { handlers, cockpit, opener, readSkills, call }
+    return { handlers, cockpit, opener, settings, readSkills, call }
   }
 
   it('registers one handler per invokable channel', () => {
@@ -128,6 +183,31 @@ describe('registerIpc', () => {
     expect(opener.openDigestArtifact).toHaveBeenCalledWith('/dev/knowledge/a/x.md')
   })
 
+  it('forwards the settings channels, and never a path to add', async () => {
+    const { settings, call } = setup()
+    expect(await call(CHANNELS.getSettings)).toBe('settings')
+    expect(await call(CHANNELS.addScanFolders, '/etc')).toBe('added')
+    expect(settings.addScanFolders).toHaveBeenCalledWith()
+    expect(await call(CHANNELS.removeScanFolder, '/dev')).toBe('removed')
+    expect(settings.removeScanFolder).toHaveBeenCalledWith('/dev')
+    expect(await call(CHANNELS.setScanOptions, { maxDepth: 2, exclude: ['x'], other: 1 })).toBe('set')
+    expect(settings.setScanOptions).toHaveBeenCalledWith({ maxDepth: 2, exclude: ['x'] })
+    expect(await call(CHANNELS.chooseKnowledgeFolder, '/etc')).toBe('chosen')
+    expect(settings.chooseKnowledgeFolder).toHaveBeenCalledWith()
+    await call(CHANNELS.showSettingsFile, '/etc')
+    expect(settings.showSettingsFile).toHaveBeenCalledWith()
+  })
+
+  it('rejects bad settings arguments without calling the actions', () => {
+    const { settings, call } = setup()
+    expect(() => call(CHANNELS.removeScanFolder, undefined)).toThrow(TypeError)
+    expect(() => call(CHANNELS.removeScanFolder, '')).toThrow(TypeError)
+    expect(() => call(CHANNELS.setScanOptions, undefined)).toThrow(TypeError)
+    expect(() => call(CHANNELS.setScanOptions, { maxDepth: 2, exclude: [1] })).toThrow(TypeError)
+    expect(settings.removeScanFolder).not.toHaveBeenCalled()
+    expect(settings.setScanOptions).not.toHaveBeenCalled()
+  })
+
   it('rejects bad arguments without calling the service', () => {
     const { cockpit, opener, call } = setup()
     expect(() => call(CHANNELS.getGraph, 7)).toThrow(TypeError)
@@ -152,8 +232,10 @@ describe('registerIpc', () => {
   })
 
   it('rejects an untrusted sender', () => {
-    const { cockpit, call } = setup(false)
+    const { cockpit, settings, call } = setup(false)
     expect(() => call(CHANNELS.refreshLocal)).toThrow('Untrusted sender')
     expect(cockpit.refreshLocal).not.toHaveBeenCalled()
+    expect(() => call(CHANNELS.addScanFolders)).toThrow('Untrusted sender')
+    expect(settings.addScanFolders).not.toHaveBeenCalled()
   })
 })

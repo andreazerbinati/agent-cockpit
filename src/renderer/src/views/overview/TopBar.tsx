@@ -1,15 +1,15 @@
 import { forwardRef } from 'react'
-import type { Snapshot } from '@shared/model'
+import type { PerimeterFolder, Snapshot } from '@shared/model'
 import { useCockpit, fireAndForget } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
 import { hasGitHubProject, oldestLocalRead, oldestMergeRequestRead, type Summary } from '../../state/selectors'
-import { formatAgo, plural } from '../../lib/format'
+import { formatAgo, plural, tildify } from '../../lib/format'
 import { CLASS_LABEL } from '@shared/reasons'
 import { ClassGlyph } from '../../components/ClassBadge'
 import { Button } from '../../components/Button'
 import { Spinner } from '../../components/Spinner'
 import { ThemeToggle } from '../../components/ThemeToggle'
-import { CloudDownIcon, InfoIcon, RefreshIcon, SearchIcon, SkillIcon, WarningIcon } from '../../components/icons'
+import { CloudDownIcon, GearIcon, InfoIcon, RefreshIcon, SearchIcon, SkillIcon, WarningIcon } from '../../components/icons'
 
 export const FETCH_TOOLTIP =
   'Runs git fetch --prune in every project with a remote and reads its merge requests with glab and its open issues with gh. This is the only action that uses the network.'
@@ -65,16 +65,36 @@ function Notice({ icon, children, title }: { icon: 'info' | 'warning'; children:
   )
 }
 
+/** What is scanned, and which of the scanned folders do not exist. Nothing when no folder is scanned. */
+function PerimeterStatus({ folders }: { folders: PerimeterFolder[] }) {
+  const [first] = folders
+  if (first === undefined) return null
+  const missing = folders.filter((f) => f.found === false)
+  return (
+    <>
+      <span title={folders.map((f) => f.path).join('\n')}>
+        Scanning {folders.length === 1 ? <code>{tildify(first.path)}</code> : plural(folders.length, 'folder')}
+      </span>
+      {missing.length > 0 && (
+        <Notice icon="warning" title={missing.map((f) => f.path).join('\n')}>
+          {`${plural(missing.length, 'scanned folder')} not found`}
+        </Notice>
+      )}
+    </>
+  )
+}
+
 interface TopBarProps {
   snapshot: Snapshot
   summary: Summary
   filter: string
   onFilterChange: (value: string) => void
   onOpenSkills: () => void
+  onOpenSettings: () => void
 }
 
 export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
-  { snapshot, summary, filter, onFilterChange, onOpenSkills },
+  { snapshot, summary, filter, onFilterChange, onOpenSkills, onOpenSettings },
   filterRef
 ) {
   const api = useCockpit()
@@ -136,6 +156,9 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
           >
             Skills
           </Button>
+          <Button icon={<GearIcon />} title="The folders the cockpit scans" onClick={onOpenSettings}>
+            Settings
+          </Button>
           <ThemeToggle />
         </div>
       </div>
@@ -146,6 +169,7 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
         <span title="The oldest merge request read among the projects that have one">
           {mrRead === null ? 'Merge requests not read yet' : `Merge requests read ${formatAgo(mrRead, now)}`}
         </span>
+        <PerimeterStatus folders={snapshot.perimeter.folders} />
         {snapshot.reading && (
           <span className="inline-flex items-center gap-1 text-fg">
             <Spinner />

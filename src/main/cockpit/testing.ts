@@ -15,7 +15,8 @@ import type {
   Worktree
 } from '@shared/model'
 import type { IssuesRead } from '../scan/network/issues'
-import { systemTimers, type CockpitDeps } from './cockpit'
+import { systemTimers, type CockpitDeps, type PerimeterSettings } from './cockpit'
+import { isInside } from './session-join'
 import type { SnapshotStore } from './snapshot-store'
 
 export function makeBranch(name: string, overrides: Partial<Branch> = {}): Branch {
@@ -150,7 +151,11 @@ export function deferred(): Deferred {
 }
 
 export interface World {
-  /** What `discover` returns. */
+  /** What the settings load gives; a test changes it as an edit of the settings file would. */
+  settings: PerimeterSettings
+  /** Scanned folders that do not exist; every other one is found. */
+  missingFolders: Set<string>
+  /** The repositories on the disk: `discover` returns those inside the found folders it was asked for. */
   paths: string[]
   /** The project each path reads as. A path that is absent reads as a plain project. */
   projects: Map<string, ClassifiedProject>
@@ -167,6 +172,10 @@ export interface World {
   issuesResult: IssuesRead
   failSessions: boolean
   digests: DigestsRead
+  /** What the knowledge folder at each path holds; a path that is absent holds `digests`. */
+  digestsByRoot: Map<string, DigestsRead>
+  /** The digest read waits for the gate of its folder, when there is one. */
+  digestGates: Map<string, Deferred>
   failDigests: boolean
   /** `countCommits` result per `<projectPath> <commit> <ref>`; defaults to `defaultCount`. */
   counts: Map<string, number | null>
@@ -182,7 +191,10 @@ export interface Harness {
   deps: CockpitDeps
   emitted: Snapshot[]
   calls: {
+    settingsLoads: number
     discover: number
+    /** One entry per `discover` call: what it was given. */
+    discoverArgs: { folders: string[]; maxDepth: number; exclude: string[] }[]
     readFacts: string[]
     readGraph: string[]
     fetchPrune: string[]
@@ -191,6 +203,8 @@ export interface Harness {
     classify: number
     sessionReads: number
     digestReads: number
+    /** One entry per digest read: the folder it was given. */
+    digestRoots: string[]
     /** One entry per call: `<projectPath> <commit> <ref>`, as the git reader received them. */
     countCommits: string[]
     snapshotSaves: Project[][]
@@ -207,6 +221,14 @@ export interface HarnessOptions {
 
 export function createHarness(options: HarnessOptions = {}): Harness {
   const world: World = {
+    settings: {
+      folders: ['/dev'],
+      foldersFromFile: true,
+      maxDepth: 5,
+      exclude: ['archive', 'node_modules'],
+      knowledgeFolder: '/dev/knowledge'
+    },
+    missingFolders: new Set(),
     paths: [],
     projects: new Map(),
     failing: new Set(),
@@ -219,6 +241,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     issuesResult: { kind: 'read', data: makeIssueData(), error: null },
     failSessions: false,
     digests: { digests: [], readAt: 1, folderFound: true, warnings: [] },
+    digestsByRoot: new Map(),
+    digestGates: new Map(),
     failDigests: false,
     counts: new Map(),
     defaultCount: 0,
@@ -226,7 +250,9 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   }
   const emitted: Snapshot[] = []
   const calls: Harness['calls'] = {
+    settingsLoads: 0,
     discover: 0,
+    discoverArgs: [],
     readFacts: [],
     readGraph: [],
     fetchPrune: [],
@@ -235,6 +261,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     classify: 0,
     sessionReads: 0,
     digestReads: 0,
+    digestRoots: [],
     countCommits: [],
     snapshotSaves: [],
     mergeRequestSaves: [],
@@ -248,16 +275,25 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     }
   }
   const deps: CockpitDeps = {
-    root: '/dev',
-    maxDepth: 5,
+    settings: {
+      load: () => {
+        calls.settingsLoads += 1
+        return Promise.resolve(structuredClone(world.settings))
+      }
+    },
     git:
       options.git === false
         ? null
         : {
             path: '/usr/bin/git',
-            discover: () => {
+            discover: (folders, { maxDepth, exclude }) => {
               calls.discover += 1
-              return Promise.resolve([...world.paths])
+              calls.discoverArgs.push({ folders: [...folders], maxDepth, exclude: [...exclude] })
+              const found = folders.filter((folder) => !world.missingFolders.has(folder))
+              return Promise.resolve({
+                projects: world.paths.filter((path) => found.some((folder) => isInside(path, folder))),
+                folders: folders.map((path) => ({ path, found: found.includes(path) }))
+              })
             },
             readFacts: async (path, _mergeRequests, now): Promise<ProjectFacts> => {
               calls.readFacts.push(path)
@@ -317,12 +353,14 @@ export function createHarness(options: HarnessOptions = {}): Harness {
       }
     },
     digestReader: {
-      read: () => {
+      read: async (root) => {
         calls.digestReads += 1
-        return world.failDigests ? Promise.reject(new Error('no folder')) : Promise.resolve(world.digests)
+        calls.digestRoots.push(root)
+        await world.digestGates.get(root)?.promise
+        if (world.failDigests) throw new Error('no folder')
+        return world.digestsByRoot.get(root) ?? world.digests
       }
     },
-    digestRoot: '/dev/knowledge',
     mergeRequestStore: {
       load: (path) => {
         calls.mergeRequestLoads.push(path)

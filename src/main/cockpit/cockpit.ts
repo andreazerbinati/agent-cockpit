@@ -8,6 +8,7 @@ import type {
   Millis,
   MergeRequestData,
   OpenSession,
+  PerimeterFolder,
   Project,
   ProjectFacts,
   ProjectGraph,
@@ -15,10 +16,12 @@ import type {
   SessionsRead,
   Snapshot
 } from '@shared/model'
+import { DEFAULT_SCAN_DEPTH } from '@shared/settings'
+import type { PerimeterDiscovery } from '../scan/git'
 import { mapLimit } from '../scan/git/concurrency'
 import type { IssuesRead } from '../scan/network/issues'
 import { chooseAgeRef, placeDigest } from './digest-join'
-import { checkoutsOf, isActiveProject, placeSession, type Checkout } from './session-join'
+import { checkoutsOf, isActiveProject, isInside, placeSession, type Checkout } from './session-join'
 import type { SnapshotStore } from './snapshot-store'
 
 export const LOCAL_CONCURRENCY = 6
@@ -50,7 +53,7 @@ export const systemTimers: Timers = {
 /** What the service needs from git. Absent when there is no git binary. */
 export interface GitReaders {
   path: string
-  discover(root: string, options: { maxDepth: number }): Promise<string[]>
+  discover(folders: readonly string[], options: { maxDepth: number; exclude: string[] }): Promise<PerimeterDiscovery>
   readFacts(projectPath: string, mergeRequests: MergeRequestData | null, now: Millis): Promise<ProjectFacts>
   readGraph(project: ClassifiedProject, now: Millis): Promise<ProjectGraph>
   /** The only writing call: `git fetch --prune`. Called by the network refresh and nowhere else. */
@@ -79,18 +82,27 @@ export interface MergeRequestStorage {
   save(projectPath: string, data: MergeRequestData): Promise<void>
 }
 
-export interface CockpitDeps {
-  /** Perimeter root, already expanded. */
-  root: string
+/** What the service needs from the settings. Every path is absolute. */
+export interface PerimeterSettings {
+  /** The scanned folders, without duplicates. */
+  folders: string[]
+  /** False when the settings file names no folders and `folders` is the default. */
+  foldersFromFile: boolean
   maxDepth: number
+  exclude: string[]
+  knowledgeFolder: string
+}
+
+export interface CockpitDeps {
+  /** The settings of the perimeter, read from the settings file at each call. Never rejects. */
+  settings: { load(): Promise<PerimeterSettings> }
   git: GitReaders | null
   glab: GlabReader | null
   gh: GhReader | null
   classify(facts: ProjectFacts, now: Millis): ClassifiedProject
   sessionReader: { read(): Promise<SessionsRead> }
-  digestReader: { read(): Promise<DigestsRead> }
-  /** Absolute path of the knowledge folder. */
-  digestRoot: string
+  /** `root` is the absolute path of the knowledge folder. */
+  digestReader: { read(root: string): Promise<DigestsRead> }
   mergeRequestStore: MergeRequestStorage
   snapshotStore: SnapshotStore
   now(): Millis
@@ -99,13 +111,22 @@ export interface CockpitDeps {
 }
 
 export interface Cockpit {
-  /** Loads the saved projects, then reads sessions and the whole perimeter. Resolves when the first local read is done. */
+  /**
+   * Loads the settings and the saved projects, then reads sessions and the whole perimeter. Resolves
+   * when the first local read is done.
+   */
   start(): Promise<void>
   /** Stops the timers and writes the pending copy to disk. */
   stop(): Promise<void>
   getSnapshot(): Snapshot
   /** Local read of one project (rejects for an unknown id) or of the whole perimeter. */
   refreshLocal(projectId?: string): Promise<void>
+  /**
+   * Loads the settings again after they were changed and applies them: emits a snapshot with the new
+   * perimeter at once, then reads the whole perimeter and the digests with them. Resolves when that
+   * read of the perimeter is done.
+   */
+  applySettings(): Promise<void>
   /** Fetch, merge request read and issue read of one project (rejects for an unknown id) or of every project with an origin. */
   refreshNetwork(projectId?: string): Promise<void>
   getGraph(projectId: string): Promise<ProjectGraph>
@@ -203,11 +224,19 @@ function baseName(path: string): string {
 export function createCockpit(deps: CockpitDeps): Cockpit {
   const { git, glab, gh, timers } = deps
   const entries = new Map<string, Entry>()
+  /** The settings last loaded; null until `start()`, or an earlier perimeter read, has loaded them. */
+  let settings: PerimeterSettings | null = null
+  let settingsLoads = 0
+  /** Which load `settings` comes from. */
+  let settingsLoadHeld = 0
+  /** Whether each scanned folder existed at the last discovery that included it. */
+  const foldersFound = new Map<string, boolean>()
   let rawSessions: OpenSession[] = []
   let sessionsInfo: Snapshot['sessionsRead'] = { readAt: null, storeFound: true, warnings: [] }
   let sessionsSignature: string | null = null
   let rawDigests: DigestFacts[] = []
-  let digestsInfo: Snapshot['digestsRead'] = { readAt: null, root: deps.digestRoot, folderFound: true, warnings: [] }
+  /** Null before the first read. */
+  let digestsInfo: Snapshot['digestsRead'] | null = null
   let digestsSignature: string | null = null
   /** The last count per digest path; `identity` says what was counted, `key` also on which read of the project. */
   const ageCache = new Map<string, { identity: string; key: string; age: DigestAge | null }>()
@@ -215,13 +244,16 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   let agesAgain = false
   let fromDisk = false
   let reading = false
-  let started = false
+  /** The part of `start()` up to the first emit; null before `start()`. */
+  let launched: Promise<void> | null = null
   let stopped = false
   let lastLocalFinishedAt: Millis | null = null
 
   const localInflight = new Map<string, Promise<void>>()
   const networkInflight = new Map<string, Promise<void>>()
   let perimeterRead: Promise<void> | null = null
+  /** The read of the perimeter that waits for the running one to finish. */
+  let nextPerimeterRead: Promise<void> | null = null
   let sessionsBusy = false
   let digestsBusy = false
   const graphCache = new Map<string, { readAt: Millis; promise: Promise<ProjectGraph> }>()
@@ -234,6 +266,21 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   let saveTimer: TimerHandle | null = null
   let saveDirty = false
   let saveChain: Promise<void> = Promise.resolve()
+
+  // ---------------------------------------------------------------------------
+  // Settings
+  // ---------------------------------------------------------------------------
+
+  /** Loads the settings and holds them. A load that finishes after a later one is ignored. */
+  async function loadSettings(): Promise<void> {
+    settingsLoads += 1
+    const load = settingsLoads
+    const loaded = await deps.settings.load()
+    if (stopped || load < settingsLoadHeld) return
+    settingsLoadHeld = load
+    settings = loaded
+    for (const path of [...foldersFound.keys()]) if (!loaded.folders.includes(path)) foldersFound.delete(path)
+  }
 
   // ---------------------------------------------------------------------------
   // Snapshot
@@ -277,6 +324,12 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     return plan !== null && cached !== undefined && cached.identity === plan.identity ? cached.age : null
   }
 
+  function toPerimeterFolder(path: string): PerimeterFolder {
+    let projectCount = 0
+    for (const projectPath of entries.keys()) if (isInside(projectPath, path)) projectCount += 1
+    return { path, found: foldersFound.get(path) ?? null, projectCount }
+  }
+
   function buildSnapshot(): Snapshot {
     const checkouts = allCheckouts()
 
@@ -310,11 +363,20 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       generatedAt: deps.now(),
       reading,
       fromDisk,
-      perimeter: { root: deps.root, maxDepth: deps.maxDepth },
+      perimeter: {
+        folders: (settings?.folders ?? []).map(toPerimeterFolder),
+        maxDepth: settings?.maxDepth ?? DEFAULT_SCAN_DEPTH,
+        fromSettings: settings?.foldersFromFile ?? false
+      },
       tools: { git: git?.path ?? null, glab: glab?.path ?? null, gh: gh?.path ?? null },
       sessionsRead: sessionsInfo,
       digests,
-      digestsRead: digestsInfo
+      digestsRead: digestsInfo ?? {
+        readAt: null,
+        root: settings?.knowledgeFolder ?? '',
+        folderFound: true,
+        warnings: []
+      }
     }
   }
 
@@ -436,19 +498,38 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     return task
   }
 
+  /**
+   * The paths of the projects inside the scanned folders; null when they cannot be listed. Notes which
+   * of the folders exist.
+   */
+  async function discoverProjectPaths(reader: GitReaders, using: PerimeterSettings): Promise<string[] | null> {
+    const { folders, maxDepth, exclude } = using
+    if (folders.length === 0) return []
+    try {
+      const discovery = await reader.discover(folders, { maxDepth, exclude })
+      for (const { path, found } of discovery.folders) {
+        // The settings may have changed meanwhile: a folder that is no longer scanned stays forgotten.
+        if (settings?.folders.includes(path)) foldersFound.set(path, found)
+      }
+      return discovery.projects
+    } catch {
+      return null
+    }
+  }
+
   async function readPerimeter(): Promise<void> {
     if (git === null) return
     reading = true
     requestEmit()
-    void readDigests()
     try {
-      let paths: string[] | null = null
-      try {
-        paths = await git.discover(deps.root, { maxDepth: deps.maxDepth })
-      } catch {
-        // Keep what is known when the perimeter cannot be listed.
-      }
+      // Every read of the perimeter starts here, so a settings file edited by hand takes effect.
+      await loadSettings()
+      if (stopped || settings === null) return
+      // Not awaited: the read of the perimeter must not wait for the knowledge folder.
+      void readDigests()
+      const paths = await discoverProjectPaths(git, settings)
       if (stopped) return
+      // Keep what is known when the perimeter cannot be listed.
       if (paths !== null) {
         const found = new Set(paths)
         for (const id of [...entries.keys()]) {
@@ -458,7 +539,12 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
           }
         }
         requestEmit()
-        await mapLimit(paths, LOCAL_CONCURRENCY, (path) => readOne(path, false))
+        await mapLimit(paths, LOCAL_CONCURRENCY, async (path) => {
+          await readOne(path, false)
+          // It may have joined a read that only refreshes a known project and so did not add this one,
+          // as when its folder was removed and added back during that read.
+          if (!stopped && !entries.has(path)) await readOne(path, false)
+        })
       }
     } finally {
       reading = false
@@ -478,6 +564,34 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     })
     perimeterRead = task
     return task
+  }
+
+  /**
+   * A read of the whole perimeter that starts after this call, so with the settings as they are now:
+   * a running read may have loaded the previous ones. Calls made while one waits share it.
+   */
+  function rereadPerimeter(): Promise<void> {
+    if (perimeterRead === null) return refreshLocalAll()
+    if (nextPerimeterRead === null) {
+      const next = (): Promise<void> => {
+        nextPerimeterRead = null
+        return stopped ? Promise.resolve() : refreshLocalAll()
+      }
+      nextPerimeterRead = perimeterRead.then(next, next)
+    }
+    return nextPerimeterRead
+  }
+
+  async function applySettings(): Promise<void> {
+    if (launched === null || stopped) return
+    // The saved projects must be in place first: they would replace the ones read here.
+    await launched
+    await loadSettings()
+    if (stopped) return
+    requestEmit()
+    // The next perimeter read reads the digests too, but the running one can take long.
+    if (perimeterRead !== null) void readDigests()
+    await rereadPerimeter()
   }
 
   function requireProject(projectId: string): void {
@@ -612,15 +726,29 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   // Digests
   // ---------------------------------------------------------------------------
 
+  /** One read at a time. When the knowledge folder changes during a read, the new one is read after it. */
   async function readDigests(): Promise<void> {
-    if (digestsBusy || stopped || git === null) return
+    if (digestsBusy || stopped || git === null || settings === null) return
     digestsBusy = true
     try {
-      const read = await deps.digestReader.read()
-      if (stopped) return
+      let root: string
+      do {
+        root = settings.knowledgeFolder
+        await readDigestsOf(root)
+      } while (!stopped && settings.knowledgeFolder !== root)
+    } finally {
+      digestsBusy = false
+    }
+  }
+
+  async function readDigestsOf(root: string): Promise<void> {
+    try {
+      const read = await deps.digestReader.read(root)
+      // The digests of a folder that is no longer the knowledge folder are not shown.
+      if (stopped || settings?.knowledgeFolder !== root) return
       rawDigests = read.digests
-      digestsInfo = { readAt: read.readAt, root: deps.digestRoot, folderFound: read.folderFound, warnings: read.warnings }
-      const signature = JSON.stringify([read.digests, read.folderFound, read.warnings])
+      digestsInfo = { readAt: read.readAt, root, folderFound: read.folderFound, warnings: read.warnings }
+      const signature = JSON.stringify([root, read.digests, read.folderFound, read.warnings])
       if (signature !== digestsSignature) {
         digestsSignature = signature
         requestEmit()
@@ -628,8 +756,6 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       void computeAges()
     } catch {
       // Keep the digests of the previous read.
-    } finally {
-      digestsBusy = false
     }
   }
 
@@ -710,9 +836,9 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   // Life cycle
   // ---------------------------------------------------------------------------
 
-  async function start(): Promise<void> {
-    if (started) return
-    started = true
+  /** Loads the settings and the saved projects, and emits the first snapshot. */
+  async function launch(): Promise<void> {
+    await loadSettings()
     if (git === null) {
       emitNow()
       return
@@ -736,11 +862,16 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     }
     fromDisk = entries.size > 0
     emitNow()
+  }
+
+  async function start(): Promise<void> {
+    if (launched !== null) return
+    launched = launch()
+    await launched
+    if (stopped || git === null) return
 
     await readSessions()
     if (stopped) return
-    // Not awaited: the first read of the perimeter must not wait for the knowledge folder.
-    void readDigests()
     sessionTimer = timers.setInterval(() => void readSessions(), SESSION_INTERVAL_MS)
     digestTimer = timers.setInterval(() => void readDigests(), DIGEST_INTERVAL_MS)
     localTimer = timers.setInterval(() => void refreshLocalAll(), LOCAL_INTERVAL_MS)
@@ -760,7 +891,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   }
 
   function onWindowFocus(): void {
-    if (stopped || !started || git === null) return
+    if (stopped || launched === null || git === null) return
     void readSessions()
     void readDigests()
     if (lastLocalFinishedAt !== null && deps.now() - lastLocalFinishedAt > FOCUS_STALE_MS) {
@@ -768,5 +899,5 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     }
   }
 
-  return { start, stop, getSnapshot: buildSnapshot, refreshLocal, refreshNetwork, getGraph, onWindowFocus }
+  return { start, stop, getSnapshot: buildSnapshot, refreshLocal, applySettings, refreshNetwork, getGraph, onWindowFocus }
 }

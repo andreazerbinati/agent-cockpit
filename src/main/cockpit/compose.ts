@@ -1,10 +1,18 @@
 import { classifyProject } from '../scan/classify'
-import { countCommitsBetween, createGit, discoverProjects, readProjectFacts, readProjectGraph } from '../scan/git'
+import { countCommitsBetween, createGit, discoverPerimeter, readProjectFacts, readProjectGraph } from '../scan/git'
 import { createGh, createGlab, createMergeRequestStore, readIssues, readMergeRequests } from '../scan/network'
 import { createDigestReader } from '../digests'
 import { createSessionReader } from '../sessions'
 import type { Snapshot } from '@shared/model'
-import { createCockpit, systemTimers, type Cockpit, type GhReader, type GitReaders, type GlabReader } from './cockpit'
+import {
+  createCockpit,
+  systemTimers,
+  type Cockpit,
+  type GhReader,
+  type GitReaders,
+  type GlabReader,
+  type PerimeterSettings
+} from './cockpit'
 import { createSnapshotStore } from './snapshot-store'
 import { join } from 'node:path'
 
@@ -13,11 +21,8 @@ export interface DefaultCockpitOptions {
   gitPath: string | null
   glabPath: string | null
   ghPath: string | null
-  /** Perimeter root, already expanded. */
-  root: string
-  maxDepth: number
-  /** Absolute path of the knowledge folder. */
-  digestRoot: string
+  /** The settings of the perimeter, read from the settings file at each call. Never rejects. */
+  settings: { load(): Promise<PerimeterSettings> }
   /** Where `merge-requests/` and `snapshot.json` live. */
   storeDirectory: string
   emit(snapshot: Snapshot): void
@@ -30,7 +35,7 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
     const runner = createGit(options.gitPath)
     git = {
       path: options.gitPath,
-      discover: (root, { maxDepth }) => discoverProjects(root, { maxDepth }),
+      discover: (folders, scanOptions) => discoverPerimeter(folders, scanOptions),
       readFacts: (path, mergeRequests, now) => readProjectFacts(runner, path, mergeRequests, now),
       readGraph: (project, now) => readProjectGraph(runner, project, now),
       fetchPrune: (path) => runner.fetchPrune(path),
@@ -57,15 +62,13 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
   }
 
   return createCockpit({
-    root: options.root,
-    maxDepth: options.maxDepth,
+    settings: options.settings,
     git,
     glab,
     gh,
     classify: (facts, now) => classifyProject(facts, now),
     sessionReader: createSessionReader(),
-    digestReader: createDigestReader({ root: options.digestRoot }),
-    digestRoot: options.digestRoot,
+    digestReader: createDigestReader(),
     mergeRequestStore: createMergeRequestStore(join(options.storeDirectory, 'merge-requests')),
     snapshotStore: createSnapshotStore(join(options.storeDirectory, 'snapshot.json')),
     now: () => Date.now(),

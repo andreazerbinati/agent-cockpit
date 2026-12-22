@@ -19,7 +19,13 @@ const api: CockpitApi = {
   openIssue: (url) => ipcRenderer.invoke(CHANNELS.openIssue, url),
   discussCommit: (projectId, hash, action) => ipcRenderer.invoke(CHANNELS.discussCommit, projectId, hash, action),
   openDigest: (path, target) => ipcRenderer.invoke(CHANNELS.openDigest, path, target),
-  openDigestArtifact: (path) => ipcRenderer.invoke(CHANNELS.openDigestArtifact, path)
+  openDigestArtifact: (path) => ipcRenderer.invoke(CHANNELS.openDigestArtifact, path),
+  getSettings: () => ipcRenderer.invoke(CHANNELS.getSettings),
+  addScanFolders: () => ipcRenderer.invoke(CHANNELS.addScanFolders),
+  removeScanFolder: (path) => ipcRenderer.invoke(CHANNELS.removeScanFolder, path),
+  setScanOptions: (options) => ipcRenderer.invoke(CHANNELS.setScanOptions, options),
+  chooseKnowledgeFolder: () => ipcRenderer.invoke(CHANNELS.chooseKnowledgeFolder),
+  showSettingsFile: () => ipcRenderer.invoke(CHANNELS.showSettingsFile)
 }
 
 contextBridge.exposeInMainWorld('cockpit', api)

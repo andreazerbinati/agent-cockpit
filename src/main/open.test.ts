@@ -81,7 +81,7 @@ function snapshot(): Snapshot {
     generatedAt: 0,
     reading: false,
     fromDisk: false,
-    perimeter: { root: '/dev', maxDepth: 5 },
+    perimeter: { folders: [{ path: '/dev', found: true, projectCount: 1 }], maxDepth: 5, fromSettings: true },
     tools: { git: '/usr/bin/git', glab: null, gh: null },
     sessionsRead: { readAt: 0, storeFound: true, warnings: [] },
     digests: [

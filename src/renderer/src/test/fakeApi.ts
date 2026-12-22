@@ -1,7 +1,9 @@
 import { vi, type Mock } from 'vitest'
 import type { CockpitApi } from '@shared/ipc'
 import type { ProjectGraph, Snapshot } from '@shared/model'
+import type { SettingsView } from '@shared/settings'
 import type { SkillsRead } from '@shared/skills'
+import { makeSettings } from '../mock/factories'
 
 type Spied = { [K in keyof CockpitApi]: Mock<CockpitApi[K]> }
 
@@ -13,7 +15,12 @@ export interface FakeApi {
 }
 
 /** A `CockpitApi` made of spies, over one snapshot that tests can replace with `push`. */
-export function createFakeApi(initial: Snapshot, graph?: ProjectGraph, skills?: SkillsRead): FakeApi {
+export function createFakeApi(
+  initial: Snapshot,
+  graph?: ProjectGraph,
+  skills?: SkillsRead,
+  settings: SettingsView = makeSettings(initial)
+): FakeApi {
   const listeners = new Set<(snapshot: Snapshot) => void>()
   const api: Spied = {
     getSnapshot: vi.fn(() => Promise.resolve(initial)),
@@ -37,7 +44,13 @@ export function createFakeApi(initial: Snapshot, graph?: ProjectGraph, skills?: 
     openIssue: vi.fn(() => Promise.resolve()),
     discussCommit: vi.fn(() => Promise.resolve()),
     openDigest: vi.fn(() => Promise.resolve()),
-    openDigestArtifact: vi.fn(() => Promise.resolve())
+    openDigestArtifact: vi.fn(() => Promise.resolve()),
+    getSettings: vi.fn(() => Promise.resolve(settings)),
+    addScanFolders: vi.fn(() => Promise.resolve(settings)),
+    removeScanFolder: vi.fn(() => Promise.resolve(settings)),
+    setScanOptions: vi.fn(() => Promise.resolve(settings)),
+    chooseKnowledgeFolder: vi.fn(() => Promise.resolve(settings)),
+    showSettingsFile: vi.fn(() => Promise.resolve())
   }
   return {
     api,

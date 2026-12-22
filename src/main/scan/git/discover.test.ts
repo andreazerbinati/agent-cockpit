@@ -1,7 +1,7 @@
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { discoverProjects } from './discover'
+import { discoverPerimeter, discoverProjects } from './discover'
 import { makeTempDir, removeDir } from './testRepos'
 
 describe('discoverProjects', () => {
@@ -62,5 +62,83 @@ describe('discoverProjects', () => {
 
   it('treats the root itself as a project when it has a .git folder', async () => {
     expect(await discoverProjects(join(root, 'a'))).toEqual([join(root, 'a')])
+  })
+})
+
+describe('discoverPerimeter', () => {
+  let root: string
+  const at = (...parts: string[]): string => join(root, ...parts)
+
+  beforeAll(() => {
+    root = makeTempDir('cockpit-perimeter-')
+    mkdirSync(at('work', 'z', '.git'), { recursive: true })
+    mkdirSync(at('work', 'group', 'b', '.git'), { recursive: true })
+    mkdirSync(at('work', 'skipped', 's', '.git'), { recursive: true })
+    mkdirSync(at('home', 'a', '.git'), { recursive: true })
+    mkdirSync(at('home', 'skipped', 't', '.git'), { recursive: true })
+    writeFileSync(at('file'), '')
+    symlinkSync(at('home'), at('link'))
+    symlinkSync(at('nowhere'), at('dangling'))
+  })
+  afterAll(() => removeDir(root))
+
+  const exclude = ['skipped']
+
+  it('finds the projects of every folder, sorted, and keeps the order of the folders', async () => {
+    expect(await discoverPerimeter([at('work'), at('home')], { exclude })).toEqual({
+      projects: [at('home', 'a'), at('work', 'group', 'b'), at('work', 'z')],
+      folders: [
+        { path: at('work'), found: true },
+        { path: at('home'), found: true }
+      ]
+    })
+  })
+
+  it('applies the options to each folder', async () => {
+    const folders = [at('work'), at('home')]
+    const all = await discoverPerimeter(folders, { exclude: [] })
+    expect(all.projects).toContain(at('work', 'skipped', 's'))
+    expect(all.projects).toContain(at('home', 'skipped', 't'))
+    const shallow = await discoverPerimeter(folders, { maxDepth: 1 })
+    expect(shallow.projects).toEqual([at('home', 'a'), at('work', 'z')])
+  })
+
+  it('reports a folder that is missing, a file or a dangling link, and still reads the others', async () => {
+    const folders = [at('missing'), at('file'), at('dangling'), at('home')]
+    expect(await discoverPerimeter(folders, { exclude })).toEqual({
+      projects: [at('home', 'a')],
+      folders: [
+        { path: at('missing'), found: false },
+        { path: at('file'), found: false },
+        { path: at('dangling'), found: false },
+        { path: at('home'), found: true }
+      ]
+    })
+  })
+
+  it('finds a folder that is a link to a directory', async () => {
+    expect(await discoverPerimeter([at('link')], { exclude })).toEqual({
+      projects: [at('link', 'a')],
+      folders: [{ path: at('link'), found: true }]
+    })
+  })
+
+  it('lists a project once when a folder is inside another one', async () => {
+    const result = await discoverPerimeter([at('work'), at('work', 'group')], { exclude })
+    expect(result.projects).toEqual([at('work', 'group', 'b'), at('work', 'z')])
+    expect(result.folders).toHaveLength(2)
+  })
+
+  it('lists a project once when the same folder is given twice', async () => {
+    const result = await discoverPerimeter([at('home'), at('home')], { exclude })
+    expect(result.projects).toEqual([at('home', 'a')])
+    expect(result.folders).toEqual([
+      { path: at('home'), found: true },
+      { path: at('home'), found: true }
+    ])
+  })
+
+  it('gives nothing for no folders', async () => {
+    expect(await discoverPerimeter([])).toEqual({ projects: [], folders: [] })
   })
 })

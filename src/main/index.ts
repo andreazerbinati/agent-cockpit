@@ -1,5 +1,4 @@
-import { app, BrowserWindow, clipboard, ipcMain, session, shell } from 'electron'
-import { homedir } from 'node:os'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell } from 'electron'
 import { join } from 'node:path'
 import { CHANNELS } from '@shared/ipc'
 import type { Snapshot } from '@shared/model'
@@ -7,13 +6,11 @@ import { createDefaultCockpit } from './cockpit'
 import { isFromMainFrame, registerIpc } from './ipc'
 import { createOpener } from './open'
 import { findTool } from './scan/git'
+import { createSettingsStore } from './settings'
+import { createSettingsActions } from './settings-actions'
 import { createSkillReader } from './skills'
 import { blockNavigation, denyAllPermissions } from './window-security'
 import appIcon from '../../resources/icon.png?asset'
-
-const PERIMETER_ROOT = join(homedir(), 'dev')
-const PERIMETER_DEPTH = 5
-const KNOWLEDGE_ROOT = join(PERIMETER_ROOT, 'knowledge')
 
 let mainWindow: BrowserWindow | null = null
 let quitting = false
@@ -53,15 +50,14 @@ async function main(): Promise<void> {
   denyAllPermissions(session.defaultSession)
 
   const userData = app.getPath('userData')
+  const settingsStore = createSettingsStore({ file: join(userData, 'settings.json') })
   const [gitPath, glabPath, ghPath] = await Promise.all([findTool('git'), findTool('glab'), findTool('gh')])
 
   const cockpit = createDefaultCockpit({
     gitPath,
     glabPath,
     ghPath,
-    root: PERIMETER_ROOT,
-    maxDepth: PERIMETER_DEPTH,
-    digestRoot: KNOWLEDGE_ROOT,
+    settings: { load: () => settingsStore.load() },
     storeDirectory: userData,
     emit: (snapshot: Snapshot) => {
       const contents = mainWindow?.webContents
@@ -74,7 +70,16 @@ async function main(): Promise<void> {
     clipboard,
     getSnapshot: () => cockpit.getSnapshot(),
     getGraph: (projectId) => cockpit.getGraph(projectId),
-    settingsFile: join(userData, 'settings.json')
+    settingsFile: settingsStore.file
+  })
+
+  const settingsActions = createSettingsActions({
+    store: settingsStore,
+    // Attached to the window when there is one, so that it cannot be lost behind it.
+    showOpenDialog: (options) =>
+      mainWindow === null ? dialog.showOpenDialog(options) : dialog.showOpenDialog(mainWindow, options),
+    shell,
+    onChanged: () => void cockpit.applySettings()
   })
 
   const skillReader = createSkillReader()
@@ -83,6 +88,7 @@ async function main(): Promise<void> {
     ipcMain,
     cockpit,
     opener,
+    settings: settingsActions,
     readSkills: () =>
       skillReader.read(cockpit.getSnapshot().projects.map(({ id, name, path }) => ({ id, name, path }))),
     isTrustedSender: (event) =>

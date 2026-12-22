@@ -7,8 +7,16 @@ A read-only view of where agentic development work is in flight across the devel
 ### Projects
 
 **Project**:
-A local git repository inside the watched perimeter, together with all of its worktrees.
+A local git repository inside the perimeter, together with all of its worktrees.
 _Avoid_: workspace, codebase
+
+**Perimeter**:
+The scanned folders, together with the depth and the skipped names that limit how they are read. Every git repository found inside it is a project.
+_Avoid_: workspace, root, scope
+
+**Scanned folder**:
+A folder the developer chose on the settings page: the cockpit looks for git repositories inside it, down to the depth. A folder that does not exist stays in the list and is shown as not found.
+_Avoid_: root folder, watched folder, source
 
 **Active project**:
 A project that has at least one open session, one extra worktree, or one unmerged branch.
@@ -31,7 +39,7 @@ A Markdown file in the knowledge folder that keeps what one or more sessions fou
 _Avoid_: note (a note is a remark on a project's read), insight, knowledge file, crystal
 
 **Knowledge folder**:
-The folder that holds the digests, `~/dev/knowledge`, with one subfolder per project. It lies outside the projects, so a digest is never committed to a project's repository.
+The folder that holds the digests, with one subfolder per project. It is `~/dev/knowledge` unless the settings name another one. It lies outside the projects, so a digest is never committed to a project's repository.
 
 **Artifact**:
 The page published on claude.ai from a digest, for the developer to read. The digest is the source and what an agent reads; the artifact is derived from it and published again when the digest changes.

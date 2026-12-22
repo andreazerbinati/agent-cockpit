@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react'
-import type { Digest, SessionView } from '@shared/model'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import type { Digest, PerimeterFolder, SessionView, Snapshot } from '@shared/model'
 import { useCockpit, useSnapshot, fireAndForget } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
 import { buildOverview, type ProjectRow } from '../../state/selectors'
 import { formatAgo, plural, tildify } from '../../lib/format'
+import { rejectionText } from '../../lib/rejection'
 import { CLASS_LABEL } from '@shared/reasons'
 import { ClassGlyph } from '../../components/ClassBadge'
 import { Button } from '../../components/Button'
@@ -148,18 +149,85 @@ function Message({ title, children }: { title: string; children?: ReactNode }) {
   )
 }
 
+function FolderPaths({ folders }: { folders: PerimeterFolder[] }) {
+  return folders.map((folder, i) => (
+    <Fragment key={folder.path}>
+      {i > 0 && ', '}
+      <code className="break-words">{tildify(folder.path)}</code>
+    </Fragment>
+  ))
+}
+
+/** Why the overview has no project: nothing to scan, the first read is running, or nothing was found. */
+function NoProjects({ snapshot, onOpenSettings }: { snapshot: Snapshot; onOpenSettings: () => void }) {
+  const api = useCockpit()
+  const [failure, setFailure] = useState<string | null>(null)
+  const { folders, maxDepth } = snapshot.perimeter
+
+  // The folders themselves arrive with the next snapshot.
+  const chooseFolders = (): void => {
+    setFailure(null)
+    api.addScanFolders().catch((error: unknown) => setFailure(rejectionText(error)))
+  }
+
+  if (folders.length === 0) {
+    return (
+      <Message title="No folder to scan">
+        <p className="m-0">Choose the folders that hold your git repositories.</p>
+        <div className="mt-4 flex justify-center gap-2">
+          <Button variant="primary" onClick={chooseFolders}>
+            Choose folders
+          </Button>
+          <Button onClick={onOpenSettings}>Open settings</Button>
+        </div>
+        {failure !== null && (
+          <p role="alert" className="m-0 mt-3 text-sm text-danger">
+            {failure}
+          </p>
+        )}
+      </Message>
+    )
+  }
+  if (snapshot.reading) {
+    return (
+      <Message title="Reading your projects">
+        <Spinner size={14} className="mr-2 inline-block align-[-2px]" />
+        Looking for git repositories under <FolderPaths folders={folders} />
+      </Message>
+    )
+  }
+  const missing = folders.filter((f) => f.found === false)
+  return (
+    <Message title="No projects found">
+      <p className="m-0">
+        There is no git repository under <FolderPaths folders={folders} /> (down to {plural(maxDepth, 'level')}).
+      </p>
+      {missing.length > 0 && (
+        <p className="m-0 mt-1">
+          Not found: <FolderPaths folders={missing} />
+        </p>
+      )}
+      <Button className="mt-4" onClick={onOpenSettings}>
+        Open settings
+      </Button>
+    </Message>
+  )
+}
+
 interface OverviewProps {
   ui: OverviewUi
   onOpenProject: (id: string) => void
   /** Opens the skill inspector. */
   onOpenSkills: () => void
+  /** Opens the settings page. */
+  onOpenSettings: () => void
   /** The project the developer just came back from: its button gets the keyboard focus on mount. */
   focusProjectId?: string | null
   /** Called once the focus was placed, so the caller can forget the id. */
   onFocusUsed?: () => void
 }
 
-export function Overview({ ui, onOpenProject, onOpenSkills, focusProjectId = null, onFocusUsed }: OverviewProps) {
+export function Overview({ ui, onOpenProject, onOpenSkills, onOpenSettings, focusProjectId = null, onFocusUsed }: OverviewProps) {
   const snapshot = useSnapshot()
   const filterRef = useRef<HTMLInputElement>(null)
   const scrollRef = useRef<HTMLElement>(null)
@@ -227,6 +295,7 @@ export function Overview({ ui, onOpenProject, onOpenSkills, focusProjectId = nul
         filter={ui.filter}
         onFilterChange={ui.setFilter}
         onOpenSkills={onOpenSkills}
+        onOpenSettings={onOpenSettings}
       />
       <main
         ref={scrollRef}
@@ -237,19 +306,7 @@ export function Overview({ ui, onOpenProject, onOpenSkills, focusProjectId = nul
         }}
       >
         {snapshot.projects.length === 0 ? (
-          snapshot.reading ? (
-            <Message title="Reading your projects">
-              <span className="inline-flex items-center gap-2">
-                <Spinner size={14} />
-                Looking for git repositories under <code>{tildify(snapshot.perimeter.root)}</code>
-              </span>
-            </Message>
-          ) : (
-            <Message title="No projects found">
-              There is no git repository under <code>{tildify(snapshot.perimeter.root)}</code> (down to{' '}
-              {plural(snapshot.perimeter.maxDepth, 'level')}).
-            </Message>
-          )
+          <NoProjects snapshot={snapshot} onOpenSettings={onOpenSettings} />
         ) : nothingMatches ? (
           <Message title={`No project matches “${ui.filter.trim()}”`}>
             <Button onClick={() => ui.setFilter('')}>Clear the filter</Button>

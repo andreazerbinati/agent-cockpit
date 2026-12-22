@@ -1,5 +1,6 @@
 import type { DiscussAction } from './discussion'
 import type { ProjectGraph, Snapshot } from './model'
+import type { ScanOptions, SettingsView } from './settings'
 import type { SkillsRead } from './skills'
 
 /** Where a path can be opened. */
@@ -7,7 +8,8 @@ export type OpenTarget = 'editor' | 'terminal' | 'finder'
 
 /**
  * API exposed by the preload script as `window.cockpit`.
- * The cockpit is read-only: nothing here changes a working tree, branch, stash or session.
+ * The cockpit is read-only: nothing here changes a working tree, branch, stash or session. The only
+ * file it writes on request is its own `settings.json`.
  */
 export interface CockpitApi {
   /** The current snapshot; at launch it may be the copy saved at the previous run. */
@@ -46,6 +48,22 @@ export interface CockpitApi {
   openDigest(path: string, target: DigestTarget): Promise<void>
   /** Opens the artifact of a digest of the snapshot in the browser. `path` is the digest's `path`. */
   openDigestArtifact(path: string): Promise<void>
+  /** The settings in effect, read from `settings.json` now. */
+  getSettings(): Promise<SettingsView>
+  /**
+   * Opens the system folder dialog and adds the chosen folders to the scanned ones. The window never
+   * names a folder to add: only the dialog does. Resolves with the settings after the change; they
+   * are unchanged when the dialog is cancelled.
+   */
+  addScanFolders(): Promise<SettingsView>
+  /** Stops scanning a folder. `path` must be one of the scanned folders, exactly as `getSettings` gives it. */
+  removeScanFolder(path: string): Promise<SettingsView>
+  /** Changes the depth and the skipped folder names; rejects values the rules of `shared/settings.ts` refuse. */
+  setScanOptions(options: ScanOptions): Promise<SettingsView>
+  /** Opens the system folder dialog to choose the knowledge folder. Unchanged when the dialog is cancelled. */
+  chooseKnowledgeFolder(): Promise<SettingsView>
+  /** Shows `settings.json` in the Finder, or its folder while the file does not exist. */
+  showSettingsFile(): Promise<void>
 }
 
 /** Where the Markdown file of a digest can be opened. */
@@ -66,4 +84,10 @@ export const CHANNELS = {
   discussCommit: 'cockpit:discuss-commit',
   openDigest: 'cockpit:open-digest',
   openDigestArtifact: 'cockpit:open-digest-artifact',
+  getSettings: 'cockpit:get-settings',
+  addScanFolders: 'cockpit:add-scan-folders',
+  removeScanFolder: 'cockpit:remove-scan-folder',
+  setScanOptions: 'cockpit:set-scan-options',
+  chooseKnowledgeFolder: 'cockpit:choose-knowledge-folder',
+  showSettingsFile: 'cockpit:show-settings-file',
 } as const

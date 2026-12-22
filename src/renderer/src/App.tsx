@@ -2,13 +2,14 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { MockToast } from './components/MockToast'
 import { Overview, type OverviewUi } from './views/overview/Overview'
 import { ProjectDetail } from './views/project/ProjectDetail'
+import { SettingsView } from './views/settings/SettingsView'
 import { SkillsView } from './views/skills/SkillsView'
 
-type View = { kind: 'overview' } | { kind: 'project'; id: string } | { kind: 'skills' }
+type View = { kind: 'overview' } | { kind: 'project'; id: string } | { kind: 'skills' } | { kind: 'settings' }
 
 /**
- * The app shell: the overview, one project's detail, or the skill inspector. The view is plain React state; the overview's
- * filter, quiet-list toggle and scroll offset live here so they survive a visit to a project.
+ * The app shell: the overview, one project's detail, the skill inspector, or the settings. The view is plain
+ * React state; the overview's filter, quiet-list toggle and scroll offset live here so they survive a visit to a project.
  */
 export function App() {
   const [view, setView] = useState<View>({ kind: 'overview' })
@@ -28,6 +29,7 @@ export function App() {
   }, [])
   const back = useCallback(() => setView({ kind: 'overview' }), [])
   const openSkills = useCallback(() => setView({ kind: 'skills' }), [])
+  const openSettings = useCallback(() => setView({ kind: 'settings' }), [])
 
   const focusUsed = useCallback(() => setFocusProjectId(null), [])
 
@@ -38,11 +40,14 @@ export function App() {
           ui={ui}
           onOpenProject={openProject}
           onOpenSkills={openSkills}
+          onOpenSettings={openSettings}
           focusProjectId={focusProjectId}
           onFocusUsed={focusUsed}
         />
       ) : view.kind === 'skills' ? (
         <SkillsView onBack={back} />
+      ) : view.kind === 'settings' ? (
+        <SettingsView onBack={back} />
       ) : (
         <ProjectDetail key={view.id} projectId={view.id} onBack={back} />
       )}

@@ -1,6 +1,6 @@
 # Agent Cockpit
 
-Agent Cockpit is a read-only macOS app. It shows every git repository under `~/dev` that has open Claude Code sessions, extra worktrees or unmerged branches, with the class of each branch and worktree. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself. It is built with Electron, React and TypeScript.
+Agent Cockpit is a read-only macOS app. It shows every git repository under the folders you choose that has open Claude Code sessions, extra worktrees or unmerged branches, with the class of each branch and worktree. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself. It is built with Electron, React and TypeScript.
 
 ## Requirements
 
@@ -30,6 +30,30 @@ You can drag the launcher to the Dock or to `/Applications`. At each launch it b
 
 `npm start` and `npm run dev` start Electron from a copy of `Electron.app` named Agent Cockpit, kept in `node_modules/.cache`, so the Dock and the menu bar show the app's name and icon. The copy is rebuilt when Electron or `build/icon.icns` changes.
 
+## Settings
+
+"Settings" in the top bar chooses what the cockpit scans:
+
+- **Scanned folders.** Every git repository inside one of them is a project. "Add folder…" opens the system folder dialog. With no folder chosen, `~/dev` is scanned when it exists; otherwise the overview asks you to choose one.
+- **Depth.** How many levels below each folder are read: 5 by default, from 1 to 8. A repository is not searched for other repositories inside it.
+- **Skipped names.** Folders with these names are never entered, at any depth: `archive` and `node_modules` by default. Folders whose name starts with a dot are always skipped.
+- **Knowledge folder.** Where the digests are read from: `~/dev/knowledge` by default.
+
+Each change is applied at once and saved in `settings.json` in the app's data folder, `~/Library/Application Support/agent-cockpit/settings.json`. The page shows the path and opens it in the Finder. The app creates the file at the first change.
+
+The file can also be edited by hand. It is read again at each read of the projects: at "Refresh", and every five minutes.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `scan.folders` | List of the scanned folders, as absolute paths; `~` stands for the home folder | `["~/dev"]` when that folder exists |
+| `scan.maxDepth` | Levels below each folder, from 1 to 8 | `5` |
+| `scan.exclude` | List of the folder names that are never entered | `["archive", "node_modules"]` |
+| `knowledgeFolder` | Absolute path of the knowledge folder | `~/dev/knowledge` |
+| `editorApp` | The application that "Open in the editor" starts | `Visual Studio Code` |
+| `terminalApp` | The application that "Open in the terminal" starts | `iTerm` |
+
+A scan value or a knowledge folder the app cannot use is ignored, and the settings page says which. `editorApp` and `terminalApp` have no field on the page: change them in the file. A name the app cannot use there keeps its default.
+
 ## Checks
 
 ```sh
@@ -47,14 +71,14 @@ It reads:
 
 - local git repositories, with read-only git commands;
 - the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`;
-- the front matter of the Markdown files in `~/dev/knowledge` (the digests); the rest of each file is never read.
+- the front matter of the Markdown files in the knowledge folder (the digests); the rest of each file is never read;
 - when the skill inspector is opened or refreshed, the skill folders of the three agents (see below).
 
 It runs `git fetch --prune`, reads merge requests through `glab` and reads open issues through `gh` only when "Fetch & merge requests" is pressed.
 
 The issues it reads are those of the repositories on github.com that the account `gh` is signed in to can push to. For each of them it asks GitHub for the repository, to learn that, and then for its open issues; it sends nothing else.
 
-It never changes a working tree, branch, stash, session or skill.
+It never changes a working tree, branch, stash, session or skill. The only file it writes on request is its own `settings.json`, when a setting is changed on the settings page.
 
 From a commit selected in the lane graph, "Discuss in Claude" asks the Claude desktop app for a new Claude Code session about the branch of that commit, in the checkout of the branch and with a prompt ready to send. The cockpit only opens the link; what the session then does is outside it.
 
@@ -88,6 +112,7 @@ Not shown: the skills built into Claude Code itself, which are not files; the co
 - `src/main/digests`: digest reader.
 - `src/main/skills`: skill reader.
 - `src/main/cockpit`: builds the snapshot.
+- `src/main/settings.ts`: reads and writes `settings.json`; `src/main/settings-actions.ts`: what the settings page can ask for.
 - `src/main/ipc.ts`, `src/main/open.ts`.
 - `src/renderer`: views and the lane graph.
 

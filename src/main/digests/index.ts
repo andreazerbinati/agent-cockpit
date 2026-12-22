@@ -6,13 +6,12 @@ import { basename, isAbsolute, join } from 'node:path'
 import type { DigestFacts, DigestsRead, Millis } from '@shared/model'
 
 export interface DigestReaderOptions {
-  /** Absolute path of the knowledge folder. */
-  root: string
   now?: () => Millis
 }
 
 export interface DigestReader {
-  read(): Promise<DigestsRead>
+  /** Reads the knowledge folder at `root`, an absolute path; it may change from one read to the next. */
+  read(root: string): Promise<DigestsRead>
 }
 
 /** Only this many bytes of a file are ever read. */
@@ -135,7 +134,7 @@ function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | null)?.code
 }
 
-export function createDigestReader(options: DigestReaderOptions): DigestReader {
+export function createDigestReader(options: DigestReaderOptions = {}): DigestReader {
   const now = options.now ?? Date.now
   let cache = new Map<string, CacheEntry>()
 
@@ -172,13 +171,13 @@ export function createDigestReader(options: DigestReaderOptions): DigestReader {
   }
 
   return {
-    async read(): Promise<DigestsRead> {
+    async read(root): Promise<DigestsRead> {
       const warnings: string[] = []
       const digests: DigestFacts[] = []
       const seen = new Map<string, CacheEntry>()
       let folderFound = true
       try {
-        const top = await list(options.root)
+        const top = await list(root)
         const files = [...top.files]
         for (const folder of top.folders) {
           try {
