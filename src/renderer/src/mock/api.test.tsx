@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Snapshot } from '@shared/model'
+import { MAX_SCAN_DEPTH, MAX_SCAN_EXCLUDE } from '@shared/settings'
 import { createMockApi } from './api'
 import { createMockSnapshot } from './data'
 
@@ -143,4 +144,116 @@ describe('mock api', () => {
     const failed = snapshot.projects.find((p) => p.local.state === 'failed')!
     await expect(api.getGraph(failed.id)).rejects.toThrow()
   })
+})
+
+describe('mock settings', () => {
+  const DEV = '/Users/alex/dev'
+
+  /** Runs `test` with fake timers over an API whose snapshots are followed. */
+  async function follow(
+    options: Parameters<typeof createMockApi>[0],
+    test: (api: ReturnType<typeof createMockApi>, latest: () => Snapshot, announced: () => string[]) => Promise<void>
+  ): Promise<void> {
+    vi.useFakeTimers()
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    try {
+      const api = createMockApi({ stepMs: 10, ...options })
+      let [latest] = await Promise.all([api.getSnapshot(), vi.advanceTimersByTimeAsync(0)])
+      api.onSnapshot((s) => (latest = s))
+      await test(api, () => latest, () => info.mock.calls.map((c) => String(c[0])))
+    } finally {
+      info.mockRestore()
+      vi.useRealTimers()
+    }
+  }
+
+  const settingsOf = async (api: ReturnType<typeof createMockApi>) => {
+    const [settings] = await Promise.all([api.getSettings(), vi.advanceTimersByTimeAsync(0)])
+    return settings
+  }
+
+  it('starts with the folder of the snapshot', () =>
+    follow({ initialReadMs: null }, async (api, latest) => {
+      const settings = await settingsOf(api)
+      expect(settings.folders).toEqual([DEV])
+      expect(settings.foldersFromFile).toBe(false)
+      expect(settings.knowledgeFolder).toBe(latest().digestsRead.root)
+      expect(latest().perimeter.folders).toEqual([{ path: DEV, found: true, projectCount: 14 }])
+    }))
+
+  it('adds an invented folder that is read one step later', () =>
+    follow({ initialReadMs: null }, async (api, latest, announced) => {
+      const settings = await api.addScanFolders()
+      expect(settings.folders).toEqual([DEV, '/Users/alex/work'])
+      expect(settings.foldersFromFile).toBe(true)
+      expect(announced()).toEqual(['[cockpit mock] Would open the folder dialog; added /Users/alex/work'])
+      expect(latest().perimeter.folders[1]).toEqual({ path: '/Users/alex/work', found: null, projectCount: 0 })
+      expect(latest().perimeter.fromSettings).toBe(true)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(latest().perimeter.folders[1]).toEqual({ path: '/Users/alex/work', found: true, projectCount: 0 })
+      expect(latest().reading).toBe(false)
+    }))
+
+  it('never adds the same folder twice', () =>
+    follow({ initialReadMs: null }, async (api) => {
+      for (let i = 0; i < 6; i++) await api.addScanFolders()
+      const { folders } = await settingsOf(api)
+      expect(new Set(folders).size).toBe(7)
+    }))
+
+  it('removes a folder with its projects, and rejects an unknown one', () =>
+    follow({ initialReadMs: null }, async (api, latest) => {
+      expect((await api.removeScanFolder(DEV)).folders).toEqual([])
+      expect(latest().perimeter.folders).toEqual([])
+      expect(latest().projects).toEqual([])
+      expect(latest().sessions.every((s) => s.projectId === null)).toBe(true)
+      await expect(api.removeScanFolder(DEV)).rejects.toThrow('Not a scanned folder')
+    }))
+
+  it('changes the scan options and rejects invalid ones', () =>
+    follow({ initialReadMs: null }, async (api, latest) => {
+      const settings = await api.setScanOptions({ maxDepth: 3, exclude: ['vendor'] })
+      expect(settings).toMatchObject({ maxDepth: 3, exclude: ['vendor'], foldersFromFile: false })
+      expect(latest().perimeter.maxDepth).toBe(3)
+      await expect(api.setScanOptions({ maxDepth: MAX_SCAN_DEPTH + 1, exclude: [] })).rejects.toThrow()
+      await expect(api.setScanOptions({ maxDepth: 3, exclude: ['a/b'] })).rejects.toThrow()
+      const tooMany = Array.from({ length: MAX_SCAN_EXCLUDE + 1 }, (_, i) => `n${i}`)
+      await expect(api.setScanOptions({ maxDepth: 3, exclude: tooMany })).rejects.toThrow()
+      expect((await settingsOf(api)).exclude).toEqual(['vendor'])
+    }))
+
+  it('switches the knowledge folder, read one step later, and back', () =>
+    follow({ initialReadMs: null }, async (api, latest) => {
+      const { root } = latest().digestsRead
+      const count = latest().digests.length
+      const { knowledgeFolder } = await api.chooseKnowledgeFolder()
+      expect(knowledgeFolder).not.toBe(root)
+      expect(latest().digestsRead.root).toBe(root)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(latest().digestsRead.root).toBe(knowledgeFolder)
+      expect(latest().digests).toEqual([])
+      await api.chooseKnowledgeFolder()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(latest().digestsRead.root).toBe(root)
+      expect(latest().digests).toHaveLength(count)
+    }))
+
+  it('only announces the settings file', () =>
+    follow({ initialReadMs: null }, async (api, _latest, announced) => {
+      await api.showSettingsFile()
+      expect(announced()).toHaveLength(1)
+      expect(announced()[0]).toMatch(/Would show .*settings\.json in the Finder$/)
+    }))
+
+  it('starts with no folder in the empty scenario, and keeps a folder added during the first read', () =>
+    follow({ initialReadMs: 100, scenario: 'empty' }, async (api, latest) => {
+      expect(latest().perimeter.folders).toEqual([])
+      expect((await settingsOf(api)).folders).toEqual([])
+      await api.addScanFolders()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(latest().reading).toBe(true)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(latest().reading).toBe(false)
+      expect(latest().perimeter.folders).toEqual([{ path: '/Users/alex/work', found: true, projectCount: 0 }])
+    }))
 })

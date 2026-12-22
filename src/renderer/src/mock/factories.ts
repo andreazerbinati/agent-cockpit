@@ -14,9 +14,15 @@ import type {
   TreeState,
   Worktree
 } from '@shared/model'
+import { DEFAULT_SCAN_DEPTH, DEFAULT_SCAN_EXCLUDE, type SettingsView } from '@shared/settings'
 
 export const HOME = '/Users/alex'
 export const ROOT = `${HOME}/dev`
+
+/** True for `folder` itself and for every path below it. */
+export function isInside(path: string, folder: string): boolean {
+  return path === folder || path.startsWith(`${folder}/`)
+}
 
 /** A deterministic 40-character hex string derived from `seed`. */
 export function fakeSha(seed: string): string {
@@ -217,7 +223,11 @@ export function makeSnapshot(partial: Partial<Snapshot> = {}): Snapshot {
     generatedAt: 0,
     reading: false,
     fromDisk: false,
-    perimeter: { root: ROOT, maxDepth: 5 },
+    perimeter: {
+      folders: [{ path: ROOT, found: true, projectCount: projects.filter((p) => isInside(p.path, ROOT)).length }],
+      maxDepth: DEFAULT_SCAN_DEPTH,
+      fromSettings: false
+    },
     tools: { git: '/usr/bin/git', glab: '/opt/homebrew/bin/glab', gh: '/opt/homebrew/bin/gh' },
     sessionsRead: { readAt: 0, storeFound: true, warnings: [] },
     digests: [],
@@ -225,5 +235,19 @@ export function makeSnapshot(partial: Partial<Snapshot> = {}): Snapshot {
     ...partial,
     projects,
     sessions
+  }
+}
+
+/** The settings that go with a snapshot: the same folders, depth and knowledge folder. */
+export function makeSettings(snapshot: Snapshot, partial: Partial<SettingsView> = {}): SettingsView {
+  return {
+    file: `${HOME}/Library/Application Support/agent-cockpit/settings.json`,
+    folders: snapshot.perimeter.folders.map((f) => f.path),
+    foldersFromFile: snapshot.perimeter.fromSettings,
+    maxDepth: snapshot.perimeter.maxDepth,
+    exclude: [...DEFAULT_SCAN_EXCLUDE],
+    knowledgeFolder: snapshot.digestsRead.root,
+    warnings: [],
+    ...partial
   }
 }

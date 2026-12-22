@@ -383,6 +383,16 @@ export interface Project extends ClassifiedProject {
   }
 }
 
+/** One folder of the perimeter: every git repository inside it is a project. */
+export interface PerimeterFolder {
+  /** Absolute path. */
+  path: string
+  /** Whether the folder existed at the last read of the perimeter; null before the first read that had it. */
+  found: boolean | null
+  /** Projects of the snapshot whose path is inside the folder. */
+  projectCount: number
+}
+
 export interface Snapshot {
   projects: Project[]
   sessions: SessionView[]
@@ -391,7 +401,14 @@ export interface Snapshot {
   reading: boolean
   /** True when the snapshot comes from the copy saved at the previous run. */
   fromDisk: boolean
-  perimeter: { root: string; maxDepth: number }
+  perimeter: {
+    /** The scanned folders, in the order of the settings. Empty when there is nothing to scan. */
+    folders: PerimeterFolder[]
+    /** Levels below each folder that are read. */
+    maxDepth: number
+    /** False when the settings file names no folders and the default ones are used. */
+    fromSettings: boolean
+  }
   tools: { git: string | null; glab: string | null; gh: string | null }
   sessionsRead: { readAt: Millis | null; storeFound: boolean; warnings: string[] }
   /** Every digest of the knowledge folder, newest `updatedAt` first. Not saved between runs. */

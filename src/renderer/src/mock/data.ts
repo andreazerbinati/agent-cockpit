@@ -833,7 +833,6 @@ export function createMockSnapshot(now: Millis): Snapshot {
     sessions,
     digests,
     generatedAt: now,
-    perimeter: { root: ROOT, maxDepth: 5 },
     sessionsRead: { readAt: ago(40_000), storeFound: true, warnings: [] },
     digestsRead: { readAt: ago(40_000), root: knowledge, folderFound: true, warnings: [] }
   })

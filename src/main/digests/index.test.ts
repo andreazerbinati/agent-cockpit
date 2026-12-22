@@ -34,7 +34,7 @@ function first<T>(items: T[]): T {
 
 async function readOne(front: string[]) {
   await digest('one.md', front)
-  const result = await createDigestReader({ root }).read()
+  const result = await createDigestReader().read(root)
   expect(result.digests).toHaveLength(1)
   return first(result.digests)
 }
@@ -51,7 +51,7 @@ describe('digest reader', () => {
       'updated: 2026-12-21',
       'summary: One sentence on what was understood.'
     ])
-    const result = await createDigestReader({ root, now: () => 42 }).read()
+    const result = await createDigestReader({ now: () => 42 }).read(root)
     expect(result).toEqual({
       digests: [
         {
@@ -80,19 +80,19 @@ describe('digest reader', () => {
   it('falls back to the mtime when updated is absent', async () => {
     const path = await digest('one.md', ['title: T'])
     await utimes(path, 1_700_000_000, 1_700_000_000)
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(first(result.digests).updatedAt).toBe((await stat(path)).mtimeMs)
   })
 
   it('falls back to the mtime when updated is not a real date', async () => {
     const path = await digest('one.md', ['updated: 2026-02-31'])
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(first(result.digests).updatedAt).toBe((await stat(path)).mtimeMs)
   })
 
   it('falls back to the mtime when updated has another format', async () => {
     const path = await digest('one.md', ['updated: 21/12/2026'])
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(first(result.digests).updatedAt).toBe((await stat(path)).mtimeMs)
   })
 
@@ -171,7 +171,7 @@ describe('digest reader', () => {
 
   it('tolerates a BOM and CRLF line endings', async () => {
     await writeFile(join(root, 'crlf.md'), '﻿---\r\ntitle: Windows\r\nbranch: b\r\n---\r\nbody')
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(result.warnings).toEqual([])
     expect(first(result.digests)).toMatchObject({ title: 'Windows', branch: 'b' })
   })
@@ -180,7 +180,7 @@ describe('digest reader', () => {
     const a = await digest('a.md', ['title: A'])
     const b = await digest('project/b.md', ['title: B'])
     await digest('project/deep/c.md', ['title: C'])
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(result.digests.map((d) => d.path).sort()).toEqual([a, b].sort())
   })
 
@@ -193,7 +193,7 @@ describe('digest reader', () => {
     await digest('.git/x.md', ['title: no'])
     await writeFile(join(root, 'notes.txt'), '---\ntitle: no\n---\n')
     const kept = await digest('keep.md', ['title: yes'])
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(result.digests.map((d) => d.path)).toEqual([kept])
     expect(result.warnings).toEqual([])
   })
@@ -205,7 +205,7 @@ describe('digest reader', () => {
     await symlink(real, join(root, 'link.md'))
     await symlink(join(root, 'target'), join(root, 'linked-folder'))
     await symlink(join(root, 'nowhere.md'), join(root, 'dangling.md'))
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(result.digests.map((d) => d.title).sort()).toEqual(['Inner', 'Real'])
     expect(result.digests.map((d) => d.path)).not.toContain(join(root, 'link.md'))
     expect(result.digests.map((d) => d.path)).not.toContain(join(root, 'linked-folder', 'inner.md'))
@@ -215,7 +215,7 @@ describe('digest reader', () => {
   it.skipIf(process.getuid?.() === 0)('warns unreadable-file for a file without permissions', async () => {
     const path = await digest('locked.md', ['title: Locked'])
     await chmod(path, 0o000)
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(result.digests).toEqual([])
     expect(result.warnings).toEqual(['unreadable-file'])
   })
@@ -224,44 +224,44 @@ describe('digest reader', () => {
     await digest('ok.md', ['title: Ok'])
     await digest('locked/x.md', ['title: X'])
     await chmod(join(root, 'locked'), 0o000)
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(result.digests.map((d) => d.title)).toEqual(['Ok'])
     expect(result.warnings).toEqual(['unreadable-folder'])
   })
 
   it('leaves out a file without front matter and warns', async () => {
     await writeFile(join(root, 'plain.md'), '# Just a note\n')
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(result.digests).toEqual([])
     expect(result.warnings).toEqual(['no-front-matter'])
   })
 
   it('leaves out a file whose front matter is not closed and warns', async () => {
     await writeFile(join(root, 'open.md'), '---\ntitle: never closed\n')
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(result.digests).toEqual([])
     expect(result.warnings).toEqual(['no-front-matter'])
   })
 
   it('does not accept a first line other than ---', async () => {
     await writeFile(join(root, 'late.md'), '\n---\ntitle: x\n---\n')
-    expect((await createDigestReader({ root }).read()).warnings).toEqual(['no-front-matter'])
+    expect((await createDigestReader().read(root)).warnings).toEqual(['no-front-matter'])
   })
 
   it('returns folderFound false for a missing root', async () => {
-    const result = await createDigestReader({ root: join(root, 'missing'), now: () => 7 }).read()
+    const result = await createDigestReader({ now: () => 7 }).read(join(root, 'missing'))
     expect(result).toEqual({ digests: [], readAt: 7, folderFound: false, warnings: [] })
   })
 
   it('reads the front matter of a file whose body is larger than 8 KiB', async () => {
     await digest('big.md', ['title: Big', 'branch: main'], 'x'.repeat(64 * 1024))
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(first(result.digests)).toMatchObject({ title: 'Big', branch: 'main' })
   })
 
   it('treats a closing --- past the first 8 KiB as no front matter', async () => {
     await digest('long.md', ['title: Long', `summary: ${'y'.repeat(9 * 1024)}`])
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(result.digests).toEqual([])
     expect(result.warnings).toEqual(['no-front-matter'])
   })
@@ -271,7 +271,7 @@ describe('digest reader', () => {
     await digest('a.md', ['title: A', 'updated: 2026-01-01'])
     await digest('c.md', ['title: C', 'updated: 2026-06-01'])
     await digest('d.md', ['title: D', 'updated: 2025-01-01'])
-    const result = await createDigestReader({ root }).read()
+    const result = await createDigestReader().read(root)
     expect(result.digests.map((d) => d.title)).toEqual(['C', 'A', 'B', 'D'])
   })
 
@@ -282,42 +282,57 @@ describe('digest reader', () => {
   describe('cache', () => {
     it('sees new content after the file changes', async () => {
       const path = await digest('one.md', ['title: Before'])
-      const reader = createDigestReader({ root })
-      expect(first((await reader.read()).digests).title).toBe('Before')
+      const reader = createDigestReader()
+      expect(first((await reader.read(root)).digests).title).toBe('Before')
       await writeFile(path, '---\ntitle: After the change\n---\n')
       await utimes(path, 1_800_000_000, 1_800_000_000)
-      expect(first((await reader.read()).digests).title).toBe('After the change')
+      expect(first((await reader.read(root)).digests).title).toBe('After the change')
     })
 
     it('sees a file that stops being a digest', async () => {
       const path = await digest('one.md', ['title: Was a digest'])
-      const reader = createDigestReader({ root })
-      await reader.read()
+      const reader = createDigestReader()
+      await reader.read(root)
       await writeFile(path, 'no front matter any more, and a different size')
-      const result = await reader.read()
+      const result = await reader.read(root)
       expect(result.digests).toEqual([])
       expect(result.warnings).toEqual(['no-front-matter'])
     })
 
     it('drops a deleted file and picks up a new one', async () => {
       const path = await digest('one.md', ['title: One'])
-      const reader = createDigestReader({ root })
-      expect((await reader.read()).digests).toHaveLength(1)
+      const reader = createDigestReader()
+      expect((await reader.read(root)).digests).toHaveLength(1)
       await rm(path)
       await digest('two.md', ['title: Two'])
-      expect((await reader.read()).digests.map((d) => d.title)).toEqual(['Two'])
+      expect((await reader.read(root)).digests.map((d) => d.title)).toEqual(['Two'])
+    })
+
+    it('returns only the digests of the root it is given, also after a read of another root', async () => {
+      // Same name, size and mtime in both folders: only the path tells the two files apart.
+      const a = await digest('first/one.md', ['title: A'])
+      const b = await digest('second/one.md', ['title: B'])
+      await utimes(a, 1_700_000_000, 1_700_000_000)
+      await utimes(b, 1_700_000_000, 1_700_000_000)
+      const reader = createDigestReader()
+      const titles = async (folder: string): Promise<string[]> =>
+        (await reader.read(join(root, folder))).digests.map((d) => d.title)
+      expect(await titles('first')).toEqual(['A'])
+      expect(await titles('second')).toEqual(['B'])
+      expect(await titles('missing')).toEqual([])
+      expect(await titles('first')).toEqual(['A'])
     })
 
     it('does not see a change that keeps the same mtime and size (documents the cache key)', async () => {
       const path = await digest('one.md', ['title: Same'])
-      const reader = createDigestReader({ root })
+      const reader = createDigestReader()
       await utimes(path, 1_700_000_000, 1_700_000_000)
-      await reader.read()
+      await reader.read(root)
       // Same size, same mtime restored: the cache key is unchanged, so the old parse is served.
       await writeFile(path, '---\ntitle: Samf\n---\n')
       await utimes(path, 1_700_000_000, 1_700_000_000)
       expect((await stat(path)).size).toBe(Buffer.byteLength('---\ntitle: Same\n---\n'))
-      expect(first((await reader.read()).digests).title).toBe('Same')
+      expect(first((await reader.read(root)).digests).title).toBe('Same')
     })
   })
 })

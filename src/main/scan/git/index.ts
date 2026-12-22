@@ -1,6 +1,6 @@
 export { createGit, findTool, ALLOWED_SUBCOMMANDS, ALLOWED_VERBS, TOOL_FOLDERS, GitNotAllowedError } from './runner'
 export type { Git, GitReader, GitResult, CreateGitOptions, ReadOptions } from './runner'
-export { discoverProjects } from './discover'
-export type { DiscoverOptions } from './discover'
+export { discoverPerimeter, discoverProjects } from './discover'
+export type { DiscoverOptions, PerimeterDiscovery } from './discover'
 export { countCommitsBetween, readProjectFacts } from './facts'
 export { readProjectGraph } from './graph'

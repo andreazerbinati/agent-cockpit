@@ -113,9 +113,9 @@ describe('launch', () => {
     h.world.paths = ['/dev/a', '/dev/b']
     const listing = deferred()
     const discover = h.deps.git!.discover
-    h.deps.git!.discover = async (root, options) => {
+    h.deps.git!.discover = async (folders, options) => {
       await listing.promise
-      return discover(root, options)
+      return discover(folders, options)
     }
     const cockpit = createCockpit(h.deps)
     current = cockpit
@@ -400,6 +400,350 @@ describe('local read', () => {
     cockpit.onWindowFocus()
     await settle()
     expect(h.calls.discover).toBe(2)
+  })
+})
+
+describe('the perimeter', () => {
+  const paths = (cockpit: Cockpit) => cockpit.getSnapshot().projects.map((p) => p.path)
+  const folders = (cockpit: Cockpit) => cockpit.getSnapshot().perimeter.folders
+
+  it('is empty before the start, and the first snapshot already names the folders', async () => {
+    const { h, cockpit } = build()
+    h.world.settings = { ...h.world.settings, folders: ['/dev', '/work'], maxDepth: 3 }
+    h.world.savedProjects = [savedProject('/dev/a')]
+    expect(cockpit.getSnapshot().perimeter).toEqual({ folders: [], maxDepth: 5, fromSettings: false })
+    await cockpit.start()
+    expect(h.emitted[0]?.perimeter).toEqual({
+      folders: [
+        { path: '/dev', found: null, projectCount: 1 },
+        { path: '/work', found: null, projectCount: 0 }
+      ],
+      maxDepth: 3,
+      fromSettings: true
+    })
+    expect(h.emitted[0]?.digestsRead).toMatchObject({ readAt: null, root: '/dev/knowledge' })
+  })
+
+  it('says when the folders are the default ones', async () => {
+    const { h, cockpit } = build()
+    h.world.settings.foldersFromFile = false
+    await cockpit.start()
+    expect(last(h).perimeter.fromSettings).toBe(false)
+  })
+
+  it('is named without git too, and nothing is read', async () => {
+    const { h, cockpit } = build({ git: false })
+    await cockpit.start()
+    expect(last(h).perimeter.folders).toEqual([{ path: '/dev', found: null, projectCount: 0 }])
+    h.world.settings.folders = ['/work']
+    await vi.advanceTimersByTimeAsync(300)
+    await cockpit.applySettings()
+    expect(last(h).perimeter.folders).toEqual([{ path: '/work', found: null, projectCount: 0 }])
+    expect(h.calls.discover).toBe(0)
+    expect(h.calls.digestReads).toBe(0)
+  })
+
+  it('loads the settings at every read and gives folders, depth and skipped names to discover', async () => {
+    const { h, cockpit } = build()
+    await cockpit.start()
+    expect(h.calls.discoverArgs).toEqual([{ folders: ['/dev'], maxDepth: 5, exclude: ['archive', 'node_modules'] }])
+
+    h.world.settings = { ...h.world.settings, folders: ['/work', '/dev'], maxDepth: 2, exclude: ['old'] }
+    await cockpit.refreshLocal()
+    expect(h.calls.discoverArgs[1]).toEqual({ folders: ['/work', '/dev'], maxDepth: 2, exclude: ['old'] })
+    expect(folders(cockpit).map((f) => f.path)).toEqual(['/work', '/dev'])
+    expect(cockpit.getSnapshot().perimeter.maxDepth).toBe(2)
+
+    h.world.settings.maxDepth = 7
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(h.calls.discoverArgs[2]?.maxDepth).toBe(7)
+  })
+
+  it('says which folders were found, and null for one that no read has included', async () => {
+    const { h, cockpit } = build()
+    h.world.settings.folders = ['/dev', '/gone']
+    h.world.missingFolders.add('/gone')
+    await cockpit.start()
+    expect(folders(cockpit).map((f) => f.found)).toEqual([true, false])
+
+    h.world.settings.folders = ['/new', '/dev', '/gone']
+    const listing = deferred()
+    const discover = h.deps.git!.discover
+    h.deps.git!.discover = async (asked, options) => {
+      await listing.promise
+      return discover(asked, options)
+    }
+    const refresh = cockpit.refreshLocal()
+    await settle()
+    expect(folders(cockpit).map((f) => f.found)).toEqual([null, true, false])
+    listing.release()
+    await refresh
+    expect(folders(cockpit).map((f) => f.found)).toEqual([true, true, false])
+  })
+
+  it('counts a project in every scanned folder that contains it', async () => {
+    const { h, cockpit } = build()
+    h.world.settings.folders = ['/dev', '/dev/tools', '/dev/tool']
+    h.world.paths = ['/dev/a', '/dev/tools/b', '/dev/tools/c']
+    await cockpit.start()
+    expect(folders(cockpit).map((f) => f.projectCount)).toEqual([3, 2, 0])
+  })
+
+  it('drops the projects of a removed folder and forgets whether it was found', async () => {
+    const { h, cockpit } = build()
+    h.world.settings.folders = ['/dev', '/work']
+    h.world.paths = ['/dev/a', '/work/b']
+    await cockpit.start()
+    expect(paths(cockpit)).toEqual(['/dev/a', '/work/b'])
+
+    h.world.settings.folders = ['/dev']
+    await cockpit.refreshLocal()
+    expect(paths(cockpit)).toEqual(['/dev/a'])
+    expect(folders(cockpit)).toEqual([{ path: '/dev', found: true, projectCount: 1 }])
+
+    h.world.settings.folders = ['/dev', '/work']
+    h.deps.git!.discover = () => Promise.reject(new Error('cannot list'))
+    await cockpit.refreshLocal()
+    expect(folders(cockpit).map((f) => f.found)).toEqual([true, null])
+  })
+
+  it('discovers nothing and drops every project when there is no folder', async () => {
+    const { h, cockpit } = build()
+    h.world.paths = ['/dev/a']
+    await cockpit.start()
+    h.world.settings.folders = []
+    await cockpit.refreshLocal()
+    expect(paths(cockpit)).toEqual([])
+    expect(folders(cockpit)).toEqual([])
+    expect(h.calls.discover).toBe(1)
+    expect(cockpit.getSnapshot().reading).toBe(false)
+  })
+
+  it('keeps the projects when the folders cannot be listed', async () => {
+    const { h, cockpit } = build()
+    h.world.paths = ['/dev/a']
+    await cockpit.start()
+    h.deps.git!.discover = () => Promise.reject(new Error('cannot list'))
+    await cockpit.refreshLocal()
+    expect(paths(cockpit)).toEqual(['/dev/a'])
+    expect(folders(cockpit)[0]?.found).toBe(true)
+  })
+
+  it('saves nothing about the perimeter', async () => {
+    const { h, cockpit } = build()
+    h.world.settings.folders = ['/dev', '/scanned-only']
+    h.world.paths = ['/dev/a']
+    await cockpit.start()
+    await cockpit.stop()
+    expect(h.calls.snapshotSaves).toHaveLength(1)
+    expect(JSON.stringify(h.calls.snapshotSaves)).not.toContain('/scanned-only')
+  })
+})
+
+describe('applySettings', () => {
+  const paths = (cockpit: Cockpit) => cockpit.getSnapshot().projects.map((p) => p.path)
+
+  it('emits the new perimeter at once, then reads it', async () => {
+    const { h, cockpit } = build()
+    h.world.paths = ['/dev/a', '/work/b']
+    await cockpit.start()
+    await vi.advanceTimersByTimeAsync(1000)
+    const emits = h.emitted.length
+    const gate = deferred()
+    h.world.gates.set('/work/b', gate)
+
+    h.world.settings.folders = ['/dev', '/work']
+    const applied = cockpit.applySettings()
+    await settle()
+    expect(h.emitted[emits]?.perimeter.folders).toEqual([
+      { path: '/dev', found: true, projectCount: 1 },
+      { path: '/work', found: null, projectCount: 0 }
+    ])
+
+    gate.release()
+    await applied
+    expect(paths(cockpit)).toEqual(['/dev/a', '/work/b'])
+    expect(cockpit.getSnapshot().perimeter.folders[1]).toEqual({ path: '/work', found: true, projectCount: 1 })
+  })
+
+  it('reads again after a running read, once for several calls and with the last settings', async () => {
+    const { h, cockpit } = build()
+    h.world.paths = ['/dev/a', '/work/b', '/other/c']
+    await cockpit.start()
+    h.calls.discoverArgs.length = 0
+    const gate = deferred()
+    h.world.gates.set('/dev/a', gate)
+    const running = cockpit.refreshLocal()
+    await settle()
+    expect(h.calls.discoverArgs).toHaveLength(1)
+
+    h.world.settings.folders = ['/work']
+    const first = cockpit.applySettings()
+    await settle()
+    h.world.settings.folders = ['/other']
+    const second = cockpit.applySettings()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(h.calls.discoverArgs).toHaveLength(1)
+    expect(last(h).perimeter.folders.map((f) => f.path)).toEqual(['/other'])
+
+    gate.release()
+    await Promise.all([running, first, second])
+    expect(h.calls.discoverArgs.map((args) => args.folders)).toEqual([['/dev'], ['/other']])
+    expect(paths(cockpit)).toEqual(['/other/c'])
+  })
+
+  it('reads again for a change made while the second read is running', async () => {
+    const { h, cockpit } = build()
+    h.world.paths = ['/dev/a', '/work/b', '/other/c']
+    const gateA = deferred()
+    const gateB = deferred()
+    h.world.gates.set('/dev/a', gateA)
+    h.world.gates.set('/work/b', gateB)
+    const started = cockpit.start()
+    await settle()
+    h.world.settings.folders = ['/work']
+    const first = cockpit.applySettings()
+    await settle()
+    gateA.release()
+    await settle()
+    expect(h.calls.discoverArgs.map((args) => args.folders)).toEqual([['/dev'], ['/work']])
+
+    h.world.settings.folders = ['/other']
+    const second = cockpit.applySettings()
+    await settle()
+    gateB.release()
+    await Promise.all([started, first, second])
+    expect(h.calls.discoverArgs.map((args) => args.folders)).toEqual([['/dev'], ['/work'], ['/other']])
+    expect(paths(cockpit)).toEqual(['/other/c'])
+  })
+
+  it('keeps a project whose folder is removed and added back while the project is being read', async () => {
+    const { h, cockpit } = build()
+    h.world.settings.folders = ['/dev', '/work']
+    h.world.paths = ['/dev/a', '/work/b']
+    await cockpit.start()
+    const gate = deferred()
+    h.world.gates.set('/work/b', gate)
+    const refresh = cockpit.refreshLocal('/work/b')
+    await settle()
+
+    h.world.settings.folders = ['/dev']
+    await cockpit.applySettings()
+    expect(paths(cockpit)).toEqual(['/dev/a'])
+    h.world.settings.folders = ['/dev', '/work']
+    const applied = cockpit.applySettings()
+    await settle()
+    expect(h.calls.discover).toBe(3)
+
+    gate.release()
+    await Promise.all([refresh, applied])
+    expect(paths(cockpit)).toEqual(['/dev/a', '/work/b'])
+    expect(cockpit.getSnapshot().perimeter.folders[1]).toEqual({ path: '/work', found: true, projectCount: 1 })
+  })
+
+  it('does not remember what a running discovery says about a folder removed meanwhile', async () => {
+    const { h, cockpit } = build()
+    h.world.settings.folders = ['/dev', '/work']
+    const listings = [deferred(), deferred()]
+    const discover = h.deps.git!.discover
+    h.deps.git!.discover = async (asked, options) => {
+      const listing = listings[h.calls.discover]
+      const discovery = discover(asked, options)
+      await listing?.promise
+      return discovery
+    }
+    const started = cockpit.start()
+    await settle()
+    h.world.settings.folders = ['/dev']
+    const applied = cockpit.applySettings()
+    await settle()
+
+    // Added back before the first discovery ends: only the second one says whether it is there.
+    h.world.settings.folders = ['/dev', '/work']
+    listings[0]!.release()
+    await settle()
+    expect(h.calls.discover).toBe(2)
+    expect(cockpit.getSnapshot().perimeter.folders.map((f) => f.found)).toEqual([true, null])
+    listings[1]!.release()
+    await Promise.all([started, applied])
+    expect(cockpit.getSnapshot().perimeter.folders.map((f) => f.found)).toEqual([true, true])
+  })
+
+  it('ignores a load of older settings that finishes after a newer one', async () => {
+    const { h, cockpit } = build()
+    await cockpit.start()
+    const old = deferred()
+    const load = h.deps.settings.load
+    h.deps.settings.load = async () => {
+      const loaded = await load()
+      await old.promise
+      return loaded
+    }
+    const running = cockpit.refreshLocal()
+    await settle()
+    h.deps.settings.load = load
+    h.world.settings.folders = ['/work']
+    const applied = cockpit.applySettings()
+    await settle()
+    old.release()
+    await running
+    expect(cockpit.getSnapshot().perimeter.folders.map((f) => f.path)).toEqual(['/work'])
+    await applied
+    expect(h.calls.discoverArgs[h.calls.discoverArgs.length - 1]?.folders).toEqual(['/work'])
+  })
+
+  it('waits for the saved projects when it is called during the launch', async () => {
+    const { h, cockpit } = build()
+    h.world.savedProjects = [savedProject('/dev/a')]
+    h.world.paths = ['/dev/a', '/work/b']
+    const gate = deferred()
+    const load = h.deps.snapshotStore.load
+    h.deps.snapshotStore.load = async () => {
+      await gate.promise
+      return load()
+    }
+    const started = cockpit.start()
+    await settle()
+    h.world.settings.folders = ['/work']
+    const applied = cockpit.applySettings()
+    await settle()
+    expect(h.calls.discover).toBe(0)
+    gate.release()
+    await Promise.all([started, applied])
+    expect(h.emitted[0]?.fromDisk).toBe(true)
+    expect(paths(cockpit)).toEqual(['/work/b'])
+  })
+
+  it('does nothing before the start and after the stop', async () => {
+    const { h, cockpit } = build()
+    await cockpit.applySettings()
+    expect(h.calls.settingsLoads).toBe(0)
+    expect(h.emitted).toEqual([])
+
+    await cockpit.start()
+    await cockpit.stop()
+    const loads = h.calls.settingsLoads
+    const emits = h.emitted.length
+    await cockpit.applySettings()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(h.calls.settingsLoads).toBe(loads)
+    expect(h.emitted).toHaveLength(emits)
+    expect(h.calls.discover).toBe(1)
+  })
+
+  it('starts no second read when stopped while the first one is running', async () => {
+    const { h, cockpit } = build()
+    h.world.paths = ['/dev/a']
+    const gate = deferred()
+    h.world.gates.set('/dev/a', gate)
+    const started = cockpit.start()
+    await settle()
+    const applied = cockpit.applySettings()
+    await settle()
+    await cockpit.stop()
+    gate.release()
+    await Promise.all([started, applied])
+    expect(h.calls.discover).toBe(1)
   })
 })
 
@@ -802,7 +1146,7 @@ describe('digests', () => {
   it('has no digests and an unread folder before the first read, and mirrors the read afterwards', async () => {
     const { h, cockpit } = setup()
     expect(cockpit.getSnapshot().digests).toEqual([])
-    expect(cockpit.getSnapshot().digestsRead).toEqual({ readAt: null, root: '/dev/knowledge', folderFound: true, warnings: [] })
+    expect(cockpit.getSnapshot().digestsRead).toEqual({ readAt: null, root: '', folderFound: true, warnings: [] })
     h.world.digests = { digests: [], readAt: 777, folderFound: false, warnings: ['unreadable-file'] }
     await cockpit.start()
     await settle()
@@ -1231,6 +1575,100 @@ describe('digests', () => {
       expect(h.emitted).toHaveLength(emits)
       expect(h.calls.countCommits).toEqual([])
       expect(cockpit.getSnapshot().digests).toEqual([])
+    })
+
+    describe('when the knowledge folder changes', () => {
+      const holding = (path: string) => ({ digests: [makeDigest(path)], readAt: 5, folderFound: true, warnings: [] })
+      const shown = (cockpit: Cockpit) => cockpit.getSnapshot().digests.map((d) => d.path)
+
+      it('reads the new folder and drops the digests of the old one', async () => {
+        const { h, cockpit } = setup()
+        h.world.digestsByRoot.set('/dev/knowledge', holding('/dev/knowledge/a.md'))
+        h.world.digestsByRoot.set('/notes', holding('/notes/b.md'))
+        await cockpit.start()
+        await settle()
+        expect(shown(cockpit)).toEqual(['/dev/knowledge/a.md'])
+        expect(cockpit.getSnapshot().digestsRead.root).toBe('/dev/knowledge')
+
+        h.world.settings.knowledgeFolder = '/notes'
+        await cockpit.applySettings()
+        await settle()
+        expect(h.calls.digestRoots).toEqual(['/dev/knowledge', '/notes'])
+        expect(shown(cockpit)).toEqual(['/notes/b.md'])
+        expect(cockpit.getSnapshot().digestsRead.root).toBe('/notes')
+      })
+
+      it('emits the new folder also when both hold the same digests', async () => {
+        const { h, cockpit } = setup()
+        await cockpit.start()
+        await vi.advanceTimersByTimeAsync(1000)
+        // The new folder is read after the perimeter, so that no other change causes the emit.
+        const gate = deferred()
+        h.world.digestGates.set('/notes', gate)
+        h.world.settings.knowledgeFolder = '/notes'
+        await cockpit.applySettings()
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(last(h).digestsRead.root).toBe('/dev/knowledge')
+        const emits = h.emitted.length
+
+        gate.release()
+        await settle()
+        expect(h.emitted).toHaveLength(emits + 1)
+        expect(last(h).digestsRead.root).toBe('/notes')
+      })
+
+      it('reads the new folder after a running read of the old one, whose digests are not shown', async () => {
+        const { h, cockpit } = setup()
+        h.world.digestsByRoot.set('/dev/knowledge', holding('/dev/knowledge/a.md'))
+        h.world.digestsByRoot.set('/notes', holding('/notes/b.md'))
+        const oldGate = deferred()
+        const newGate = deferred()
+        h.world.digestGates.set('/dev/knowledge', oldGate)
+        h.world.digestGates.set('/notes', newGate)
+        await cockpit.start()
+        h.world.settings.knowledgeFolder = '/notes'
+        await cockpit.applySettings()
+        expect(h.calls.digestRoots).toEqual(['/dev/knowledge'])
+        expect(cockpit.getSnapshot().digestsRead).toMatchObject({ readAt: null, root: '/notes' })
+
+        // Past the emit throttle on both sides, so that an emit of the old digests would be seen.
+        await vi.advanceTimersByTimeAsync(1000)
+        oldGate.release()
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(h.calls.digestRoots).toEqual(['/dev/knowledge', '/notes'])
+        expect(shown(cockpit)).toEqual([])
+        expect(h.emitted.flatMap((s) => s.digests)).toEqual([])
+
+        newGate.release()
+        await settle()
+        expect(shown(cockpit)).toEqual(['/notes/b.md'])
+      })
+
+      it('does not wait for a running read of the perimeter', async () => {
+        const { h, cockpit } = setup()
+        await cockpit.start()
+        await settle()
+        const gate = deferred()
+        h.world.gates.set('/dev/app', gate)
+        const running = cockpit.refreshLocal()
+        await settle()
+        h.world.settings.knowledgeFolder = '/notes'
+        const applied = cockpit.applySettings()
+        await settle()
+        expect(cockpit.getSnapshot().digestsRead.root).toBe('/notes')
+        expect(h.calls.discover).toBe(2)
+        gate.release()
+        await Promise.all([running, applied])
+      })
+
+      it('takes effect at the next read of the perimeter when the file is edited by hand', async () => {
+        const { h, cockpit } = setup()
+        await cockpit.start()
+        h.world.settings.knowledgeFolder = '/notes'
+        await cockpit.refreshLocal()
+        await settle()
+        expect(cockpit.getSnapshot().digestsRead.root).toBe('/notes')
+      })
     })
 
     it('reads nothing without git', async () => {

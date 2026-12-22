@@ -1,18 +1,24 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import { useRef, useState } from 'react'
-import type { Project, Snapshot } from '@shared/model'
+import type { PerimeterFolder, Project, Snapshot } from '@shared/model'
 import { testSnapshot, P } from '../../test/fixtures'
 import { createFakeApi, type FakeApi } from '../../test/fakeApi'
 import { renderWithApi } from '../../test/render'
 import { Overview, type OverviewUi } from './Overview'
 
-function Harness({ onOpen = () => undefined }: { onOpen?: (id: string) => void }) {
+function Harness({
+  onOpen = () => undefined,
+  onOpenSettings = () => undefined
+}: {
+  onOpen?: (id: string) => void
+  onOpenSettings?: () => void
+}) {
   const [filter, setFilter] = useState('')
   const [quietOpen, setQuietOpen] = useState(false)
   const scrollTopRef = useRef(0)
   const ui: OverviewUi = { filter, setFilter, quietOpen, setQuietOpen, scrollTopRef }
-  return <Overview ui={ui} onOpenProject={onOpen} onOpenSkills={() => undefined} />
+  return <Overview ui={ui} onOpenProject={onOpen} onOpenSkills={() => undefined} onOpenSettings={onOpenSettings} />
 }
 
 function FocusHarness({ id }: { id: string }) {
@@ -20,12 +26,12 @@ function FocusHarness({ id }: { id: string }) {
   const [quietOpen, setQuietOpen] = useState(false)
   const scrollTopRef = useRef(0)
   const ui: OverviewUi = { filter, setFilter, quietOpen, setQuietOpen, scrollTopRef }
-  return <Overview ui={ui} onOpenProject={() => undefined} onOpenSkills={() => undefined} focusProjectId={id} />
+  return <Overview ui={ui} onOpenProject={() => undefined} onOpenSkills={() => undefined} onOpenSettings={() => undefined} focusProjectId={id} />
 }
 
-async function setup(snapshot: Snapshot = testSnapshot(), onOpen?: (id: string) => void): Promise<FakeApi> {
+async function setup(snapshot: Snapshot = testSnapshot(), onOpen?: (id: string) => void, onOpenSettings?: () => void): Promise<FakeApi> {
   const fake = createFakeApi(snapshot)
-  renderWithApi(<Harness onOpen={onOpen} />, fake)
+  renderWithApi(<Harness onOpen={onOpen} onOpenSettings={onOpenSettings} />, fake)
   await screen.findByRole('heading', { name: 'Agent Cockpit' })
   return fake
 }
@@ -287,6 +293,101 @@ describe('Overview', () => {
   it('says when no project was found', async () => {
     await setup({ ...testSnapshot(), projects: [], sessions: [], reading: false })
     expect(screen.getByText('No projects found')).toBeTruthy()
+  })
+
+  describe('without projects', () => {
+    const folder = (path: string, found: boolean | null = true): PerimeterFolder => ({ path, found, projectCount: 0 })
+    const without = (folders: PerimeterFolder[], reading = false): Snapshot => ({
+      ...testSnapshot(),
+      projects: [],
+      sessions: [],
+      digests: [],
+      reading,
+      perimeter: { folders, maxDepth: 3, fromSettings: true }
+    })
+
+    it('asks for a folder when none is scanned, even while reading', async () => {
+      const onOpenSettings = vi.fn()
+      const fake = await setup(without([], true), undefined, onOpenSettings)
+      expect(screen.getByText('No folder to scan')).toBeTruthy()
+      expect(screen.getByText('Choose the folders that hold your git repositories.')).toBeTruthy()
+      expect(screen.queryByText(/^Scanning/)).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Choose folders' }))
+      expect(fake.api.addScanFolders).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Open settings' }))
+      expect(onOpenSettings).toHaveBeenCalledTimes(1)
+    })
+
+    it('says why no folder could be chosen, until the next try', async () => {
+      const fake = await setup(without([]))
+      fake.api.addScanFolders.mockRejectedValueOnce(
+        new Error("Error invoking remote method 'cockpit:add-scan-folders': SettingsRejectedError: Not valid JSON")
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Choose folders' }))
+      expect((await screen.findByRole('alert')).textContent).toBe('Not valid JSON')
+      fireEvent.click(screen.getByRole('button', { name: 'Choose folders' }))
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('names every folder while they are read for the first time', async () => {
+      await setup(without([folder('/Users/alex/dev', null), folder('/Users/alex/work', null)], true))
+      expect(screen.getByText('Reading your projects').parentElement!.textContent).toContain(
+        'Looking for git repositories under ~/dev, ~/work'
+      )
+    })
+
+    it('names the folders without a repository and those that do not exist', async () => {
+      const onOpenSettings = vi.fn()
+      await setup(without([folder('/Users/alex/dev'), folder('/Volumes/disk', false)]), undefined, onOpenSettings)
+      const message = screen.getByText('No projects found').parentElement!
+      expect(message.textContent).toContain('There is no git repository under ~/dev, /Volumes/disk (down to 3 levels).')
+      expect(message.textContent).toContain('Not found: /Volumes/disk')
+      fireEvent.click(screen.getByRole('button', { name: 'Open settings' }))
+      expect(onOpenSettings).toHaveBeenCalledTimes(1)
+    })
+
+    it('has no "Not found" line when every folder exists', async () => {
+      await setup(without([folder('/Users/alex/dev')]))
+      expect(screen.queryByText(/^Not found/)).toBeNull()
+    })
+  })
+
+  describe('scanned folders in the top bar', () => {
+    const scanning = (folders: PerimeterFolder[]): Snapshot => {
+      const snapshot = testSnapshot()
+      return { ...snapshot, perimeter: { ...snapshot.perimeter, folders } }
+    }
+
+    it('names the one scanned folder', async () => {
+      await setup()
+      const item = screen.getByText(/^Scanning/)
+      expect(item.textContent).toBe('Scanning ~/dev')
+      expect(item.title).toBe('/Users/alex/dev')
+      expect(screen.queryByText(/scanned folders? not found/)).toBeNull()
+    })
+
+    it('counts several folders and warns about the missing ones', async () => {
+      await setup(
+        scanning([
+          { path: '/Users/alex/dev', found: true, projectCount: 6 },
+          { path: '/a', found: false, projectCount: 0 },
+          { path: '/b', found: null, projectCount: 0 }
+        ])
+      )
+      expect(screen.getByText('Scanning 3 folders').title).toBe('/Users/alex/dev\n/a\n/b')
+      expect(screen.getByText('1 scanned folder not found').title).toBe('/a')
+    })
+
+    it('uses the plural for several missing folders', async () => {
+      await setup(
+        scanning([
+          { path: '/a', found: false, projectCount: 0 },
+          { path: '/b', found: false, projectCount: 0 }
+        ])
+      )
+      expect(screen.getByText('2 scanned folders not found').title).toBe('/a\n/b')
+    })
   })
 
   describe('class columns', () => {

@@ -41,6 +41,18 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Agent Cockpit' })).toBeTruthy()
   })
 
+  it('opens the settings from the top bar and comes back', async () => {
+    const fake = createFakeApi(testSnapshot())
+    renderWithApi(<App />, fake)
+    const button = await screen.findByRole('button', { name: 'Settings' })
+    expect(button.title).toBe('The folders the cockpit scans')
+    fireEvent.click(button)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy()
+    expect(fake.api.getSettings).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Agent Cockpit' })).toBeTruthy()
+  })
+
   it('puts the keyboard focus back on the project button after returning', async () => {
     renderWithApi(<App />, createFakeApi(testSnapshot()))
     fireEvent.click(await screen.findByRole('button', { name: 'Open project bravo' }))

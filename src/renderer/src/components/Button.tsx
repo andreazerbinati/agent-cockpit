@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from 'react'
 
 type Variant = 'default' | 'primary' | 'ghost'
 
@@ -8,7 +8,7 @@ const VARIANT: Record<Variant, string> = {
   ghost: 'border-transparent bg-transparent text-muted hover:bg-hover hover:text-fg'
 }
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ComponentProps<'button'> {
   variant?: Variant
   icon?: ReactNode
 }

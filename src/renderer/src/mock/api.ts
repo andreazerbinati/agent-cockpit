@@ -1,9 +1,11 @@
 import { DISCUSSION_REJECTION_TEXT, discussionPrompt, resolveDiscussion } from '@shared/discussion'
 import type { CockpitApi, OpenTarget } from '@shared/ipc'
 import type { Millis, Project, ProjectGraph, Snapshot } from '@shared/model'
+import { isValidExcludeName, isValidScanDepth, MAX_SCAN_EXCLUDE, type SettingsView } from '@shared/settings'
 import type { SkillsRead } from '@shared/skills'
 import { createMockSnapshot } from './data'
 import { MOCK_ACTION_EVENT } from './events'
+import { HOME, isInside, makeSettings } from './factories'
 import { createMockGraph } from './graph'
 import { createMockSkills } from './skills'
 
@@ -19,6 +21,9 @@ export interface MockOptions {
   scenario?: MockScenario
 }
 
+/** Folders the mock "chooses" in place of the system dialog, in this order, then numbered ones. */
+const INVENTED_FOLDERS = [`${HOME}/work`, `${HOME}/oss`, `${HOME}/clients`]
+const INVENTED_KNOWLEDGE = `${HOME}/Documents/knowledge`
 
 function announce(message: string): void {
   console.info(`[cockpit mock] ${message}`)
@@ -39,7 +44,15 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
 
   const fresh = createMockSnapshot(clock())
   const finished: Snapshot =
-    options.scenario === 'empty' ? { ...fresh, projects: [], sessions: [], digests: [] } : fresh
+    options.scenario === 'empty'
+      ? {
+          ...fresh,
+          projects: [],
+          sessions: [],
+          digests: [],
+          perimeter: { ...fresh.perimeter, folders: [], fromSettings: true }
+        }
+      : fresh
 
   const loading: Snapshot = {
     ...finished,
@@ -52,6 +65,55 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
 
   let current: Snapshot =
     options.initialReadMs === null ? finished : options.scenario === 'empty' ? withoutProjects : loading
+
+  let settings = makeSettings(finished)
+  let firstReadRunning = options.initialReadMs !== null
+  /** The knowledge folder of the last read; it follows `settings` one step later. */
+  let knowledgeRead = settings.knowledgeFolder
+
+  /** `base` limited to the folders and the knowledge folder in effect. */
+  function applySettings(base: Snapshot): Snapshot {
+    const found = new Map(current.perimeter.folders.map((f) => [f.path, f.found]))
+    const projects = base.projects.filter((p) => settings.folders.some((folder) => isInside(p.path, folder)))
+    const ids = new Set(projects.map((p) => p.id))
+    const digests = knowledgeRead === finished.digestsRead.root ? finished.digests : []
+    return {
+      ...base,
+      projects,
+      sessions: base.sessions.map((s) =>
+        s.projectId === null || ids.has(s.projectId) ? s : { ...s, projectId: null, checkoutPath: null }
+      ),
+      digests: digests.map((d) =>
+        d.projectId === null || ids.has(d.projectId) ? d : { ...d, projectId: null, age: null }
+      ),
+      digestsRead: { ...base.digestsRead, root: knowledgeRead },
+      perimeter: {
+        folders: settings.folders.map((path) => ({
+          path,
+          found: found.get(path) ?? null,
+          projectCount: projects.filter((p) => isInside(p.path, path)).length
+        })),
+        maxDepth: settings.maxDepth,
+        fromSettings: settings.foldersFromFile
+      }
+    }
+  }
+
+  /** Saves a change, pushes it with what is not read yet, and pushes the finished read one step later. */
+  function changeSettings(change: Partial<SettingsView>): SettingsView {
+    settings = { ...settings, ...change }
+    push({ ...applySettings(current), reading: true })
+    setTimeout(() => {
+      knowledgeRead = settings.knowledgeFolder
+      const next = applySettings(current)
+      push({
+        ...next,
+        reading: firstReadRunning,
+        perimeter: { ...next.perimeter, folders: next.perimeter.folders.map((f) => ({ ...f, found: f.found ?? true })) }
+      })
+    }, step)
+    return settings
+  }
 
   function push(next: Snapshot): void {
     current = { ...next, generatedAt: clock() }
@@ -70,7 +132,8 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
   if (options.initialReadMs !== null) {
     // The first read ends, then the project that was still being read and the one being fetched settle.
     setTimeout(() => {
-      push({ ...finished, reading: false, fromDisk: false })
+      firstReadRunning = false
+      push({ ...applySettings(finished), reading: false, fromDisk: false })
       setTimeout(() => {
         const busy = current.projects.filter(
           (p) => p.local.state === 'reading' || p.network.state === 'refreshing'
@@ -196,6 +259,39 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
       } else {
         announce(`Would open a new Claude Code session in ${target.folder} about ${about}`)
       }
+    },
+    async getSettings() {
+      await sleep(0)
+      return settings
+    },
+    async addScanFolders() {
+      let folder = INVENTED_FOLDERS.find((f) => !settings.folders.includes(f))
+      for (let n = 2; folder === undefined; n++) {
+        const numbered = `${HOME}/work-${n}`
+        if (!settings.folders.includes(numbered)) folder = numbered
+      }
+      announce(`Would open the folder dialog; added ${folder}`)
+      return changeSettings({ folders: [...settings.folders, folder], foldersFromFile: true })
+    },
+    async removeScanFolder(path) {
+      if (!settings.folders.includes(path)) throw new Error('Not a scanned folder')
+      return changeSettings({ folders: settings.folders.filter((f) => f !== path), foldersFromFile: true })
+    },
+    async setScanOptions({ maxDepth, exclude }) {
+      if (!isValidScanDepth(maxDepth)) throw new Error('The depth is not valid')
+      if (exclude.length > MAX_SCAN_EXCLUDE || !exclude.every(isValidExcludeName)) {
+        throw new Error('The skipped names are not valid')
+      }
+      return changeSettings({ maxDepth, exclude: [...exclude] })
+    },
+    async chooseKnowledgeFolder() {
+      const initial = finished.digestsRead.root
+      const knowledgeFolder = settings.knowledgeFolder === initial ? INVENTED_KNOWLEDGE : initial
+      announce(`Would open the folder dialog; chose ${knowledgeFolder}`)
+      return changeSettings({ knowledgeFolder })
+    },
+    async showSettingsFile() {
+      announce(`Would show ${settings.file} in the Finder`)
     }
   }
 }
