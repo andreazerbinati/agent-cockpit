@@ -1,5 +1,6 @@
+import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { BranchFacts, MergeRequest, MergeRequestData, ProjectFacts } from '@shared/model'
 import { parseOrigin } from '../network'
 import { countCommitsBetween, isLongLivedName, parseWorktreeList, readProjectFacts, stripUserinfo, worktreeOrigin } from './facts'
@@ -381,6 +382,80 @@ describe('the default branch', () => {
     expect((await read('master', ['develop', 'master'])).defaultBranch).toBe('master')
     expect((await read('develop', ['develop', 'feat-x'])).defaultBranch).toBe('develop')
     expect((await read('none', ['feat-x'])).defaultBranch).toBeNull()
+  })
+})
+
+describe('the time of the newest reflog entry', () => {
+  const COMMITTED = '2020-01-01T00:00:00Z'
+  const CREATED = '2021-02-03T04:05:06Z'
+  const MOVED = '2022-03-04T05:06:07Z'
+  let root: string
+  let project: string
+  let git: Git
+
+  /** Runs `action` with the date git gives to the commits and to the reflog entries it writes. */
+  function at(date: string, action: () => void): void {
+    vi.stubEnv('GIT_COMMITTER_DATE', date)
+    try {
+      action()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  }
+
+  const reflogFile = (name: string): string => join(project, '.git', 'logs', 'refs', 'heads', name)
+
+  async function lastReflogAt(name: string): Promise<number | null> {
+    const facts = await readProjectFacts(git, project, null, NOW)
+    const found = facts.branches.find((b) => b.name === name)
+    if (!found) throw new Error(`no branch ${name}`)
+    // Only such a branch has its reflog read.
+    expect(found).toMatchObject({ mergedInto: 'origin/main', upstream: null, tipDate: Date.parse(COMMITTED) })
+    return found.lastReflogAt
+  }
+
+  beforeAll(async () => {
+    root = makeTempDir('cockpit-reflog-')
+    project = join(root, 'project')
+    initRepo(project)
+    at(COMMITTED, () => {
+      const sha = commit(project, 'a.txt', 'one\n', 'first')
+      gitSync(project, 'update-ref', 'refs/remotes/origin/main', sha)
+    })
+    git = createGit((await findTool('git')) as string)
+  })
+  afterAll(() => removeDir(root))
+
+  it('is now for a branch just created from an old commit', async () => {
+    gitSync(project, 'branch', 'just-created', 'main')
+    expect(Math.abs(((await lastReflogAt('just-created')) ?? 0) - Date.now())).toBeLessThan(120_000)
+  })
+
+  it('is the time of the entry, not of the commit it points to', async () => {
+    at(CREATED, () => gitSync(project, 'branch', 'feat/created', 'main'))
+    expect(await lastReflogAt('feat/created')).toBe(Date.parse(CREATED))
+  })
+
+  it('is the one of the last entry when the branch moved after its creation', async () => {
+    at(CREATED, () => gitSync(project, 'branch', 'moved', 'main'))
+    at(MOVED, () => {
+      const other = gitSync(project, 'commit-tree', '-m', 'other', 'main^{tree}')
+      gitSync(project, 'update-ref', 'refs/heads/moved', other)
+      gitSync(project, 'update-ref', 'refs/heads/moved', 'refs/heads/main')
+    })
+    expect(await lastReflogAt('moved')).toBe(Date.parse(MOVED))
+  })
+
+  it('is null when the branch has no reflog', async () => {
+    gitSync(project, 'branch', 'no-reflog', 'main')
+    rmSync(reflogFile('no-reflog'))
+    expect(await lastReflogAt('no-reflog')).toBeNull()
+  })
+
+  it('is null when the reflog cannot be read', async () => {
+    gitSync(project, 'branch', 'broken-reflog', 'main')
+    writeFileSync(reflogFile('broken-reflog'), 'not a reflog\n')
+    expect(await lastReflogAt('broken-reflog')).toBeNull()
   })
 })
 
