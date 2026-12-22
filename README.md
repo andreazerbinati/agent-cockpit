@@ -10,6 +10,8 @@ Agent Cockpit is a read-only macOS app. It shows every git repository under the 
 - `glab`, optional. It is used only by "Fetch & merge requests", to read the merge requests of the repositories whose remote host has `gitlab` in its name, and must be authenticated for that host.
 - `gh`, optional. It is used only by "Fetch & merge requests", to read the pull requests and the open issues of the repositories on github.com, and must be authenticated for github.com.
 
+`git`, `glab` and `gh` are looked for in the folders of the `PATH`, in their order, then in `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. An entry of the `PATH` that is not an absolute path, or that lies inside a `node_modules` folder, is ignored. The launcher (see Run) starts from a login shell, so a folder added to the `PATH` in `~/.zprofile` counts.
+
 ## Run
 
 ```sh

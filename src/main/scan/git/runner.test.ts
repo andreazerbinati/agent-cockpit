@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ALLOWED_SUBCOMMANDS,
   GitNotAllowedError,
@@ -368,10 +368,101 @@ describe('gitEnvironment', () => {
 })
 
 describe('findTool', () => {
-  it('looks only in the fixed folders', async () => {
+  let root: string
+
+  beforeEach(() => {
+    root = makeTempDir()
+  })
+  afterEach(() => removeDir(root))
+
+  /** A folder of `root` that holds a `git` with the given mode; returns the folder. */
+  function folderWithGit(name: string, mode = 0o755): string {
+    const folder = join(root, name)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'git'), '#!/bin/sh\n')
+    chmodSync(join(folder, 'git'), mode)
+    return folder
+  }
+
+  const find = (path: readonly string[], fallbackFolders: readonly string[] = []): Promise<string | null> =>
+    findTool('git', { env: { PATH: path.join(delimiter) }, fallbackFolders })
+
+  it('names the usual install folders', () => {
     expect(TOOL_FOLDERS).toEqual(['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'])
-    const found = await findTool('git')
-    if (found !== null) expect(TOOL_FOLDERS.some((f) => found === `${f}/git`)).toBe(true)
+  })
+
+  it('takes the first folder of the PATH that has the tool', async () => {
+    const first = folderWithGit('first')
+    const second = folderWithGit('second')
+    expect(await find([join(root, 'missing'), first, second])).toBe(join(first, 'git'))
+    expect(await find([second, first])).toBe(join(second, 'git'))
+  })
+
+  it('prefers the PATH to the fallback folders', async () => {
+    const onPath = folderWithGit('on-path')
+    const fallback = folderWithGit('fallback')
+    expect(await find([onPath], [fallback])).toBe(join(onPath, 'git'))
+  })
+
+  it('uses the fallback folders, in order, when the PATH lacks the tool or is not set', async () => {
+    const first = folderWithGit('first')
+    const second = folderWithGit('second')
+    expect(await find([join(root, 'missing')], [first, second])).toBe(join(first, 'git'))
+    expect(await findTool('git', { env: {}, fallbackFolders: [second, first] })).toBe(join(second, 'git'))
+  })
+
+  it('reads the PATH of the process by default', async () => {
+    const folder = folderWithGit('default')
+    vi.stubEnv('PATH', folder)
+    try {
+      expect(await findTool('git')).toBe(join(folder, 'git'))
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('ignores the PATH entries that are not absolute', async () => {
+    const folder = folderWithGit('cwd')
+    folderWithGit('cwd/bin')
+    folderWithGit('cwd/~/bin')
+    const previous = process.cwd()
+    // From here each of these entries would reach an executable `git` if it were followed.
+    process.chdir(folder)
+    try {
+      for (const entry of ['', '.', 'bin', './bin', '~/bin']) expect(await find([entry]), entry).toBeNull()
+    } finally {
+      process.chdir(previous)
+    }
+  })
+
+  it('ignores the PATH entries inside a node_modules folder', async () => {
+    const dependency = folderWithGit('project/node_modules/.bin')
+    const chosen = folderWithGit('chosen')
+    expect(await find([dependency, chosen])).toBe(join(chosen, 'git'))
+    expect(await find([dependency, join(root, 'project/node_modules')])).toBeNull()
+    const similar = folderWithGit('my_node_modules')
+    expect(await find([similar])).toBe(join(similar, 'git'))
+  })
+
+  it('skips a folder and a file that is not executable', async () => {
+    const asFolder = join(root, 'as-folder')
+    mkdirSync(join(asFolder, 'git'), { recursive: true })
+    const notExecutable = folderWithGit('not-executable', 0o644)
+    const good = folderWithGit('good')
+    expect(await find([asFolder, notExecutable, good])).toBe(join(good, 'git'))
+    expect(await find([asFolder], [notExecutable])).toBeNull()
+  })
+
+  it('follows a link to an executable file', async () => {
+    const target = folderWithGit('target')
+    const linked = join(root, 'linked')
+    mkdirSync(linked)
+    symlinkSync(join(target, 'git'), join(linked, 'git'))
+    expect(await find([linked])).toBe(join(linked, 'git'))
+  })
+
+  it('returns null when nothing is found', async () => {
+    expect(await find([join(root, 'missing')], [join(root, 'also-missing')])).toBeNull()
   })
 })
 

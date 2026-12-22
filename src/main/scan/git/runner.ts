@@ -1,12 +1,33 @@
 import { execFile } from 'node:child_process'
 import { access, constants, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { delimiter, isAbsolute, join, sep } from 'node:path'
 
-/** Folders searched for the `git`, `glab` and `gh` binaries, in order. Nothing else is consulted. */
+/** Folders searched after those of the `PATH`: an app started from the Finder may get a minimal one. */
 export const TOOL_FOLDERS: readonly string[] = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
 
-export async function findTool(name: 'git' | 'glab' | 'gh'): Promise<string | null> {
-  for (const folder of TOOL_FOLDERS) {
+export interface FindToolOptions {
+  /** Environment whose `PATH` is searched; defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv
+  /** Folders searched after the `PATH`; defaults to `TOOL_FOLDERS`. */
+  fallbackFolders?: readonly string[]
+}
+
+/**
+ * The folders of a `PATH` value that may supply a tool. The binary must be one the developer
+ * chose: a relative entry depends on the folder the app runs in, and `npm` puts the
+ * `node_modules/.bin` folders in front of the `PATH`, where any dependency can add a program.
+ */
+function pathFolders(path: string): string[] {
+  return path.split(delimiter).filter((folder) => isAbsolute(folder) && !folder.split(sep).includes('node_modules'))
+}
+
+/**
+ * The absolute path of the first executable file called `name` in the folders of the `PATH`, in
+ * their order, then in the fallback folders; null when there is none. Nothing is started.
+ */
+export async function findTool(name: 'git' | 'glab' | 'gh', options: FindToolOptions = {}): Promise<string | null> {
+  const { env = process.env, fallbackFolders = TOOL_FOLDERS } = options
+  for (const folder of [...pathFolders(env['PATH'] ?? ''), ...fallbackFolders]) {
     const candidate = join(folder, name)
     try {
       const info = await stat(candidate)
