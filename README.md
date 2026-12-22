@@ -7,8 +7,8 @@ Agent Cockpit is a read-only macOS app. It shows every git repository under the 
 - macOS.
 - Node 24.
 - `git`.
-- `glab`, optional. It is used only by "Fetch & merge requests", and must be authenticated for the GitLab host of your repositories.
-- `gh`, optional. It is used only by "Fetch & merge requests", to read the open issues of the repositories on github.com, and must be authenticated for github.com.
+- `glab`, optional. It is used only by "Fetch & merge requests", to read the merge requests of the repositories whose remote host has `gitlab` in its name, and must be authenticated for that host.
+- `gh`, optional. It is used only by "Fetch & merge requests", to read the pull requests and the open issues of the repositories on github.com, and must be authenticated for github.com.
 - Python, only for `npm run compare`, which also needs a script that is not in this repository (see Checks).
 
 ## Run
@@ -74,9 +74,11 @@ It reads:
 - the front matter of the Markdown files in the knowledge folder (the digests); the rest of each file is never read;
 - when the skill inspector is opened or refreshed, the skill folders of the three agents (see below).
 
-It runs `git fetch --prune`, reads merge requests through `glab` and reads open issues through `gh` only when "Fetch & merge requests" is pressed.
+It runs `git fetch --prune`, reads merge requests through `glab`, and reads pull requests and open issues through `gh`, only when "Fetch & merge requests" is pressed.
 
-The issues it reads are those of the repositories on github.com that the account `gh` is signed in to can push to. For each of them it asks GitHub for the repository, to learn that, and then for its open issues; it sends nothing else.
+The host of the `origin` remote of a project decides which of the two reads it: `glab` when the name of the host contains `gitlab`, `gh` when the host is exactly `github.com`. On any other host, such as that of a GitHub Enterprise, neither merge requests nor pull requests are read. Pull requests are read for every repository on github.com that `gh` can read, with or without the right to push to it. A pull request from a fork, or from a fork that was deleted, is left out: its branch name belongs to another repository. So the branch it comes from is shown without a pull request, and its class is that of a branch that has none; this also holds for every branch of a clone of your own fork.
+
+The issues it reads are those of the repositories on github.com that the account `gh` is signed in to can push to. For each of them it asks GitHub for the repository, to learn that, and then for its open issues; apart from the listing of pull requests, it sends nothing else.
 
 It never changes a working tree, branch, stash, session or skill. The only file it writes on request is its own `settings.json`, when a setting is changed on the settings page.
 
@@ -107,7 +109,7 @@ Not shown: the skills built into Claude Code itself, which are not files; the co
 - `src/shared`: the domain model and the IPC contract.
 - `src/main/scan/git`: discovery, local read, commit graph.
 - `src/main/scan/classify`: class rules, pure.
-- `src/main/scan/network`: merge requests through `glab`, saved per project, and open issues through `gh`.
+- `src/main/scan/network`: merge requests through `glab` and pull requests of github.com repositories through `gh`, saved per project, and open issues through `gh`.
 - `src/main/sessions`: session reader.
 - `src/main/digests`: digest reader.
 - `src/main/skills`: skill reader.

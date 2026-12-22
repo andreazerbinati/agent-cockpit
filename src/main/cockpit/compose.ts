@@ -1,6 +1,13 @@
 import { classifyProject } from '../scan/classify'
 import { countCommitsBetween, createGit, discoverPerimeter, readProjectFacts, readProjectGraph } from '../scan/git'
-import { createGh, createGlab, createMergeRequestStore, readIssues, readMergeRequests } from '../scan/network'
+import {
+  createGh,
+  createGlab,
+  createMergeRequestStore,
+  readIssues,
+  readMergeRequests,
+  readPullRequests
+} from '../scan/network'
 import { createDigestReader } from '../digests'
 import { createSessionReader } from '../sessions'
 import type { Snapshot } from '@shared/model'
@@ -57,6 +64,7 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
     const runner = createGh(options.ghPath)
     gh = {
       path: options.ghPath,
+      readPullRequests: (originUrl, now) => readPullRequests(runner, originUrl, now),
       readIssues: (originUrl, now) => readIssues(runner, originUrl, now)
     }
   }

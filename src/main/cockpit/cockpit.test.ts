@@ -998,8 +998,75 @@ describe('network refresh', () => {
     await cockpit.stop()
     expect(h.calls.fetchPrune).toEqual([])
     expect(h.calls.readMergeRequests).toEqual([])
+    expect(h.calls.readPullRequests).toEqual([])
     expect(h.calls.readIssues).toEqual([])
     expect(h.calls.mergeRequestSaves).toEqual([])
+  })
+})
+
+describe('pull requests', () => {
+  const ORIGIN = 'git@github.com:owner/a.git'
+
+  async function started(options: HarnessOptions, origin = ORIGIN): Promise<{ h: Harness; cockpit: Cockpit }> {
+    const built = build(options)
+    built.h.world.paths = ['/dev/a']
+    built.h.world.projects.set('/dev/a', makeProject('/dev/a', { origin }))
+    await built.cockpit.start()
+    return built
+  }
+  const network = (cockpit: Cockpit) => cockpit.getSnapshot().projects[0]!.network
+
+  it('reads those of a GitHub project with gh, not glab, and saves them as the merge requests', async () => {
+    const { h, cockpit } = await started({ gh: true, glab: true })
+    h.world.pullRequestResult = { data: makeMergeRequestData(7), error: null }
+
+    await cockpit.refreshNetwork('/dev/a')
+
+    expect(h.calls.readPullRequests).toEqual([ORIGIN])
+    expect(h.calls.readMergeRequests).toEqual([])
+    expect(h.calls.mergeRequestSaves).toEqual(['/dev/a'])
+    expect(network(cockpit)).toMatchObject({ state: 'idle', mergeRequestsError: null })
+  })
+
+  it('reads them without glab', async () => {
+    const { h, cockpit } = await started({ gh: true })
+    await cockpit.refreshNetwork('/dev/a')
+    expect(h.calls.readPullRequests).toEqual([ORIGIN])
+    expect(h.calls.mergeRequestSaves).toEqual(['/dev/a'])
+  })
+
+  it('reads them where no issue is read for lack of the push right', async () => {
+    const { h, cockpit } = await started({ gh: true })
+    h.world.issuesResult = { kind: 'skipped', reason: 'no-push' }
+    await cockpit.refreshNetwork('/dev/a')
+    expect(h.calls.mergeRequestSaves).toEqual(['/dev/a'])
+  })
+
+  it('reports a failing read with the merge requests and saves nothing', async () => {
+    const { h, cockpit } = await started({ gh: true })
+    h.world.pullRequestResult = { data: null, error: 'gh-failed: gh: Not Found (HTTP 404)' }
+    await cockpit.refreshNetwork('/dev/a')
+    expect(h.calls.mergeRequestSaves).toEqual([])
+    expect(network(cockpit)).toMatchObject({ mergeRequestsError: 'gh-failed: gh: Not Found (HTTP 404)', issuesError: null })
+  })
+
+  it('keeps what was saved without gh, and does not ask glab', async () => {
+    const { h, cockpit } = await started({ glab: true })
+    h.world.stored.set('/dev/a', makeMergeRequestData())
+    await cockpit.refreshNetwork('/dev/a')
+    expect(h.calls.fetchPrune).toEqual(['/dev/a'])
+    expect(h.calls.readMergeRequests).toEqual([])
+    expect(h.calls.mergeRequestSaves).toEqual([])
+    expect(h.world.stored.get('/dev/a')).toEqual(makeMergeRequestData())
+    expect(network(cockpit).mergeRequestsError).toBeNull()
+  })
+
+  it('reads none with gh for a project that is not on github.com', async () => {
+    const origin = 'git@gitlab.example.com:g/a.git'
+    const { h, cockpit } = await started({ gh: true, glab: true }, origin)
+    await cockpit.refreshNetwork('/dev/a')
+    expect(h.calls.readPullRequests).toEqual([])
+    expect(h.calls.readMergeRequests).toEqual([origin])
   })
 })
 
