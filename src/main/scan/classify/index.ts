@@ -15,9 +15,10 @@ export { REASON_CODES, type ReasonCode } from '@shared/reasons'
 export { DEFAULT_CLASSIFY_OPTIONS, type ClassifyOptions } from './options'
 
 /**
- * Gives every branch, extra worktree and stash of a project its class, with the rules and the
- * order of `tidy.py` (`~/.claude/skills/tidy-up/scripts/tidy.py`, lines 327-458). Pure: the same
- * facts, time and options always give the same result.
+ * Gives every branch, extra worktree and stash of a project its class. Branches follow
+ * `classifyBranch`, then `adjustForMainCheckout`; worktrees follow `classifyWorktree`, then a
+ * branch whose worktree stays is adjusted; every stash needs a look. Pure: the same facts, time
+ * and options always give the same result.
  */
 export function classifyProject(
   facts: ProjectFacts,
@@ -31,7 +32,7 @@ export function classifyProject(
   const hasMergeRequestData = facts.mergeRequestData !== null
   const mainBranch = facts.mainCheckout.branch
 
-  // Branches first, like the script: the worktree loop reads and may change their verdicts.
+  // Branches first: the worktree loop reads their verdicts and may change them.
   const branches: Branch[] = facts.branches.map((branch) => {
     const mergeRequests = groupMergeRequests(branch.mergeRequests)
     let result = classifyBranch({ branch, mergeRequests, hasMergeRequestData, now, options: resolved })
@@ -49,7 +50,7 @@ export function classifyProject(
   const worktrees: Worktree[] = facts.worktrees.map((worktree) => {
     const branch = worktree.branch === null ? undefined : branchByName.get(worktree.branch)
     const result = classifyWorktree({ worktree, branchVerdict: branch?.verdict, now, options: resolved })
-    // The script leaves the branch alone when the worktree is missing.
+    // A worktree whose folder is gone holds no work, so the class of its branch stays.
     if (branch && !worktree.missing && branch.verdict.class === 'safe' && result.class !== 'safe') {
       branch.verdict = adjustForWorktreeThatStays(branch.verdict)
     }

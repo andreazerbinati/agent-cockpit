@@ -17,7 +17,7 @@ describe('stashes', () => {
 })
 
 describe('classifyProject', () => {
-  it('has the script defaults', () => {
+  it('has the default thresholds', () => {
     expect(DEFAULT_CLASSIFY_OPTIONS).toEqual({ staleDays: 60, recentDays: 3 })
   })
 

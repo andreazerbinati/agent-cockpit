@@ -31,7 +31,7 @@ describe('discoverProjects', () => {
   })
   afterAll(() => removeDir(root))
 
-  it('finds main repositories, sorted, with the defaults of tidy.py', async () => {
+  it('finds main repositories, sorted, with the default depth and skipped names', async () => {
     const found = await discoverProjects(root)
     expect(found).toEqual(
       [

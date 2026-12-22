@@ -11,12 +11,12 @@ export const DEFAULT_CLASSIFY_OPTIONS: ClassifyOptions = { staleDays: 60, recent
 
 export const DAY_MS = 86_400_000
 
-/** Whole days since `timestamp`, truncated like tidy.py's `age_days`; 0 when the timestamp is 0. */
+/** Whole days since `timestamp`, truncated; 0 when the timestamp is 0, which stands for unknown. */
 export function ageDays(timestamp: Millis, now: Millis): number {
   return timestamp ? Math.trunc((now - timestamp) / DAY_MS) : 0
 }
 
-/** True when `timestamp` is less than `days` days before `now` (tidy.py: `NOW - ts < days * 86400`). */
+/** True when `timestamp` is less than `days` days before `now`, to the millisecond. */
 export function isWithinDays(timestamp: Millis, now: Millis, days: number): boolean {
   return now - timestamp < days * DAY_MS
 }
