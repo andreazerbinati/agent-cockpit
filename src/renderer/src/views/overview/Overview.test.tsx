@@ -75,6 +75,18 @@ describe('Overview', () => {
     expect(screen.getByText('Nothing is waiting for you')).toBeTruthy()
   })
 
+  it('does not say that nothing waits when the sessions were not all read', async () => {
+    await setup({
+      ...testSnapshot(),
+      sessions: [],
+      sessionsRead: { readAt: 0, storeFound: true, warnings: ['unknown-record-shape'] }
+    })
+    expect(screen.getByText('No session found waiting for you').title).toBe(
+      '1 session record skipped, so a session may be missing.'
+    )
+    expect(screen.queryByText('Nothing is waiting for you')).toBeNull()
+  })
+
   it('shows the sessions of a row as chips with their state', async () => {
     await setup()
     const alpha = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
@@ -279,10 +291,52 @@ describe('Overview', () => {
     expect(screen.getByText('Claude session store not found')).toBeTruthy()
   })
 
-  it('warns about session store warnings', async () => {
+  it('says what a missing session store leaves out', async () => {
+    await setup({ ...testSnapshot(), sessionsRead: { readAt: 0, storeFound: false, warnings: [] } })
+    expect(screen.getByText('Claude session store not found').getAttribute('title')).toContain(
+      'only sessions with a running process are shown'
+    )
+  })
+
+  it('counts the skipped session records and says why, one line per kind', async () => {
+    const warnings = ['unknown-record-shape', 'unreadable-record', 'unknown-record-shape', 'new-code']
+    await setup({ ...testSnapshot(), sessionsRead: { readAt: 0, storeFound: true, warnings } })
+    const lines = screen.getByText('4 session records skipped').getAttribute('title')?.split('\n')
+    expect(lines).toEqual([
+      '2 records in a format the cockpit does not know, which can happen after an update of the Claude app or of Claude Code',
+      '1 record could not be read',
+      '1 record: new-code'
+    ])
+  })
+
+  it('counts skipped records also when the store is missing', async () => {
+    await setup({
+      ...testSnapshot(),
+      sessionsRead: { readAt: 0, storeFound: false, warnings: ['unreadable-record'] }
+    })
+    expect(screen.getByText('Claude session store not found')).toBeTruthy()
+    expect(screen.getByText('1 session record skipped')).toBeTruthy()
+  })
+
+  it('does not say that nothing is open when the sessions were not all read', async () => {
     const snapshot = testSnapshot()
-    await setup({ ...snapshot, sessionsRead: { readAt: 0, storeFound: true, warnings: ['unknown-record-shape'] } })
-    expect(screen.getByText('Session store read with 1 warning')).toBeTruthy()
+    const projects = snapshot.projects.filter((p) => p.id === P.echo)
+    await setup({
+      ...snapshot,
+      projects,
+      sessions: [],
+      sessionsRead: { readAt: 0, storeFound: false, warnings: [] }
+    })
+    expect(screen.getByText(/no open session was found\. The Claude session store was not found/)).toBeTruthy()
+    expect(screen.getByText('no open session found and nothing unmerged')).toBeTruthy()
+    expect(screen.queryByText(/nothing is open/)).toBeNull()
+  })
+
+  it('says that nothing is open after a complete read', async () => {
+    const snapshot = testSnapshot()
+    await setup({ ...snapshot, projects: snapshot.projects.filter((p) => p.id === P.echo), sessions: [] })
+    expect(screen.getByText('No active project: nothing is open, in flight or unmerged.')).toBeTruthy()
+    expect(screen.getByText('nothing open and nothing unmerged')).toBeTruthy()
   })
 
   it('shows the first-read state when there is no project yet', async () => {

@@ -5,6 +5,7 @@ import { useNow } from '../../state/useNow'
 import { buildOverview, type ProjectRow } from '../../state/selectors'
 import { formatAgo, plural, tildify } from '../../lib/format'
 import { rejectionText } from '../../lib/rejection'
+import { incompleteSessionsReason } from '../../lib/session-notices'
 import { CLASS_LABEL } from '@shared/reasons'
 import { ClassGlyph } from '../../components/ClassBadge'
 import { Button } from '../../components/Button'
@@ -286,6 +287,8 @@ export function Overview({ ui, onOpenProject, onOpenSkills, onOpenSettings, focu
     overview.filtered &&
     overview.active.length + overview.quiet.length + overview.outside.length + overview.outsideDigests.length === 0
 
+  const incompleteSessions = incompleteSessionsReason(snapshot.sessionsRead)
+
   return (
     <div className="flex h-full flex-col">
       <TopBar
@@ -324,7 +327,11 @@ export function Overview({ ui, onOpenProject, onOpenSkills, onOpenSettings, focu
               </section>
             )}
             {overview.active.length === 0 && !overview.filtered && (
-              <p className="px-4 py-6 text-muted">No active project: nothing is open, in flight or unmerged.</p>
+              <p className="px-4 py-6 text-muted">
+                {incompleteSessions === null
+                  ? 'No active project: nothing is open, in flight or unmerged.'
+                  : `No active project: nothing is in flight or unmerged, and no open session was found. ${incompleteSessions}`}
+              </p>
             )}
 
             {overview.quiet.length > 0 && (
@@ -342,7 +349,11 @@ export function Overview({ ui, onOpenProject, onOpenSkills, onOpenSettings, focu
                       className={`text-muted ${ui.quietOpen || overview.filtered ? 'rotate-90' : ''}`}
                     />
                     <span className={SECTION_TITLE}>{plural(overview.quiet.length, 'quiet project')}</span>
-                    <span className="text-sm font-normal text-muted">nothing open and nothing unmerged</span>
+                    <span className="text-sm font-normal text-muted">
+                      {incompleteSessions === null
+                        ? 'nothing open and nothing unmerged'
+                        : 'no open session found and nothing unmerged'}
+                    </span>
                   </button>
                 </h2>
                 {(ui.quietOpen || overview.filtered) && (

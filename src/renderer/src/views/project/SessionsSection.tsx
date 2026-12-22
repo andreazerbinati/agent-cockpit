@@ -1,7 +1,8 @@
 import type { Project, SessionView } from '@shared/model'
-import { useCockpit, fireAndForget } from '../../state/cockpit'
+import { useCockpit, useSnapshot, fireAndForget } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
 import { formatAgo, formatDateTime, relativeTo } from '../../lib/format'
+import { incompleteSessionsReason } from '../../lib/session-notices'
 import { Button, LinkButton } from '../../components/Button'
 import { Section } from '../../components/Section'
 import { SessionMark, SESSION_DETAIL_LABEL, SESSION_STATE_LABEL } from '../../components/SessionMark'
@@ -16,10 +17,16 @@ function checkoutLabel(session: SessionView, project: Project): string {
 export function SessionsSection({ project, sessions }: { project: Project; sessions: SessionView[] }) {
   const api = useCockpit()
   const now = useNow()
+  const snapshot = useSnapshot()
+  const incomplete = snapshot ? incompleteSessionsReason(snapshot.sessionsRead) : null
   return (
     <Section title="Open sessions" count={sessions.length}>
       {sessions.length === 0 ? (
-        <p className="m-0 text-muted">No open session in this project.</p>
+        <p className="m-0 text-muted">
+          {incomplete === null
+            ? 'No open session in this project.'
+            : `No open session found in this project. ${incomplete}`}
+        </p>
       ) : (
         <table className={TABLE}>
           <thead>
