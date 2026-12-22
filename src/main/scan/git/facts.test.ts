@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BranchFacts, MergeRequest, MergeRequestData, ProjectFacts } from '@shared/model'
 import { parseOrigin } from '../network'
@@ -331,6 +332,37 @@ describe('long-lived branches that hold a branch', () => {
   })
 })
 
+describe('the default branch', () => {
+  let root: string
+  beforeAll(() => {
+    root = makeTempDir()
+  })
+  afterAll(() => removeDir(root))
+
+  /** The facts of a repository whose `origin` has these branches, and an `origin/HEAD` when one is given. */
+  async function read(name: string, remoteBranches: string[], head?: string): Promise<ProjectFacts> {
+    const repo = join(root, name)
+    initRepo(repo)
+    const sha = commit(repo, 'a.txt', 'one\n', 'first')
+    for (const branch of remoteBranches) gitSync(repo, 'update-ref', `refs/remotes/origin/${branch}`, sha)
+    if (head) gitSync(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${head}`)
+    return readProjectFacts(createGit((await findTool('git')) as string), repo, null, NOW)
+  }
+
+  it('is the one origin/HEAD names, which makes it long-lived whatever its name', async () => {
+    const facts = await read('head', ['main', 'trunk', 'feat-x'], 'trunk')
+    expect(facts.defaultBranch).toBe('trunk')
+    expect(facts.longLivedBranches).toEqual(['origin/main', 'origin/trunk'])
+  })
+
+  it('is the first of main, master and develop on the remote when origin/HEAD is not set', async () => {
+    expect((await read('main', ['develop', 'main', 'master'])).defaultBranch).toBe('main')
+    expect((await read('master', ['develop', 'master'])).defaultBranch).toBe('master')
+    expect((await read('develop', ['develop', 'feat-x'])).defaultBranch).toBe('develop')
+    expect((await read('none', ['feat-x'])).defaultBranch).toBeNull()
+  })
+})
+
 describe('credentials in the origin URL', () => {
   const stripped: [string, string][] = [
     ['https://user:secret@gitlab.example.com/g/p.git', 'https://gitlab.example.com/g/p.git'],
@@ -386,7 +418,7 @@ describe('credentials in the origin URL', () => {
 })
 
 describe('pure helpers', () => {
-  it('classifies worktree origins as tidy.py does', () => {
+  it('classifies worktree origins by their path', () => {
     expect(worktreeOrigin('/Users/x/proj/.claude/worktrees/quick-owl-0a1b2c')).toBe('claude-app')
     expect(worktreeOrigin('/Users/x/proj/.claude/worktrees/my-feature')).toBe('claude')
     expect(worktreeOrigin('/Users/x/.cursor/worktrees/p/abc')).toBe('cursor')

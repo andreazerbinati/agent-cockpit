@@ -42,6 +42,29 @@ describe('branch rule 3: open merge request', () => {
 })
 
 describe('branch rule 4: tip in a long-lived branch and a merged MR exists', () => {
+  it('comes after an open MR', () => {
+    const b = run({ mergedInto: 'origin/main', mergeRequests: [mergeRequest({ iid: 2 }), merged({ iid: 1 })] })
+    expect(b.verdict.reason).toBe('mr-open')
+  })
+
+  it('wins over a merged MR that covers the tip', () => {
+    const b = run({ mergedInto: 'origin/main', mergeRequests: [merged({ tipCovered: true })] })
+    expect(b.verdict.reason).toBe('mr-merged-tip-in-long-lived')
+  })
+
+  it.each([
+    ['a recent reflog', 1],
+    ['no commits of its own', 10]
+  ])('wins over %s, without an upstream', (_, days) => {
+    const b = run({
+      mergedInto: 'origin/main',
+      upstream: null,
+      lastReflogAt: daysAgo(days),
+      mergeRequests: [merged({ iid: 7 })]
+    })
+    expect(b.verdict.reason).toBe('mr-merged-tip-in-long-lived')
+  })
+
   it('is safe', () => {
     const b = run({ mergedInto: 'origin/main', mergeRequests: [merged({ iid: 7 })] })
     expect(b.verdict).toEqual({
@@ -66,6 +89,11 @@ describe('branch rule 5: tip in a long-lived branch, no merged MR, has an upstre
     expect(b.verdict).toEqual({ class: 'safe', reason: 'merged-into-long-lived', data: { target: 'origin/main' } })
   })
 
+  it('wins over a recent reflog', () => {
+    const b = run({ mergedInto: 'origin/main', lastReflogAt: daysAgo(1) })
+    expect(b.verdict.reason).toBe('merged-into-long-lived')
+  })
+
   it('also holds when the upstream was deleted on the remote', () => {
     const b = run({ mergedInto: 'origin/main', upstream: 'origin/feat-x', upstreamGone: true })
     expect(b.verdict.reason).toBe('merged-into-long-lived')
@@ -76,6 +104,11 @@ describe('branch rule 6: tip in a long-lived branch, no upstream, reflog younger
   it('is keep (new branch)', () => {
     const b = run({ mergedInto: 'origin/main', upstream: null, lastReflogAt: daysAgo(1) })
     expect(b.verdict).toEqual({ class: 'keep', reason: 'new-branch' })
+  })
+
+  it('is keep just under the recent-days age', () => {
+    const b = run({ mergedInto: 'origin/main', upstream: null, lastReflogAt: daysAgo(3) + 1 })
+    expect(b.verdict.reason).toBe('new-branch')
   })
 
   it('honors the recentDays option', () => {
@@ -184,6 +217,11 @@ describe('branch rule 10: upstream gone', () => {
     expect(b.verdict.data).toEqual({ commits: 1, noMr: 1 })
   })
 
+  it('wins over a missing upstream', () => {
+    const b = run({ upstreamGone: true, upstream: null, localOnlyCommits: 2 })
+    expect(b.verdict.reason).toBe('upstream-gone')
+  })
+
   it('mentions a closed MR instead', () => {
     const b = run(
       { upstreamGone: true, localOnlyCommits: 1, mergeRequests: [mergeRequest({ iid: 3, state: 'closed' })] },
@@ -211,13 +249,23 @@ describe('branch rule 12: no upstream, all commits on a remote branch', () => {
     expect(b.verdict).toEqual({ class: 'review', reason: 'no-upstream-on-remote' })
   })
 
-  it('is review when the count is unknown (the script treats unknown as 0)', () => {
+  it('is review when the count is unknown (unknown counts as 0)', () => {
     const b = run({ upstream: null, localOnlyCommits: null })
     expect(b.verdict.reason).toBe('no-upstream-on-remote')
   })
 })
 
 describe('branch rule 13: commits not pushed', () => {
+  it('comes after a missing upstream', () => {
+    const b = run({ upstream: null, ahead: 2, localOnlyCommits: 0 })
+    expect(b.verdict.reason).toBe('no-upstream-on-remote')
+  })
+
+  it('wins over an old tip', () => {
+    const b = run({ ahead: 3, tipDate: daysAgo(90) })
+    expect(b.verdict.reason).toBe('unpushed')
+  })
+
   it('is pending', () => {
     const b = run({ ahead: 3 })
     expect(b.verdict).toEqual({ class: 'pending', reason: 'unpushed', data: { commits: 3 } })
@@ -230,7 +278,7 @@ describe('branch rule 14: pushed and untouched for more than the stale days', ()
     expect(b.verdict).toEqual({ class: 'review', reason: 'stale', data: { days: 70 } })
   })
 
-  it('is not stale at 60 whole days (the script truncates, then compares with >)', () => {
+  it('is not stale at 60 whole days (whole days, more than the stale days)', () => {
     expect(run({ tipDate: daysAgo(60) - 1000 }).verdict.class).toBe('keep')
     expect(run({ tipDate: daysAgo(61) }).verdict.reason).toBe('stale')
   })
@@ -269,8 +317,9 @@ describe('branch rule 16: pushed and in sync', () => {
   })
 
   it('ignores a locked MR', () => {
-    const b = run({ mergeRequests: [mergeRequest({ state: 'locked' })] })
-    expect(b.verdict.reason).toBe('in-sync')
+    const locked = { mergeRequests: [mergeRequest({ state: 'locked' })] }
+    expect(run(locked).verdict.reason).toBe('in-sync')
+    expect(run(locked, { withMergeRequestData: true }).verdict.reason).toBe('pushed-no-mr')
   })
 })
 

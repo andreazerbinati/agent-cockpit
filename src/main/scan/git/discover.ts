@@ -28,7 +28,7 @@ export function isDirectory(path: string): Promise<boolean> {
 }
 
 /**
- * Git repositories under `root`, as `discover` in `tidy.py`: a folder with a `.git` directory is a
+ * Git repositories under `root`: a folder with a `.git` directory is a
  * project and is not descended; a folder with a `.git` file (linked worktree, submodule) is skipped
  * and not descended; dot folders and `exclude` names are not entered; folders deeper than
  * `maxDepth` are not read. Symbolic links to folders are not followed. Sorted.
