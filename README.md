@@ -86,6 +86,32 @@ Opening an issue opens its `https://github.com` link in the browser. The link co
 
 Opening the artifact of a digest opens a `https://claude.ai` link in the browser. The link comes from the digest's front matter and is checked again before it is opened.
 
+## The Claude app's session records
+
+Open sessions come from two places:
+
+- the desktop app's store, `~/Library/Application Support/Claude/claude-code-sessions/<account>/<organization>/`: one `local_<id>.json` record per session, and a `deleted_<id>` file for a deleted one;
+- the pid files of Claude Code, `~/.claude/sessions/<pid>.json`.
+
+| Fields | Used for |
+| --- | --- |
+| Record: `sessionId` | Identifying the session, opening it in the Claude app and joining it to its pid file |
+| Record: `cliSessionId` | Joining it to its pid file when that one does not name the record |
+| Record: `title`, `branch` | The name and the branch shown, and matched by the filter |
+| Record: `cwd`, `worktreePath` | The project and the checkout it belongs to |
+| Record: `isArchived` | Leaving out archived sessions |
+| Record: `postTurnSummary.status_category` | Waiting: blocked or ready for review |
+| Record: `lastActivityAt`, `prs` | Last activity and merge request links |
+| Pid file: `pid`, `status` | Whether the process runs, and whether it is running or waiting |
+| Pid file: `sessionId`, `hostSessionId` | Joining it to its record |
+| Pid file: `cwd`, `name`, `updatedAt`, `startedAt` | A session that has a running process and no record |
+
+Both formats are internal to the Claude app and to Claude Code. Anthropic does not document them, and any update can change them.
+
+When the store is missing, the top bar says so, and only sessions with a running process are shown. A record without `sessionId` or `cwd`, a pid file without `sessionId`, and a pid file without `cwd` whose session has no record are skipped, and so is a file that is not valid JSON: the top bar says how many were skipped and why. In both cases an empty list of sessions says that it may be incomplete. Any other change gives no warning: when another field changes, what depends on it is missing or wrong; when the names of the files or the folder levels change, the sessions are missing.
+
+Checked on 2026-12-22 with the Claude app 19.39161.7 and Claude Code 2.1.341: the reader read 182 records and 3 pid files with no warning.
+
 ## Skill inspector
 
 "Skills" in the top bar lists every skill folder that holds a `SKILL.md`, one row per agent that finds it:

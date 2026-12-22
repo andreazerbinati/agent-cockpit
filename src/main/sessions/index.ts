@@ -16,6 +16,9 @@ export interface SessionReaderOptions {
   now?: () => Millis
 }
 
+// Both sources are internal formats of the Claude app and of Claude Code, undocumented: see "The Claude
+// app's session records" in README.md, which says what is read and the versions it was checked against.
+
 /** Only the fields the reader uses are kept from a desktop record. Nothing else is copied. */
 interface RecordSlim {
   sessionId: string
@@ -271,12 +274,13 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
     }
 
     for (const pid of livePids) {
+      if (pid.hostSessionId !== null && knownRecordIds.has(pid.hostSessionId)) continue
+      if (knownCliIds.has(pid.sessionId)) continue
+      // Only here is the folder needed: a session with a record takes it from the record.
       if (pid.cwd === null) {
         warnings.push(UNKNOWN_SHAPE)
         continue
       }
-      if (pid.hostSessionId !== null && knownRecordIds.has(pid.hostSessionId)) continue
-      if (knownCliIds.has(pid.sessionId)) continue
       sessions.push({
         id: `cli_${pid.sessionId}`,
         cliSessionId: pid.sessionId,
