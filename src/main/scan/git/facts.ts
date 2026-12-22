@@ -57,6 +57,16 @@ function count(out: Out): number | null {
 }
 
 /**
+ * The time of the entry that `reflog show -1 --date=unix --format=%gd` prints as
+ * `<branch>@{<unix seconds>}`. The date placeholders, such as `%ct`, give the dates of the commit the
+ * entry points to instead. Null without an entry: git then prints nothing and succeeds.
+ */
+function reflogEntryTime(out: Out): Millis | null {
+  const seconds = out.ok ? /@\{(\d+)\}$/.exec(out.text)?.[1] : undefined
+  return seconds === undefined ? null : Number(seconds) * 1000
+}
+
+/**
  * Commits reachable from `to` and not from `from`, as `rev-list --count <to> --not <from>`. Null
  * when git fails (for example `from` is not in the repository), when the call is not allowed, or
  * when git warns that a revision is ambiguous (an abbreviated hash that is also a ref name: git
@@ -390,7 +400,7 @@ async function readFacts(
     const [unique, lastReflog, branchMrs] = await Promise.all([
       run(git, repo, ['rev-list', '--count', sha, '--not', '--remotes']),
       merged !== null && upstream === null
-        ? run(git, repo, ['reflog', 'show', '-1', '--format=%ct', `refs/heads/${name}`])
+        ? run(git, repo, ['reflog', 'show', '-1', '--date=unix', '--format=%gd', `refs/heads/${name}`])
         : Promise.resolve(null),
       branchMergeRequests(git, repo, name, sha, mrs, longLivedBranches)
     ])
@@ -407,7 +417,7 @@ async function readFacts(
       mergedInto: merged,
       longLivedIn: containing,
       localOnlyCommits: count(unique),
-      lastReflogAt: lastReflog && lastReflog.ok && /^\d+$/.test(lastReflog.text) ? Number(lastReflog.text) * 1000 : null,
+      lastReflogAt: lastReflog && reflogEntryTime(lastReflog),
       mergeRequests: branchMrs
     }
   })
