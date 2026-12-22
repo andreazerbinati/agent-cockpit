@@ -2,7 +2,7 @@
 // comes from the system folder dialog or from the settings already in effect.
 import { access } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import type { ScanOptions, SettingsView } from '@shared/settings'
+import type { BranchRules, OpenApplications, ScanOptions, SettingsView } from '@shared/settings'
 import { SettingsRejectedError, type LoadedSettings, type SettingsStore } from './settings'
 
 export interface SettingsActionsDeps {
@@ -15,7 +15,7 @@ export interface SettingsActionsDeps {
     properties: Array<'openDirectory' | 'multiSelections' | 'createDirectory'>
   }): Promise<{ canceled: boolean; filePaths: string[] }>
   shell: { showItemInFolder(path: string): void }
-  /** Called after every change that was written. */
+  /** Called after every written change that changes what is read: every one but that of the applications. */
   onChanged(): void
   /** True when the path exists. Defaults to an `access` check. */
   exists?(path: string): Promise<boolean>
@@ -27,6 +27,8 @@ export interface SettingsActions {
   removeScanFolder(path: string): Promise<SettingsView>
   setScanOptions(options: ScanOptions): Promise<SettingsView>
   chooseKnowledgeFolder(): Promise<SettingsView>
+  setBranchRules(rules: BranchRules): Promise<SettingsView>
+  setApplications(applications: OpenApplications): Promise<SettingsView>
   showSettingsFile(): Promise<void>
 }
 
@@ -46,14 +48,18 @@ export function createSettingsActions(deps: SettingsActionsDeps): SettingsAction
    * Runs `write` on the settings in effect, after the changes already asked for: a change starts from
    * the result of the previous one, so none undoes another. `write` gives null when there is nothing
    * to change. A dialog is always answered before this is called, so an open one blocks no change.
+   * `notify` is false for a change that needs no new read.
    */
-  function change(write: (current: LoadedSettings) => Promise<LoadedSettings> | null): Promise<SettingsView> {
+  function change(
+    write: (current: LoadedSettings) => Promise<LoadedSettings> | null,
+    notify = true
+  ): Promise<SettingsView> {
     const result = lastChange.then(async () => {
       const current = await store.load()
       const writing = write(current)
       if (writing === null) return toView(current)
       const changed = await writing
-      deps.onChanged()
+      if (notify) deps.onChanged()
       return toView(changed)
     })
     lastChange = result.catch(() => undefined)
@@ -102,6 +108,15 @@ export function createSettingsActions(deps: SettingsActionsDeps): SettingsAction
       return change(({ knowledgeFolder }) =>
         chosen === undefined || resolve(chosen) === knowledgeFolder ? null : store.setKnowledgeFolder(chosen)
       )
+    },
+
+    setBranchRules(rules) {
+      return change(() => store.setBranchRules(rules))
+    },
+
+    setApplications(applications) {
+      // `open.ts` reads the file each time it opens something.
+      return change(() => store.setApplications(applications), false)
     },
 
     async showSettingsFile() {

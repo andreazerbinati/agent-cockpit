@@ -1,14 +1,21 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { CHANNELS, type DigestTarget, type OpenTarget } from '@shared/ipc'
 import type { DiscussAction } from '@shared/discussion'
-import { MAX_SCAN_EXCLUDE, type ScanOptions } from '@shared/settings'
+import {
+  MAX_LONG_LIVED,
+  MAX_SCAN_EXCLUDE,
+  type BranchRules,
+  type OpenApplications,
+  type ScanOptions
+} from '@shared/settings'
 import type { SkillsRead } from '@shared/skills'
 import type { Cockpit } from './cockpit'
 import type { Opener } from './open'
 import type { SettingsActions } from './settings-actions'
 
 const TARGETS: readonly OpenTarget[] = ['editor', 'terminal', 'finder']
-const MAX_EXCLUDE_NAME_LENGTH = 255
+const MAX_LIST_ENTRY_LENGTH = 255
+const MAX_APPLICATION_LENGTH = 4096
 
 export function parseText(value: unknown, name: string): string {
   if (typeof value !== 'string' || value === '' || value.length > 4096) {
@@ -39,24 +46,60 @@ export function parseDiscussAction(value: unknown): DiscussAction {
   return value
 }
 
-/** The shape only: which depths and names are allowed is checked by the settings store. */
-export function parseScanOptions(value: unknown): ScanOptions {
+function parseObject(value: unknown, name: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new TypeError('options must be an object')
+    throw new TypeError(`${name} must be an object`)
   }
-  const { maxDepth, exclude } = value as Record<string, unknown>
-  if (typeof maxDepth !== 'number' || !Number.isFinite(maxDepth)) throw new TypeError('maxDepth must be a number')
-  if (!Array.isArray(exclude) || exclude.length > MAX_SCAN_EXCLUDE) {
-    throw new TypeError(`exclude must be a list of at most ${MAX_SCAN_EXCLUDE} folder names`)
+  return value as Record<string, unknown>
+}
+
+function parseNumber(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new TypeError(`${name} must be a number`)
+  return value
+}
+
+/** A list of at most `max` short strings; `entries` names them in the message. */
+function parseList(value: unknown, name: string, max: number, entries: string): string[] {
+  if (!Array.isArray(value) || value.length > max) {
+    throw new TypeError(`${name} must be a list of at most ${max} ${entries}`)
   }
   // `Array.from` visits the holes of a sparse array too, as `undefined`; `every` would skip them.
-  const names = Array.from(exclude, (name: unknown) => {
-    if (typeof name !== 'string' || name.length > MAX_EXCLUDE_NAME_LENGTH) {
-      throw new TypeError(`exclude must hold strings of at most ${MAX_EXCLUDE_NAME_LENGTH} characters`)
+  return Array.from(value, (entry: unknown) => {
+    if (typeof entry !== 'string' || entry.length > MAX_LIST_ENTRY_LENGTH) {
+      throw new TypeError(`${name} must hold strings of at most ${MAX_LIST_ENTRY_LENGTH} characters`)
     }
-    return name
+    return entry
   })
-  return { maxDepth, exclude: names }
+}
+
+/** The shape only: which depths and names are allowed is checked by the settings store. */
+export function parseScanOptions(value: unknown): ScanOptions {
+  const { maxDepth, exclude } = parseObject(value, 'options')
+  return {
+    maxDepth: parseNumber(maxDepth, 'maxDepth'),
+    exclude: parseList(exclude, 'exclude', MAX_SCAN_EXCLUDE, 'folder names')
+  }
+}
+
+/** The shape only: which names, prefixes and numbers of days are allowed is checked by the settings store. */
+export function parseBranchRules(value: unknown): BranchRules {
+  const { longLivedNames, longLivedPrefixes, staleDays, recentDays } = parseObject(value, 'rules')
+  return {
+    longLivedNames: parseList(longLivedNames, 'longLivedNames', MAX_LONG_LIVED, 'branch names'),
+    longLivedPrefixes: parseList(longLivedPrefixes, 'longLivedPrefixes', MAX_LONG_LIVED, 'prefixes'),
+    staleDays: parseNumber(staleDays, 'staleDays'),
+    recentDays: parseNumber(recentDays, 'recentDays')
+  }
+}
+
+/** The shape only: which application names are allowed is checked by the settings store. */
+export function parseApplications(value: unknown): OpenApplications {
+  const { editorApp, terminalApp } = parseObject(value, 'applications')
+  const parse = (app: unknown, name: string): string => {
+    if (typeof app !== 'string' || app.length > MAX_APPLICATION_LENGTH) throw new TypeError(`${name} must be a string`)
+    return app
+  }
+  return { editorApp: parse(editorApp, 'editorApp'), terminalApp: parse(terminalApp, 'terminalApp') }
 }
 
 /**
@@ -121,4 +164,6 @@ export function registerIpc({ ipcMain, cockpit, opener, settings, readSkills, is
   handle(CHANNELS.setScanOptions, (options) => settings.setScanOptions(parseScanOptions(options)))
   handle(CHANNELS.chooseKnowledgeFolder, () => settings.chooseKnowledgeFolder())
   handle(CHANNELS.showSettingsFile, () => settings.showSettingsFile())
+  handle(CHANNELS.setBranchRules, (rules) => settings.setBranchRules(parseBranchRules(rules)))
+  handle(CHANNELS.setApplications, (applications) => settings.setApplications(parseApplications(applications)))
 }

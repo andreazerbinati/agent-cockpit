@@ -2,6 +2,7 @@ import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isValidAppName } from '@shared/settings'
 import type { GraphCommit, ProjectGraph, Snapshot } from '@shared/model'
 import { makeBranch, makeDigest, makeProject, makeSession, makeWorktree } from './cockpit/testing'
 import {
@@ -14,7 +15,6 @@ import {
   findDigest,
   isAbsolutePath,
   isKnownCheckout,
-  isValidAppName,
   loadOpenSettings,
   openApplicationArgs,
   parseOpenSettings,
@@ -250,7 +250,9 @@ describe('application names and settings', () => {
     expect(isValidAppName('../../bin/sh')).toBe(false)
     expect(isValidAppName('$(x)')).toBe(false)
     expect(isValidAppName('-a')).toBe(false)
-    expect(isValidAppName('')).toBe(false)
+    for (const name of ['', ' ', '.', '..', ' Zed', 'Zed ', ' -a', 'a'.repeat(256)]) {
+      expect(isValidAppName(name)).toBe(false)
+    }
     expect(isValidAppName(7)).toBe(false)
   })
 

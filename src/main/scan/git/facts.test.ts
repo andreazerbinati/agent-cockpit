@@ -308,6 +308,27 @@ describe('long-lived branches that hold a branch', () => {
     expect(branch('main').longLivedIn).toEqual(['origin/main'])
   })
 
+  it('measures against the branches that the names and prefixes it is given make long-lived', async () => {
+    const read = (longLivedNames: string[], longLivedPrefixes: string[]): Promise<ProjectFacts> =>
+      readProjectFacts(git, project, null, NOW, { longLivedNames, longLivedPrefixes })
+    const of = (result: ProjectFacts, name: string): BranchFacts => result.branches.find((b) => b.name === name)!
+
+    const named = await read(['lab'], [])
+    expect(named.longLivedBranches).toEqual(['origin/lab', 'origin/main'])
+    expect(of(named, 'dev').isLongLived).toBe(false)
+    expect(of(named, 'in-dev')).toMatchObject({ longLivedIn: [], mergedInto: null })
+
+    const prefixed = await read([], ['de'])
+    expect(prefixed.longLivedBranches).toEqual(['origin/dev', 'origin/main'])
+    expect(of(prefixed, 'in-dev')).toMatchObject({ longLivedIn: ['origin/dev'], mergedInto: 'origin/dev' })
+
+    // The default branch stays long-lived with both lists empty.
+    const none = await read([], [])
+    expect(none.longLivedBranches).toEqual(['origin/main'])
+    expect(of(none, 'main').isLongLived).toBe(true)
+    expect(of(none, 'lab').isLongLived).toBe(false)
+  })
+
   it('keeps the first of them as the branch it is merged into', () => {
     expect(branch('promoted').mergedInto).toBe('origin/dev')
     expect(branch('in-dev').mergedInto).toBe('origin/dev')
@@ -396,10 +417,22 @@ describe('pure helpers', () => {
   })
 
   it('knows the long-lived names', () => {
-    expect(isLongLivedName('main', null)).toBe(true)
-    expect(isLongLivedName('release/1.2', null)).toBe(true)
-    expect(isLongLivedName('trunk', 'trunk')).toBe(true)
-    expect(isLongLivedName('feat-x', 'main')).toBe(false)
+    const rules = { longLivedNames: ['main'], longLivedPrefixes: ['release/'] }
+    expect(isLongLivedName('main', null, rules)).toBe(true)
+    expect(isLongLivedName('release/1.2', null, rules)).toBe(true)
+    expect(isLongLivedName('trunk', 'trunk', rules)).toBe(true)
+    expect(isLongLivedName('feat-x', 'main', rules)).toBe(false)
+  })
+
+  it('takes the names and prefixes it is given, and always the default branch', () => {
+    const rules = { longLivedNames: ['next'], longLivedPrefixes: ['rel-'] }
+    expect(isLongLivedName('next', null, rules)).toBe(true)
+    expect(isLongLivedName('rel-2', null, rules)).toBe(true)
+    expect(isLongLivedName('main', null, rules)).toBe(false)
+    expect(isLongLivedName('release/1.2', null, rules)).toBe(false)
+    const empty = { longLivedNames: [], longLivedPrefixes: [] }
+    expect(isLongLivedName('main', 'main', empty)).toBe(true)
+    expect(isLongLivedName('develop', 'main', empty)).toBe(false)
   })
 
   it('parses worktree list --porcelain', () => {

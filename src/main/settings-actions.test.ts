@@ -151,6 +151,38 @@ describe('setScanOptions', () => {
   })
 })
 
+describe('setBranchRules', () => {
+  const rules = { longLivedNames: ['trunk'], longLivedPrefixes: ['rel-'], staleDays: 30, recentDays: 1 }
+
+  it('writes the rules and has the projects read again', async () => {
+    expect((await actions.setBranchRules(rules)).branches).toEqual(rules)
+    expect(await written()).toEqual({ branches: rules })
+    expect(onChanged).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects values the store refuses', async () => {
+    await expect(actions.setBranchRules({ ...rules, staleDays: -1 })).rejects.toThrow(SettingsRejectedError)
+    expect(await written()).toBeNull()
+    expect(onChanged).not.toHaveBeenCalled()
+  })
+})
+
+describe('setApplications', () => {
+  it('writes the applications without a new read', async () => {
+    const applications = { editorApp: 'Zed', terminalApp: 'Ghostty' }
+    expect((await actions.setApplications(applications)).applications).toEqual(applications)
+    expect(await written()).toEqual(applications)
+    expect(onChanged).not.toHaveBeenCalled()
+  })
+
+  it('rejects a path', async () => {
+    await expect(actions.setApplications({ editorApp: '/bin/sh', terminalApp: 'iTerm' })).rejects.toThrow(
+      SettingsRejectedError
+    )
+    expect(await written()).toBeNull()
+  })
+})
+
 describe('chooseKnowledgeFolder', () => {
   it('writes the chosen folder', async () => {
     choose('/notes')

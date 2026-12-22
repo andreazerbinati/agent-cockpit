@@ -16,7 +16,7 @@ import type {
   SessionsRead,
   Snapshot
 } from '@shared/model'
-import { DEFAULT_SCAN_DEPTH } from '@shared/settings'
+import { DEFAULT_SCAN_DEPTH, type BranchRules } from '@shared/settings'
 import type { PerimeterDiscovery } from '../scan/git'
 import { mapLimit } from '../scan/git/concurrency'
 import type { IssuesRead } from '../scan/network/issues'
@@ -54,7 +54,12 @@ export const systemTimers: Timers = {
 export interface GitReaders {
   path: string
   discover(folders: readonly string[], options: { maxDepth: number; exclude: string[] }): Promise<PerimeterDiscovery>
-  readFacts(projectPath: string, mergeRequests: MergeRequestData | null, now: Millis): Promise<ProjectFacts>
+  readFacts(
+    projectPath: string,
+    mergeRequests: MergeRequestData | null,
+    now: Millis,
+    longLived: Pick<BranchRules, 'longLivedNames' | 'longLivedPrefixes'>
+  ): Promise<ProjectFacts>
   readGraph(project: ClassifiedProject, now: Millis): Promise<ProjectGraph>
   /** The only writing call: `git fetch --prune`. Called by the network refresh and nowhere else. */
   fetchPrune(projectPath: string): Promise<{ code: number; stderr: string }>
@@ -91,6 +96,7 @@ export interface PerimeterSettings {
   maxDepth: number
   exclude: string[]
   knowledgeFolder: string
+  branches: BranchRules
 }
 
 export interface CockpitDeps {
@@ -99,7 +105,7 @@ export interface CockpitDeps {
   git: GitReaders | null
   glab: GlabReader | null
   gh: GhReader | null
-  classify(facts: ProjectFacts, now: Millis): ClassifiedProject
+  classify(facts: ProjectFacts, now: Millis, thresholds: Pick<BranchRules, 'staleDays' | 'recentDays'>): ClassifiedProject
   sessionReader: { read(): Promise<SessionsRead> }
   /** `root` is the absolute path of the knowledge folder. */
   digestReader: { read(root: string): Promise<DigestsRead> }
@@ -250,6 +256,8 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   let lastLocalFinishedAt: Millis | null = null
 
   const localInflight = new Map<string, Promise<void>>()
+  /** The branch rules each local read of `localInflight` started with. */
+  const inflightRules = new Map<string, string>()
   const networkInflight = new Map<string, Promise<void>>()
   let perimeterRead: Promise<void> | null = null
   /** The read of the perimeter that waits for the running one to finish. */
@@ -447,7 +455,10 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
    * dropped the project while this one ran wins.
    */
   async function doReadOne(path: string, announce: boolean, knownOnly: boolean): Promise<void> {
-    if (git === null || stopped) return
+    // No project is read before the settings are loaded.
+    if (git === null || stopped || settings === null) return
+    // Held for the whole read, so that its facts and its classes follow the same rules.
+    const { branches } = settings
     const before = entries.get(path)
     if (announce && before) {
       entries.set(path, { ...before, local: { state: 'reading', error: before.local.error } })
@@ -457,8 +468,8 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     try {
       const saved = await loadSavedMergeRequests(path)
       const now = deps.now()
-      const facts = await git.readFacts(path, saved, now)
-      const data = deps.classify(facts, now)
+      const facts = await git.readFacts(path, saved, now, branches)
+      const data = deps.classify(facts, now, branches)
       const failure = facts.notes.find((note) => note.code === 'read-failed')
       const current = entries.get(path)
       // A read that fails never replaces the data of a read that succeeded.
@@ -491,8 +502,14 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   }
 
   function readOne(path: string, announce: boolean, knownOnly = false): Promise<void> {
+    const rules = JSON.stringify(settings?.branches)
     const running = localInflight.get(path)
-    if (running) return running
+    if (running) {
+      if (inflightRules.get(path) === rules) return running
+      // It classifies with the branch rules of before a change, so one more read follows it.
+      return running.then(() => readOne(path, announce, knownOnly))
+    }
+    inflightRules.set(path, rules)
     const task = doReadOne(path, announce, knownOnly).finally(() => localInflight.delete(path))
     localInflight.set(path, task)
     return task
