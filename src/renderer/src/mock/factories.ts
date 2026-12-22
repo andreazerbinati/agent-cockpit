@@ -14,7 +14,17 @@ import type {
   TreeState,
   Worktree
 } from '@shared/model'
-import { DEFAULT_SCAN_DEPTH, DEFAULT_SCAN_EXCLUDE, type SettingsView } from '@shared/settings'
+import {
+  DEFAULT_EDITOR_APP,
+  DEFAULT_LONG_LIVED_NAMES,
+  DEFAULT_LONG_LIVED_PREFIXES,
+  DEFAULT_RECENT_DAYS,
+  DEFAULT_SCAN_DEPTH,
+  DEFAULT_SCAN_EXCLUDE,
+  DEFAULT_STALE_DAYS,
+  DEFAULT_TERMINAL_APP,
+  type SettingsView
+} from '@shared/settings'
 
 export const HOME = '/Users/alex'
 export const ROOT = `${HOME}/dev`
@@ -247,6 +257,13 @@ export function makeSettings(snapshot: Snapshot, partial: Partial<SettingsView> 
     maxDepth: snapshot.perimeter.maxDepth,
     exclude: [...DEFAULT_SCAN_EXCLUDE],
     knowledgeFolder: snapshot.digestsRead.root,
+    branches: {
+      longLivedNames: [...DEFAULT_LONG_LIVED_NAMES],
+      longLivedPrefixes: [...DEFAULT_LONG_LIVED_PREFIXES],
+      staleDays: DEFAULT_STALE_DAYS,
+      recentDays: DEFAULT_RECENT_DAYS
+    },
+    applications: { editorApp: DEFAULT_EDITOR_APP, terminalApp: DEFAULT_TERMINAL_APP },
     warnings: [],
     ...partial
   }

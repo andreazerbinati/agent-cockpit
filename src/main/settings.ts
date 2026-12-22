@@ -1,22 +1,35 @@
-// The settings store: reads and changes the settings of the perimeter in `settings.json`. The same
-// file also holds settings of other modules (see `open.ts`), so a change touches only its own keys.
+// The settings store: reads and changes the settings of the app in `settings.json`. The file may also
+// hold keys the app does not know, so a change touches only its own keys.
 import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
+  DEFAULT_LONG_LIVED_NAMES,
+  DEFAULT_LONG_LIVED_PREFIXES,
+  DEFAULT_RECENT_DAYS,
   DEFAULT_SCAN_DEPTH,
   DEFAULT_SCAN_EXCLUDE,
+  DEFAULT_STALE_DAYS,
+  MAX_DAYS,
+  MAX_LONG_LIVED,
   MAX_SCAN_DEPTH,
   MAX_SCAN_EXCLUDE,
   MAX_SCAN_FOLDERS,
+  MIN_DAYS,
   MIN_SCAN_DEPTH,
+  isValidAppName,
+  isValidBranchName,
+  isValidBranchPrefix,
+  isValidDays,
   isValidExcludeName,
   isValidScanDepth,
+  type BranchRules,
+  type OpenApplications,
   type ScanOptions,
   type SettingsWarning
 } from '@shared/settings'
-import { isAbsolutePath } from './open'
+import { DEFAULT_OPEN_SETTINGS, isAbsolutePath, parseOpenSettings } from './open'
 import { expandHome, isDirectory as isExistingDirectory } from './scan/git/discover'
 
 /** Readable by the owner only: the file holds paths. */
@@ -31,6 +44,8 @@ export interface LoadedSettings {
   exclude: string[]
   /** Absolute path. */
   knowledgeFolder: string
+  branches: BranchRules
+  applications: OpenApplications
   warnings: SettingsWarning[]
 }
 
@@ -64,6 +79,8 @@ export interface SettingsStore {
   setFolders(folders: readonly string[]): Promise<LoadedSettings>
   setScanOptions(options: ScanOptions): Promise<LoadedSettings>
   setKnowledgeFolder(path: string): Promise<LoadedSettings>
+  setBranchRules(rules: BranchRules): Promise<LoadedSettings>
+  setApplications(applications: OpenApplications): Promise<LoadedSettings>
 }
 
 type JsonObject = Record<string, unknown>
@@ -100,6 +117,51 @@ function parseList(
   return { values: valid.slice(0, max), complete: !parsed.includes(null) && valid.length <= max }
 }
 
+function defaultBranchRules(): BranchRules {
+  return {
+    longLivedNames: [...DEFAULT_LONG_LIVED_NAMES],
+    longLivedPrefixes: [...DEFAULT_LONG_LIVED_PREFIXES],
+    staleDays: DEFAULT_STALE_DAYS,
+    recentDays: DEFAULT_RECENT_DAYS
+  }
+}
+
+/** The branch rules of `branches` in the file, with their warnings added to `warnings`. */
+function parseBranchRules(value: unknown, warnings: SettingsWarning[]): BranchRules {
+  const rules = defaultBranchRules()
+  if (value === undefined) return rules
+  if (!isObject(value)) {
+    warnings.push('invalid-long-lived')
+    return rules
+  }
+
+  let listsIgnored = false
+  const lists = [
+    ['longLivedNames', isValidBranchName],
+    ['longLivedPrefixes', isValidBranchPrefix]
+  ] as const
+  for (const [key, isValid] of lists) {
+    const entries = value[key]
+    if (Array.isArray(entries)) {
+      const { values, complete } = parseList(entries, MAX_LONG_LIVED, (entry) => (isValid(entry) ? entry : null))
+      rules[key] = values
+      listsIgnored ||= !complete
+    } else if (entries !== undefined) {
+      listsIgnored = true
+    }
+  }
+  if (listsIgnored) warnings.push('invalid-long-lived')
+
+  let daysIgnored = false
+  for (const key of ['staleDays', 'recentDays'] as const) {
+    const days = value[key]
+    if (isValidDays(days)) rules[key] = days
+    else if (days !== undefined) daysIgnored = true
+  }
+  if (daysIgnored) warnings.push('invalid-days')
+  return rules
+}
+
 /**
  * The settings in the parsed content of the file. Every missing or invalid value has its default,
  * and every kind of invalid value gives one warning. `content` is `undefined` when there is no file
@@ -111,6 +173,8 @@ export function parseSettings(content: JsonObject | null | undefined, home: stri
     maxDepth: DEFAULT_SCAN_DEPTH,
     exclude: [...DEFAULT_SCAN_EXCLUDE],
     knowledgeFolder: join(home, 'dev', 'knowledge'),
+    branches: defaultBranchRules(),
+    applications: { ...DEFAULT_OPEN_SETTINGS },
     warnings: []
   }
   if (content === undefined) return result
@@ -151,6 +215,13 @@ export function parseSettings(content: JsonObject | null | undefined, home: stri
     if (knowledgeFolder === null) result.warnings.push('invalid-knowledge-folder')
     else result.knowledgeFolder = knowledgeFolder
   }
+
+  result.branches = parseBranchRules(content['branches'], result.warnings)
+
+  result.applications = parseOpenSettings(content)
+  if ([content['editorApp'], content['terminalApp']].some((app) => app !== undefined && !isValidAppName(app))) {
+    result.warnings.push('invalid-application')
+  }
   return result
 }
 
@@ -187,10 +258,50 @@ function checkScanOptions(options: ScanOptions): ScanOptions {
   return { maxDepth, exclude: unique }
 }
 
-/** The content with the given keys of `scan` replaced; every other key is kept. */
-function withScan(content: JsonObject, change: JsonObject): JsonObject {
-  const scan = isObject(content['scan']) ? content['scan'] : {}
-  return { ...content, scan: { ...scan, ...change } }
+/** A list of branch names or prefixes to write, without duplicates. Rejects it whole when an entry is invalid. */
+function checkBranchList(
+  list: unknown,
+  isValid: (value: unknown) => value is string,
+  invalid: string,
+  tooMany: string
+): string[] {
+  // Copied for the same reason as in `checkFolders`.
+  const entries: unknown[] | null = Array.isArray(list) ? [...list] : null
+  if (!entries?.every(isValid)) throw new SettingsRejectedError(invalid)
+  const unique = [...new Set(entries)]
+  if (unique.length > MAX_LONG_LIVED) throw new SettingsRejectedError(tooMany)
+  return unique
+}
+
+/** The rules to write. Rejects them all when one value is invalid. */
+function checkBranchRules(rules: BranchRules): BranchRules {
+  if (!isObject(rules)) throw new SettingsRejectedError('The branch rules must be an object')
+  const { staleDays, recentDays } = rules
+  if (!isValidDays(staleDays) || !isValidDays(recentDays)) {
+    throw new SettingsRejectedError(`Each number of days must be a whole number from ${MIN_DAYS} to ${MAX_DAYS}`)
+  }
+  return {
+    longLivedNames: checkBranchList(
+      rules.longLivedNames,
+      isValidBranchName,
+      'Every long-lived branch name must be a whole branch name',
+      `At most ${MAX_LONG_LIVED} long-lived branch names can be listed`
+    ),
+    longLivedPrefixes: checkBranchList(
+      rules.longLivedPrefixes,
+      isValidBranchPrefix,
+      'Every long-lived prefix must be the start of a branch name',
+      `At most ${MAX_LONG_LIVED} long-lived prefixes can be listed`
+    ),
+    staleDays,
+    recentDays
+  }
+}
+
+/** The content with the given keys of the object at `key` replaced; every other key is kept. */
+function withKeys(content: JsonObject, key: 'scan' | 'branches', change: object): JsonObject {
+  const current = content[key]
+  return { ...content, [key]: { ...(isObject(current) ? current : {}), ...change } }
 }
 
 export function createSettingsStore(options: SettingsStoreOptions): SettingsStore {
@@ -255,18 +366,32 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
 
     async setFolders(folders) {
       const checked = checkFolders(folders)
-      return change((content) => withScan(content, { folders: checked }))
+      return change((content) => withKeys(content, 'scan', { folders: checked }))
     },
 
     async setScanOptions(scanOptions) {
       const { maxDepth, exclude } = checkScanOptions(scanOptions)
-      return change((content) => withScan(content, { maxDepth, exclude }))
+      return change((content) => withKeys(content, 'scan', { maxDepth, exclude }))
     },
 
     async setKnowledgeFolder(path) {
       if (!isAbsolutePath(path)) throw new SettingsRejectedError('The knowledge folder must be an absolute path')
       const knowledgeFolder = resolve(path)
       return change((content) => ({ ...content, knowledgeFolder }))
+    },
+
+    async setBranchRules(rules) {
+      const checked = checkBranchRules(rules)
+      return change((content) => withKeys(content, 'branches', checked))
+    },
+
+    async setApplications(applications) {
+      if (!isObject(applications)) throw new SettingsRejectedError('The applications must be an object')
+      const { editorApp, terminalApp } = applications
+      if (!isValidAppName(editorApp) || !isValidAppName(terminalApp)) {
+        throw new SettingsRejectedError('Every application must be a name, not a path')
+      }
+      return change((content) => ({ ...content, editorApp, terminalApp }))
     }
   }
 }

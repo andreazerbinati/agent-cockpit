@@ -222,6 +222,30 @@ describe('mock settings', () => {
       expect((await settingsOf(api)).exclude).toEqual(['vendor'])
     }))
 
+  it('changes the branch rules, with a new read, and rejects invalid ones', () =>
+    follow({ initialReadMs: null }, async (api, latest) => {
+      const rules = { longLivedNames: ['trunk'], longLivedPrefixes: [], staleDays: 30, recentDays: 0 }
+      expect((await api.setBranchRules(rules)).branches).toEqual(rules)
+      expect(latest().reading).toBe(true)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(latest().reading).toBe(false)
+      await expect(api.setBranchRules({ ...rules, staleDays: -1 })).rejects.toThrow()
+      await expect(api.setBranchRules({ ...rules, longLivedNames: ['a b'] })).rejects.toThrow()
+      await expect(api.setBranchRules({ ...rules, longLivedPrefixes: ['/a'] })).rejects.toThrow()
+      expect((await settingsOf(api)).branches).toEqual(rules)
+    }))
+
+  it('changes the applications without a read, and rejects a path', () =>
+    follow({ initialReadMs: null }, async (api, latest) => {
+      const before = latest()
+      const applications = { editorApp: 'Zed', terminalApp: 'Ghostty' }
+      expect((await api.setApplications(applications)).applications).toEqual(applications)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(latest()).toBe(before)
+      await expect(api.setApplications({ ...applications, editorApp: '/bin/sh' })).rejects.toThrow()
+      expect((await settingsOf(api)).applications).toEqual(applications)
+    }))
+
   it('switches the knowledge folder, read one step later, and back', () =>
     follow({ initialReadMs: null }, async (api, latest) => {
       const { root } = latest().digestsRead

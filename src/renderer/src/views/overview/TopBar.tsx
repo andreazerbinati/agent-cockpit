@@ -156,7 +156,7 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
           >
             Skills
           </Button>
-          <Button icon={<GearIcon />} title="The folders the cockpit scans" onClick={onOpenSettings}>
+          <Button icon={<GearIcon />} title="The scanned folders, the long-lived branches and the applications the cockpit opens" onClick={onOpenSettings}>
             Settings
           </Button>
           <ThemeToggle />

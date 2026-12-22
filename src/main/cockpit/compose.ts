@@ -36,7 +36,7 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
     git = {
       path: options.gitPath,
       discover: (folders, scanOptions) => discoverPerimeter(folders, scanOptions),
-      readFacts: (path, mergeRequests, now) => readProjectFacts(runner, path, mergeRequests, now),
+      readFacts: (path, mergeRequests, now, longLived) => readProjectFacts(runner, path, mergeRequests, now, longLived),
       readGraph: (project, now) => readProjectGraph(runner, project, now),
       fetchPrune: (path) => runner.fetchPrune(path),
       countCommits: (path, from, to) => countCommitsBetween(runner, path, from, to)
@@ -66,7 +66,7 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
     git,
     glab,
     gh,
-    classify: (facts, now) => classifyProject(facts, now),
+    classify: (facts, now, thresholds) => classifyProject(facts, now, thresholds),
     sessionReader: createSessionReader(),
     digestReader: createDigestReader(),
     mergeRequestStore: createMergeRequestStore(join(options.storeDirectory, 'merge-requests')),
