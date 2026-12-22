@@ -50,7 +50,7 @@ describe('assertReadAllowed', () => {
     ['merge-base', '--is-ancestor', SHA, SHA2],
     ['merge-base', '--is-ancestor', 'abcd', 'HEAD'],
     // reflog
-    ['reflog', 'show', '-1', '--format=%ct', 'refs/heads/x'],
+    ['reflog', 'show', '-1', '--date=unix', '--format=%gd', 'refs/heads/x'],
     ['reflog', 'show', 'refs/stash'],
     // stash
     ['stash', 'list', '--format=%gd%x00%H%x00%ct%x00%gs'],
@@ -196,6 +196,15 @@ describe('assertReadAllowed', () => {
     ['reflog', 'show', 'HEAD@{0}'],
     ['reflog', 'show', '--format=%G?', 'refs/heads/x'],
     ['reflog', 'show', '-x'],
+    ['reflog', 'show', '--date', 'unix', 'refs/heads/x'],
+    ['reflog', 'show', '--date=', 'refs/heads/x'],
+    ['reflog', 'show', '--date=iso', 'refs/heads/x'],
+    ['reflog', 'show', '--date=unix-local', 'refs/heads/x'],
+    ['reflog', 'show', '--date=format:%s', 'refs/heads/x'],
+    ['reflog', 'expire', '--date=unix', 'refs/heads/x'],
+    ['stash', 'list', '--date=unix'],
+    ['log', '--date=unix', 'refs/heads/main'],
+    ['for-each-ref', '--date=unix', 'refs/heads'],
     ['remote', 'get-url', 'upstream'],
     ['remote', 'get-url', '--push', 'origin'],
     ['remote', 'get-url', '--all', 'origin'],
@@ -227,7 +236,7 @@ describe('isSafeFormat', () => {
       '%(refname)%00%(objectname)',
       '%gd%x00%H%x00%ct%x00%gs',
       '%m%x1f%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%ct%x1f%s',
-      '%ct'
+      '%gd'
     ]) {
       expect(isSafeFormat(format)).toBe(true)
     }

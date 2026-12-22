@@ -141,7 +141,7 @@ const RULES: Readonly<Record<string, Rule>> = {
     positional: (v) => isRevision(v) || isExclusionOrRange(v)
   },
   'merge-base': { flags: ['--is-ancestor'], positional: isRevision },
-  reflog: { flags: [], patterns: [COUNT_OPTION], format: true, positional: isHeadOrRef },
+  reflog: { flags: ['--date=unix'], patterns: [COUNT_OPTION], format: true, positional: isHeadOrRef },
   stash: { flags: [], format: true },
   remote: { flags: [], positional: (v) => v === 'origin' },
   log: {
