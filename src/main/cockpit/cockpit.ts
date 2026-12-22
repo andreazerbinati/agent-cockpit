@@ -16,10 +16,12 @@ import type {
   SessionsRead,
   Snapshot
 } from '@shared/model'
+import { forgeOf } from '@shared/forge'
 import { DEFAULT_SCAN_DEPTH, type BranchRules } from '@shared/settings'
 import type { PerimeterDiscovery } from '../scan/git'
 import { mapLimit } from '../scan/git/concurrency'
 import type { IssuesRead } from '../scan/network/issues'
+import type { MergeRequestRead } from '../scan/network/merge-requests'
 import { chooseAgeRef, placeDigest } from './digest-join'
 import { checkoutsOf, isActiveProject, isInside, placeSession, type Checkout } from './session-join'
 import type { SnapshotStore } from './snapshot-store'
@@ -73,12 +75,17 @@ export interface GlabReader {
   readMergeRequests(
     originUrl: string,
     now: Millis
-  ): Promise<{ data: MergeRequestData | null; error: string | null }>
+  ): Promise<MergeRequestRead>
 }
 
 /** What the service needs from gh. Absent when there is no gh binary. */
 export interface GhReader {
   path: string
+  /** The pull requests of a project, in the model of the merge requests. */
+  readPullRequests(
+    originUrl: string,
+    now: Millis
+  ): Promise<MergeRequestRead>
   readIssues(originUrl: string, now: Millis): Promise<IssuesRead>
 }
 
@@ -654,9 +661,14 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       setNetwork(path, { fetchError: shortMessage(error) })
     }
 
-    if (glab !== null) {
+    // A GitHub project's requests are read with gh; any other origin goes to glab, which reads GitLab only.
+    const readRequests =
+      forgeOf(origin) === 'github'
+        ? gh && ((now: Millis) => gh.readPullRequests(origin, now))
+        : glab && ((now: Millis) => glab.readMergeRequests(origin, now))
+    if (readRequests !== null) {
       try {
-        const read = await glab.readMergeRequests(origin, deps.now())
+        const read = await readRequests(deps.now())
         let problem = read.error
         if (read.data !== null) {
           try {

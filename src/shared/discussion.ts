@@ -1,6 +1,7 @@
 // "Discuss in Claude": from one commit of the lane graph, the branch the discussion is about, the
 // checkout a new Claude Code session starts in, and the prompt it starts with. Pure: the renderer
 // uses it to say what the action will do, the main process to build what it opens.
+import { forgeOf } from './forge'
 import type { ProjectGraph } from './model'
 
 /** `open` starts a new session in the Claude app; `copy` puts the prompt on the clipboard. */
@@ -34,6 +35,8 @@ export type DiscussionResolution =
 
 /** The part of a project the discussion needs; a `Project` is one. */
 export interface DiscussionProject {
+  /** URL of the `origin` remote; null without one. */
+  origin: string | null
   longLivedBranches: string[]
   mainCheckout: { path: string; branch: string | null }
   worktrees: { path: string; branch: string | null; missing: boolean }[]
@@ -116,24 +119,45 @@ export function resolveDiscussion(project: DiscussionProject, graph: ProjectGrap
   return { ok: true, target }
 }
 
+/** What to read about the merge request of the branch, by the forge of the remote; null without a remote. */
+function requestToRead(origin: string | null): string | null {
+  if (origin === null) return null
+  switch (forgeOf(origin)) {
+    case 'gitlab':
+      return 'its merge request, if there is one (use glab)'
+    case 'github':
+      return 'its pull request, if there is one (use gh)'
+    case null:
+      return 'its merge request or pull request, if there is one'
+  }
+}
+
 /**
  * The prompt of the discussion. It asks Claude to read the state and to wait, and it holds names
- * only: the branch, the folder, the hash and the long-lived branches, never a commit subject.
+ * only: the branch, the folder, the hash and the long-lived branches, never a commit subject or the
+ * URL of the remote.
  */
-export function discussionPrompt(project: Pick<DiscussionProject, 'longLivedBranches'>, target: DiscussionTarget): string {
+export function discussionPrompt(
+  project: Pick<DiscussionProject, 'origin' | 'longLivedBranches'>,
+  target: DiscussionTarget
+): string {
   const longLived = project.longLivedBranches.filter((name) => SAFE_REF.test(name))
   const against = longLived.length > 0 ? longLived.join(', ') : 'the long-lived branches'
   const subject =
     target.branch === null
       ? `the detached HEAD of the worktree at \`${target.folder}\``
       : `the branch \`${target.branch}\``
+  const request = requestToRead(project.origin)
+  const reading = [
+    `the commits it has that ${against} do not`,
+    `the working tree of the checkout at \`${target.folder}\``,
+    ...(request === null ? [] : [request])
+  ]
   const lines = [
     `Help me work out what is left to do to merge ${subject} and close it. I am looking at commit ${target.hash}.`,
     '',
     'First read the state, without changing anything:',
-    `- the commits it has that ${against} do not;`,
-    `- the working tree of the checkout at \`${target.folder}\`;`,
-    '- its merge request, if there is one (use glab).',
+    ...reading.map((item, index) => `- ${item}${index === reading.length - 1 ? '.' : ';'}`),
     '',
     'Then tell me what is left to do to merge it, or why it should be dropped instead, and wait for my answer.'
   ]
