@@ -329,7 +329,7 @@ describe('createGit', () => {
 })
 
 describe('gitEnvironment', () => {
-  it('sets the environment of tidy.py', () => {
+  it('sets a non-interactive, untranslated, uncoloured environment', () => {
     const env = gitEnvironment({ PATH: '/x' })
     expect(env).toMatchObject({
       GIT_TERMINAL_PROMPT: '0',

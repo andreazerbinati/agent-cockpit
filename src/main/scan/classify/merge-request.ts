@@ -1,6 +1,6 @@
 import type { BranchMergeRequest, MergeRequest } from '@shared/model'
 
-/** The merge requests of one branch grouped like `classify_branch` in tidy.py groups them. */
+/** The merge requests of one branch grouped by state. A `locked` one is in no group. */
 export interface BranchMergeRequests {
   opened: BranchMergeRequest[]
   /** Newest `mergedAt` first; ties and unknown dates keep their input order. */
@@ -42,7 +42,7 @@ export function toPlainMergeRequest(mr: BranchMergeRequest): MergeRequest {
   }
 }
 
-/** tidy.py: `(opened or merged or closed or [None])[0]`. A `locked` merge request is never shown. */
+/** The one merge request to show: an open one, else the newest merged, else a closed one. */
 export function pickMergeRequest(group: BranchMergeRequests): MergeRequest | null {
   const picked = group.opened[0] ?? group.merged[0] ?? group.closed[0]
   return picked ? toPlainMergeRequest(picked) : null

@@ -48,7 +48,7 @@ describe('describeReason', () => {
     ).toBe('MR !7 merged into develop on 2026-05-02')
   })
 
-  it('composes the wrapped reasons like the script does', () => {
+  it('composes the wrapped reasons into one sentence', () => {
     const p = classifyWith(
       [worktree({ branch: 'feat-x', detached: false, tree: tree({ activityAt: daysAgo(1) }) })],
       [branch({ mergedInto: 'origin/main', upstream: 'origin/feat-x' })]

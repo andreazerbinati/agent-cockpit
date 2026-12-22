@@ -8,6 +8,11 @@ describe('worktree rule 1: missing', () => {
     expect(p.worktrees[0]?.unmerged).toBe(false)
   })
 
+  it('wins over a worktree of the Claude app and over a lock', () => {
+    const p = classifyWith([worktree({ missing: true, sha: null, tree: null, origin: 'claude-app', locked: true })])
+    expect(p.worktrees[0]?.verdict.reason).toBe('worktree-missing')
+  })
+
   it('is not made keep by recent use and does not touch its branch', () => {
     const p = classifyWith(
       [worktree({ missing: true, sha: null, tree: null, branch: 'feat-x', detached: false })],
@@ -24,6 +29,11 @@ describe('worktree rule 2: managed by the Claude app', () => {
     expect(p.worktrees[0]?.verdict).toEqual({ class: 'keep', reason: 'claude-app-managed' })
   })
 
+  it('wins over a lock', () => {
+    const p = classifyWith([worktree({ origin: 'claude-app', locked: true })])
+    expect(p.worktrees[0]?.verdict.reason).toBe('claude-app-managed')
+  })
+
   it('stays keep when dirty', () => {
     const p = classifyWith([worktree({ origin: 'claude-app', tree: tree({ modified: 4 }) })])
     expect(p.worktrees[0]?.verdict.reason).toBe('claude-app-managed')
@@ -36,6 +46,11 @@ describe('worktree rule 3: locked', () => {
     expect(p.worktrees[0]?.verdict).toEqual({ class: 'keep', reason: 'locked' })
   })
 
+  it('wins over a failed git status', () => {
+    const p = classifyWith([worktree({ locked: true, tree: tree({ statusOk: false }) })])
+    expect(p.worktrees[0]?.verdict.reason).toBe('locked')
+  })
+
   it('wins over a dirty tree', () => {
     const p = classifyWith([worktree({ locked: true, tree: tree({ untracked: 1 }) })])
     expect(p.worktrees[0]?.verdict.reason).toBe('locked')
@@ -46,6 +61,11 @@ describe('worktree rule 4: git status failed', () => {
   it('is review', () => {
     const p = classifyWith([worktree({ tree: tree({ statusOk: false }) })])
     expect(p.worktrees[0]?.verdict).toEqual({ class: 'review', reason: 'status-failed' })
+  })
+
+  it('wins over an operation in progress', () => {
+    const p = classifyWith([worktree({ tree: tree({ statusOk: false, ops: ['merge'] }) })])
+    expect(p.worktrees[0]?.verdict.reason).toBe('status-failed')
   })
 })
 
@@ -121,6 +141,13 @@ describe('worktree rule 6: on a branch', () => {
     expect(p.worktrees[0]?.verdict.class).toBe('keep')
   })
 
+  it('is not idle at 60 whole days, and is at 61', () => {
+    const on = (activityAt: number) =>
+      classifyWith([worktree({ branch: 'feat-x', detached: false, tree: tree({ activityAt }) })], [branch()])
+    expect(on(daysAgo(61) + 1).worktrees[0]?.verdict.reason).toBe('clean-branch')
+    expect(on(daysAgo(61)).worktrees[0]?.verdict.reason).toBe('clean-idle-branch')
+  })
+
   it('honors the staleDays option', () => {
     const p = classifyWith(
       [worktree({ branch: 'feat-x', detached: false, tree: tree({ activityAt: daysAgo(10) }) })],
@@ -158,7 +185,7 @@ describe('worktree rule 8: detached with local-only commits', () => {
     expect(p.worktrees[0]?.unmerged).toBe(true)
   })
 
-  it('is pending with 0 commits when the count could not be read (as in the script)', () => {
+  it('is pending with 0 commits when the count could not be read (only a count of 0 proves it is safe)', () => {
     const p = classifyWith([worktree({ localOnlyCommits: null })])
     expect(p.worktrees[0]?.verdict).toEqual({
       class: 'pending',
@@ -200,6 +227,17 @@ describe('worktree rule 9: safe worktree with recent activity', () => {
   it('stays safe when the activity is older than the recent days', () => {
     const p = classifyWith([worktree({ tree: tree({ activityAt: daysAgo(4) }) })])
     expect(p.worktrees[0]?.verdict.class).toBe('safe')
+  })
+
+  it('applies just under the recent days, not at exactly that age', () => {
+    const at = (activityAt: number) => classifyWith([worktree({ tree: tree({ activityAt }) })]).worktrees[0]?.verdict.reason
+    expect(at(daysAgo(3) + 1)).toBe('recently-used')
+    expect(at(daysAgo(3))).toBe('detached-on-remote')
+  })
+
+  it('leaves a worktree that is not safe alone', () => {
+    const p = classifyWith([worktree({ localOnlyCommits: 3, tree: tree({ activityAt: daysAgo(1) }) })])
+    expect(p.worktrees[0]?.verdict.reason).toBe('detached-local-commits')
   })
 
   it('does not apply when the activity time could not be read', () => {

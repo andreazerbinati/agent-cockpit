@@ -9,7 +9,6 @@ Agent Cockpit is a read-only macOS app. It shows every git repository under the 
 - `git`.
 - `glab`, optional. It is used only by "Fetch & merge requests", and must be authenticated for the GitLab host of your repositories.
 - `gh`, optional. It is used only by "Fetch & merge requests", to read the open issues of the repositories on github.com, and must be authenticated for github.com.
-- Python, only for `npm run compare`, which also needs a script that is not in this repository (see Checks).
 
 ## Run
 
@@ -67,10 +66,7 @@ A value the app cannot use is ignored, and the settings page says which kind.
 npm test           # Vitest suite
 npm run typecheck  # node and web sides, no emit
 npm run lint       # ESLint
-npm run compare    # checks that the cockpit gives the same facts and classes as tidy.py
 ```
-
-`npm run compare` runs `tidy.py`, the script of the author's own `tidy-up` skill that the class rules were ported from. The script is not part of this repository, so the command works only where that skill is installed.
 
 ## What it reads and what it never does
 

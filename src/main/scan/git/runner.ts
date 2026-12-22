@@ -258,9 +258,10 @@ export const FETCH_PRUNE_ARGS: readonly string[] = [
 ]
 
 /**
- * The environment of `tidy.py`. `GIT_*` variables of the parent are dropped, so that a shell
- * exporting `GIT_DIR` or `GIT_CONFIG_*` cannot redirect the reads; only `GIT_SSH_COMMAND` is kept
- * when the parent sets one.
+ * The environment of every git call: no prompt for credentials, no optional locks (a read does
+ * not rewrite the index), untranslated and uncoloured output. `GIT_*` variables of the parent are
+ * dropped, so that a shell exporting `GIT_DIR` or `GIT_CONFIG_*` cannot redirect the reads; only
+ * `GIT_SSH_COMMAND` is kept when the parent sets one.
  */
 export function gitEnvironment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const inherited: NodeJS.ProcessEnv = {}
