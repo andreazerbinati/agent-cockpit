@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CHANNELS } from '@shared/ipc'
-import { MAX_SCAN_EXCLUDE } from '@shared/settings'
+import { MAX_LONG_LIVED, MAX_SCAN_EXCLUDE } from '@shared/settings'
 import type { Cockpit } from './cockpit'
 import {
   isFromMainFrame,
   parseDigestTarget,
   parseDiscussAction,
   parseOptionalProjectId,
+  parseApplications,
+  parseBranchRules,
   parseScanOptions,
   parseTarget,
   parseText,
@@ -95,6 +97,57 @@ describe('parseScanOptions', () => {
   })
 })
 
+describe('parseBranchRules', () => {
+  const rules = { longLivedNames: ['main'], longLivedPrefixes: ['release/'], staleDays: 60, recentDays: 3 }
+
+  it('gives a fresh object with the four fields only', () => {
+    const parsed = parseBranchRules({ ...rules, file: '/etc' })
+    expect(parsed).toEqual(rules)
+    expect(parsed.longLivedNames).not.toBe(rules.longLivedNames)
+    expect(parsed.longLivedPrefixes).not.toBe(rules.longLivedPrefixes)
+  })
+
+  it('accepts the longest lists', () => {
+    const list = Array.from({ length: MAX_LONG_LIVED }, () => 'a'.repeat(255))
+    expect(parseBranchRules({ ...rules, longLivedNames: list, longLivedPrefixes: list }).longLivedNames).toEqual(list)
+  })
+
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['an array', Object.assign([], rules)],
+    ['no names', { ...rules, longLivedNames: undefined }],
+    ['prefixes that are not a list', { ...rules, longLivedPrefixes: 'release/' }],
+    ['a name that is not a string', { ...rules, longLivedNames: [1] }],
+    ['a list with a hole', { ...rules, longLivedPrefixes: new Array(1) }],
+    ['a name that is too long', { ...rules, longLivedNames: ['a'.repeat(256)] }],
+    ['a list that is too long', { ...rules, longLivedNames: new Array(MAX_LONG_LIVED + 1).fill('a') }],
+    ['days that are a string', { ...rules, staleDays: '60' }],
+    ['days that are not a number', { ...rules, recentDays: NaN }]
+  ])('rejects %s', (_name, value) => {
+    expect(() => parseBranchRules(value)).toThrow(TypeError)
+  })
+})
+
+describe('parseApplications', () => {
+  it('gives the two names only', () => {
+    expect(parseApplications({ editorApp: 'Zed', terminalApp: '', other: 1 })).toEqual({
+      editorApp: 'Zed',
+      terminalApp: ''
+    })
+  })
+
+  it.each([
+    ['undefined', undefined],
+    ['an array', []],
+    ['no editor', { terminalApp: 'iTerm' }],
+    ['a terminal that is not a string', { editorApp: 'Zed', terminalApp: 1 }],
+    ['a name that is too long', { editorApp: 'a'.repeat(4097), terminalApp: 'iTerm' }]
+  ])('rejects %s', (_name, value) => {
+    expect(() => parseApplications(value)).toThrow(TypeError)
+  })
+})
+
 describe('isFromMainFrame', () => {
   const mainFrame = { name: 'main' }
   const contents = { mainFrame }
@@ -139,6 +192,8 @@ describe('registerIpc', () => {
       removeScanFolder: vi.fn().mockResolvedValue('removed'),
       setScanOptions: vi.fn().mockResolvedValue('set'),
       chooseKnowledgeFolder: vi.fn().mockResolvedValue('chosen'),
+      setBranchRules: vi.fn().mockResolvedValue('rules'),
+      setApplications: vi.fn().mockResolvedValue('applications'),
       showSettingsFile: vi.fn().mockResolvedValue(undefined)
     }
     const readSkills = vi.fn().mockResolvedValue('skills')
@@ -196,6 +251,12 @@ describe('registerIpc', () => {
     expect(settings.chooseKnowledgeFolder).toHaveBeenCalledWith()
     await call(CHANNELS.showSettingsFile, '/etc')
     expect(settings.showSettingsFile).toHaveBeenCalledWith()
+    const rules = { longLivedNames: ['trunk'], longLivedPrefixes: [], staleDays: 30, recentDays: 1 }
+    expect(await call(CHANNELS.setBranchRules, { ...rules, other: 1 })).toBe('rules')
+    expect(settings.setBranchRules).toHaveBeenCalledWith(rules)
+    const applications = { editorApp: 'Zed', terminalApp: 'Ghostty' }
+    expect(await call(CHANNELS.setApplications, { ...applications, other: 1 })).toBe('applications')
+    expect(settings.setApplications).toHaveBeenCalledWith(applications)
   })
 
   it('rejects bad settings arguments without calling the actions', () => {
@@ -204,8 +265,12 @@ describe('registerIpc', () => {
     expect(() => call(CHANNELS.removeScanFolder, '')).toThrow(TypeError)
     expect(() => call(CHANNELS.setScanOptions, undefined)).toThrow(TypeError)
     expect(() => call(CHANNELS.setScanOptions, { maxDepth: 2, exclude: [1] })).toThrow(TypeError)
+    expect(() => call(CHANNELS.setBranchRules, {})).toThrow(TypeError)
+    expect(() => call(CHANNELS.setApplications, { editorApp: 'Zed' })).toThrow(TypeError)
     expect(settings.removeScanFolder).not.toHaveBeenCalled()
     expect(settings.setScanOptions).not.toHaveBeenCalled()
+    expect(settings.setBranchRules).not.toHaveBeenCalled()
+    expect(settings.setApplications).not.toHaveBeenCalled()
   })
 
   it('rejects bad arguments without calling the service', () => {

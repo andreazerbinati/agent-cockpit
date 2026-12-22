@@ -1,4 +1,5 @@
 import type { Millis } from '@shared/model'
+import { DEFAULT_RECENT_DAYS, DEFAULT_STALE_DAYS } from '@shared/settings'
 
 export interface ClassifyOptions {
   /** A pushed branch, or a clean worktree on a `keep` branch, idle longer than this many days needs a look. */
@@ -7,7 +8,10 @@ export interface ClassifyOptions {
   recentDays: number
 }
 
-export const DEFAULT_CLASSIFY_OPTIONS: ClassifyOptions = { staleDays: 60, recentDays: 3 }
+export const DEFAULT_CLASSIFY_OPTIONS: ClassifyOptions = {
+  staleDays: DEFAULT_STALE_DAYS,
+  recentDays: DEFAULT_RECENT_DAYS
+}
 
 export const DAY_MS = 86_400_000
 

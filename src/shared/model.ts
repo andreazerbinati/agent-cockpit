@@ -127,7 +127,7 @@ export interface BranchFacts {
   /** Path of the worktree (or main checkout) that has it checked out. */
   worktreePath: string | null
   checkedOutInMain: boolean
-  /** The name is a long-lived branch name (the list, the project default, or `release/*`). */
+  /** The name is a long-lived branch name (the project default, or one the settings list by name or prefix). */
   isLongLived: boolean
   /** First long-lived remote branch that contains the tip, e.g. `origin/main`. */
   mergedInto: string | null

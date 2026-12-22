@@ -1,6 +1,6 @@
 import type { DiscussAction } from './discussion'
 import type { ProjectGraph, Snapshot } from './model'
-import type { ScanOptions, SettingsView } from './settings'
+import type { BranchRules, OpenApplications, ScanOptions, SettingsView } from './settings'
 import type { SkillsRead } from './skills'
 
 /** Where a path can be opened. */
@@ -62,6 +62,13 @@ export interface CockpitApi {
   setScanOptions(options: ScanOptions): Promise<SettingsView>
   /** Opens the system folder dialog to choose the knowledge folder. Unchanged when the dialog is cancelled. */
   chooseKnowledgeFolder(): Promise<SettingsView>
+  /**
+   * Changes which branches are long-lived and the thresholds of the class rules, and reads the
+   * projects again; rejects values the rules of `shared/settings.ts` refuse.
+   */
+  setBranchRules(rules: BranchRules): Promise<SettingsView>
+  /** Changes the names of the editor and terminal applications; rejects anything that is not a name, such as a path. */
+  setApplications(applications: OpenApplications): Promise<SettingsView>
   /** Shows `settings.json` in the Finder, or its folder while the file does not exist. */
   showSettingsFile(): Promise<void>
 }
@@ -90,4 +97,6 @@ export const CHANNELS = {
   setScanOptions: 'cockpit:set-scan-options',
   chooseKnowledgeFolder: 'cockpit:choose-knowledge-folder',
   showSettingsFile: 'cockpit:show-settings-file',
+  setBranchRules: 'cockpit:set-branch-rules',
+  setApplications: 'cockpit:set-applications',
 } as const

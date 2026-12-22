@@ -747,6 +747,57 @@ describe('applySettings', () => {
   })
 })
 
+describe('the branch rules', () => {
+  const RULES = { longLivedNames: ['trunk'], longLivedPrefixes: ['rel-'], staleDays: 30, recentDays: 1 }
+
+  it('reads and classifies with those of the settings, and with the new ones after applySettings', async () => {
+    const { h, cockpit } = build()
+    h.world.paths = ['/dev/a']
+    await cockpit.start()
+    expect(h.calls.readFactsRules).toEqual([{ longLivedNames: ['main'], longLivedPrefixes: ['release/'] }])
+    expect(h.calls.classifyThresholds).toEqual([{ staleDays: 60, recentDays: 3 }])
+
+    h.world.settings.branches = RULES
+    await cockpit.applySettings()
+    expect(h.calls.readFactsRules[1]).toEqual({ longLivedNames: ['trunk'], longLivedPrefixes: ['rel-'] })
+    expect(h.calls.classifyThresholds[1]).toEqual({ staleDays: 30, recentDays: 1 })
+  })
+
+  it('gives them to the read of one project too', async () => {
+    const { h, cockpit } = build()
+    h.world.paths = ['/dev/a']
+    await cockpit.start()
+    h.world.settings.branches = RULES
+    await cockpit.applySettings()
+
+    await cockpit.refreshLocal('/dev/a')
+    expect(h.calls.readFactsRules[2]).toEqual({ longLivedNames: ['trunk'], longLivedPrefixes: ['rel-'] })
+    expect(h.calls.classifyThresholds[2]).toEqual({ staleDays: 30, recentDays: 1 })
+  })
+
+  it('reads a project again when the read it would join started with the previous rules', async () => {
+    const { h, cockpit } = build()
+    h.world.paths = ['/dev/a']
+    await cockpit.start()
+    const gate = deferred()
+    h.world.gates.set('/dev/a', gate)
+    const refresh = cockpit.refreshLocal('/dev/a')
+    await settle()
+
+    h.world.settings.branches = RULES
+    const applied = cockpit.applySettings()
+    await settle()
+    gate.release()
+    await Promise.all([refresh, applied])
+
+    expect(h.calls.classifyThresholds).toEqual([
+      { staleDays: 60, recentDays: 3 },
+      { staleDays: 60, recentDays: 3 },
+      { staleDays: 30, recentDays: 1 }
+    ])
+  })
+})
+
 describe('sessions', () => {
   it('joins sessions to projects and marks the project active', async () => {
     const { h, cockpit } = build()

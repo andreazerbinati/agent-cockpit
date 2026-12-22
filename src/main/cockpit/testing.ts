@@ -196,6 +196,10 @@ export interface Harness {
     /** One entry per `discover` call: what it was given. */
     discoverArgs: { folders: string[]; maxDepth: number; exclude: string[] }[]
     readFacts: string[]
+    /** One entry per `readFacts` call: the long-lived names and prefixes it was given. */
+    readFactsRules: { longLivedNames: string[]; longLivedPrefixes: string[] }[]
+    /** One entry per `classify` call: the thresholds it was given. */
+    classifyThresholds: { staleDays: number; recentDays: number }[]
     readGraph: string[]
     fetchPrune: string[]
     readMergeRequests: string[]
@@ -226,7 +230,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
       foldersFromFile: true,
       maxDepth: 5,
       exclude: ['archive', 'node_modules'],
-      knowledgeFolder: '/dev/knowledge'
+      knowledgeFolder: '/dev/knowledge',
+      branches: { longLivedNames: ['main'], longLivedPrefixes: ['release/'], staleDays: 60, recentDays: 3 }
     },
     missingFolders: new Set(),
     paths: [],
@@ -254,6 +259,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     discover: 0,
     discoverArgs: [],
     readFacts: [],
+    readFactsRules: [],
+    classifyThresholds: [],
     readGraph: [],
     fetchPrune: [],
     readMergeRequests: [],
@@ -295,8 +302,9 @@ export function createHarness(options: HarnessOptions = {}): Harness {
                 folders: folders.map((path) => ({ path, found: found.includes(path) }))
               })
             },
-            readFacts: async (path, _mergeRequests, now): Promise<ProjectFacts> => {
+            readFacts: async (path, _mergeRequests, now, { longLivedNames, longLivedPrefixes }): Promise<ProjectFacts> => {
               calls.readFacts.push(path)
+              calls.readFactsRules.push({ longLivedNames, longLivedPrefixes })
               await world.gates.get(path)?.promise
               if (world.failing.has(path)) throw new Error(`boom ${path}\n    at stack frame`)
               const project = world.projects.get(path) ?? makeProject(path)
@@ -342,8 +350,9 @@ export function createHarness(options: HarnessOptions = {}): Harness {
           }
         }
       : null,
-    classify: (facts) => {
+    classify: (facts, _now, { staleDays, recentDays }) => {
       calls.classify += 1
+      calls.classifyThresholds.push({ staleDays, recentDays })
       return facts as ClassifiedProject
     },
     sessionReader: {

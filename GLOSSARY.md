@@ -60,7 +60,7 @@ A local branch, or a worktree on a detached HEAD, whose work is neither in a lon
 _Avoid_: detached branch, orphan branch, stale branch
 
 **Long-lived branch**:
-A remote branch that other branches merge into and that is never itself merged away, such as the default branch.
+A remote branch that other branches merge into and that is never itself merged away, such as the default branch. A branch is recognised by its name: it is the project's default branch, or the settings list its name, or it starts with one of the prefixes of the settings. A local branch with such a name is long-lived too.
 _Avoid_: main branch, trunk
 
 **In a long-lived branch**:

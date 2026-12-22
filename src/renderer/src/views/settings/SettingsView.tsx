@@ -1,11 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { PerimeterFolder, Snapshot } from '@shared/model'
 import {
+  isValidAppName,
+  isValidBranchName,
+  isValidBranchPrefix,
+  isValidDays,
   isValidExcludeName,
   isValidScanDepth,
+  MAX_DAYS,
+  MAX_LONG_LIVED,
   MAX_SCAN_DEPTH,
   MAX_SCAN_EXCLUDE,
+  MIN_DAYS,
   MIN_SCAN_DEPTH,
+  type BranchRules,
+  type OpenApplications,
   type SettingsView as Settings,
   type SettingsWarning
 } from '@shared/settings'
@@ -17,15 +26,42 @@ import { Section } from '../../components/Section'
 import { Spinner } from '../../components/Spinner'
 import { ThemeToggle } from '../../components/ThemeToggle'
 import { ArrowLeftIcon, CloseIcon, FolderIcon, WarningIcon } from '../../components/icons'
+import { Alert, DraftField, ListField } from './fields'
 
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
   | { status: 'ready'; settings: Settings }
 
+/** The fields saved when they lose the focus: a save of one disables that field only. */
+const DRAFT_PLACES = ['depth', 'staleDays', 'recentDays', 'editorApp', 'terminalApp'] as const
+type DraftPlace = (typeof DRAFT_PLACES)[number]
+
 /** The control a call was asked from: the message of a rejection is shown next to it. */
-type ChangePlace = 'folders' | 'depth' | 'exclude' | 'knowledge'
+type ChangePlace = 'folders' | 'exclude' | 'longLivedNames' | 'longLivedPrefixes' | 'knowledge' | DraftPlace
 type Place = ChangePlace | 'file'
+
+function isDraftPlace(place: Place): place is DraftPlace {
+  return (DRAFT_PLACES as readonly Place[]).includes(place)
+}
+
+/** The number of days that was typed; null when it is not one the rules accept. */
+function parseDays(text: string): number | null {
+  const days = text.trim() === '' ? NaN : Number(text)
+  return isValidDays(days) ? days : null
+}
+
+function parseDepth(text: string): number | null {
+  const depth = text.trim() === '' ? NaN : Number(text)
+  return isValidScanDepth(depth) ? depth : null
+}
+
+function parseAppName(text: string): string | null {
+  const name = text.trim()
+  return isValidAppName(name) ? name : null
+}
+
+const DAYS_MESSAGE = `Enter a whole number from ${MIN_DAYS} to ${MAX_DAYS}`
 
 const WARNING_TEXT: Record<SettingsWarning, string> = {
   'invalid-json':
@@ -33,18 +69,10 @@ const WARNING_TEXT: Record<SettingsWarning, string> = {
   'invalid-folder': 'Some scanned folders in the file are not absolute paths and are ignored.',
   'invalid-depth': `The depth in the file is not a whole number from ${MIN_SCAN_DEPTH} to ${MAX_SCAN_DEPTH}; the default is used.`,
   'invalid-exclude': 'Some skipped names in the file are not folder names and are ignored.',
-  'invalid-knowledge-folder': 'The knowledge folder in the file is not an absolute path; the default is used.'
-}
-
-const FIELD =
-  'h-7 rounded-md border border-line-strong bg-bg px-2 text-sm text-fg placeholder:text-faint focus-visible:outline-offset-0 disabled:opacity-45'
-
-function Alert({ id, inline = false, children }: { id?: string; inline?: boolean; children: ReactNode }) {
-  return (
-    <p id={id} role="alert" className={`m-0 text-sm text-danger ${inline ? 'min-w-0' : 'mt-1.5'}`}>
-      {children}
-    </p>
-  )
+  'invalid-knowledge-folder': 'The knowledge folder in the file is not an absolute path; the default is used.',
+  'invalid-long-lived': 'Some long-lived branch names or prefixes in the file are not valid and are ignored.',
+  'invalid-days': `A number of days in the file is not a whole number from ${MIN_DAYS} to ${MAX_DAYS}; the default is used.`,
+  'invalid-application': 'An application in the file is not a name the app can use; the default is used.'
 }
 
 function Subtitle({ children }: { children: ReactNode }) {
@@ -101,190 +129,9 @@ function FolderPath({ path }: { path: string }) {
   )
 }
 
-function DepthField({
-  saved,
-  disabled,
-  failure,
-  onClearFailure,
-  onSave
-}: {
-  saved: number
-  disabled: boolean
-  failure: ReactNode
-  onClearFailure: () => void
-  /** Settles when the depth was saved or refused. `focus`: see `change` in `SettingsView`. */
-  onSave: (depth: number, focus: Element[]) => Promise<unknown>
-}) {
-  // What is typed and not saved yet; null shows the saved depth.
-  const [draft, setDraft] = useState<string | null>(null)
-  const [invalid, setInvalid] = useState(false)
-  const discarding = useRef(false)
-
-  const commit = async (focus: Element[]): Promise<void> => {
-    if (draft === null || disabled) return
-    const depth = draft.trim() === '' ? NaN : Number(draft)
-    if (!isValidScanDepth(depth)) {
-      setInvalid(true)
-      onClearFailure()
-      return
-    }
-    if (depth !== saved) await onSave(depth, focus)
-    setDraft(null)
-  }
-
-  return (
-    <div className="mt-5">
-      <div className="flex items-center gap-2">
-        <label htmlFor="scan-depth" className="text-sm font-medium text-fg">
-          Depth
-        </label>
-        <input
-          id="scan-depth"
-          type="number"
-          min={MIN_SCAN_DEPTH}
-          max={MAX_SCAN_DEPTH}
-          step={1}
-          value={draft ?? String(saved)}
-          disabled={disabled}
-          aria-invalid={invalid}
-          aria-describedby={invalid ? 'scan-depth-unit scan-depth-error' : 'scan-depth-unit'}
-          onChange={(e) => {
-            setDraft(e.target.value)
-            setInvalid(false)
-            onClearFailure()
-          }}
-          onBlur={() => {
-            if (!discarding.current) void commit([])
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void commit([e.currentTarget])
-            if (e.key === 'Escape') {
-              setDraft(null)
-              setInvalid(false)
-              discarding.current = true
-              e.currentTarget.blur()
-              discarding.current = false
-            }
-          }}
-          className={`${FIELD} w-16`}
-        />
-        <span id="scan-depth-unit" className="shrink-0 text-sm text-muted">
-          levels below each folder
-        </span>
-        {/* On the same line: a message that moved what is below would make the click that caused the blur miss. */}
-        {invalid && (
-          <Alert id="scan-depth-error" inline>{`Enter a whole number from ${MIN_SCAN_DEPTH} to ${MAX_SCAN_DEPTH}`}</Alert>
-        )}
-        {failure}
-      </div>
-    </div>
-  )
-}
-
-function ExcludeField({
-  names,
-  disabled,
-  failure,
-  onClearFailure,
-  onSave
-}: {
-  names: string[]
-  disabled: boolean
-  failure: ReactNode
-  onClearFailure: () => void
-  /** Resolves with whether the names were saved. `focus`: see `change` in `SettingsView`. */
-  onSave: (edit: (names: string[]) => string[], focus: (Element | null)[]) => Promise<boolean>
-}) {
-  const [text, setText] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const addRef = useRef<HTMLButtonElement>(null)
-
-  const refuse = (message: string): void => {
-    setError(message)
-    onClearFailure()
-  }
-
-  const add = async (): Promise<void> => {
-    const name = text.trim()
-    if (!isValidExcludeName(name)) refuse('Enter a folder name, not a path')
-    else if (names.includes(name)) refuse('Already in the list')
-    else if (names.length >= MAX_SCAN_EXCLUDE) refuse(`The list can hold ${MAX_SCAN_EXCLUDE} names at most`)
-    else if (await onSave((latest) => [...latest, name], [document.activeElement])) setText('')
-  }
-
-  const remove = (name: string): void => {
-    setError(null)
-    void onSave(
-      (latest) => latest.filter((n) => n !== name),
-      [document.activeElement, addRef.current]
-    )
-  }
-
-  return (
-    <div className="mt-5">
-      <h3 id="skipped-names" className="text-sm font-medium text-fg">
-        Skipped names
-      </h3>
-      <p className="m-0 mt-0.5 text-sm text-muted">Folders with these names are never entered, at any depth.</p>
-      {names.length > 0 && (
-        <ul aria-labelledby="skipped-names" className="m-0 mt-2 flex list-none flex-wrap gap-1.5 p-0">
-          {names.map((name) => (
-            <li
-              key={name}
-              className="inline-flex max-w-full items-center rounded-md border border-line-strong bg-raised pl-2 text-sm text-fg"
-            >
-              <code className="truncate" title={name}>
-                {name}
-              </code>
-              <IconButton
-                label={`Stop skipping ${name}`}
-                disabled={disabled}
-                onClick={() => remove(name)}
-                className="shrink-0"
-              >
-                <CloseIcon size={12} />
-              </IconButton>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="mt-2 flex items-center gap-2">
-        <input
-          type="text"
-          aria-label="Folder name to skip"
-          aria-invalid={error !== null}
-          aria-describedby={error === null ? undefined : 'skipped-name-error'}
-          value={text}
-          placeholder="Folder name"
-          disabled={disabled}
-          onChange={(e) => {
-            setText(e.target.value)
-            setError(null)
-            onClearFailure()
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void add()
-            if (e.key === 'Escape') {
-              setText('')
-              setError(null)
-              onClearFailure()
-              e.currentTarget.blur()
-            }
-          }}
-          className={`${FIELD} w-48`}
-        />
-        <Button ref={addRef} disabled={disabled} onClick={() => void add()}>
-          Add name
-        </Button>
-      </div>
-      {error !== null && <Alert id="skipped-name-error">{error}</Alert>}
-      {failure}
-    </div>
-  )
-}
-
 /**
- * The settings page: which folders are scanned and how, and where the digests are. Each change is saved
+ * The settings page: which folders are scanned and how, which branches are long-lived, where the digests
+ * are and which applications open a checkout. Each change is saved
  * at once and answered with the settings in effect; what was found in each folder comes from the snapshot.
  */
 export function SettingsView({ onBack }: { onBack: () => void }) {
@@ -293,7 +140,7 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [busy, setBusy] = useState(false)
-  const [savingDepth, setSavingDepth] = useState(false)
+  const [saving, setSaving] = useState<Partial<Record<DraftPlace, boolean>>>({})
   const [failures, setFailures] = useState<Partial<Record<Place, string>>>({})
   const heading = useRef<HTMLHeadingElement>(null)
   const addFolderRef = useRef<HTMLButtonElement>(null)
@@ -342,21 +189,22 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
   }, [onBack])
 
   // The controls are disabled while a change runs, and a removed row is gone after it: both drop the focus.
+  const savingField = DRAFT_PLACES.some((place) => saving[place])
   useLayoutEffect(() => {
-    if (busy || savingDepth) return
+    if (busy || savingField) return
     const targets = focusAfter.current
     focusAfter.current = []
     if (document.activeElement !== null && document.activeElement !== document.body) return
     const target = targets.find((el) => el?.isConnected)
     if (target instanceof HTMLElement) target.focus()
-  }, [busy, savingDepth])
+  }, [busy, savingField])
 
   const clearFailure = (place: Place): void => setFailures((f) => ({ ...f, [place]: undefined }))
 
   /**
    * Runs one change after those already asked for, and shows the settings it resolves with; resolves with
    * whether it was saved. `call` gets the settings in effect when it runs, which may be newer than those on screen.
-   * A depth save disables only its own field: the click that took the focus from the field must still land.
+   * A save of a draft field disables only that field: the click that took the focus from it must still land.
    * `focus`: the elements to give the focus back to when the change dropped it; the first one still on the page gets it.
    */
   const change = async (
@@ -364,11 +212,14 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
     call: (latest: Settings) => Promise<Settings>,
     focus: (Element | null)[] = [document.activeElement]
   ): Promise<boolean> => {
-    const setRunning = place === 'depth' ? setSavingDepth : setBusy
-    if (busy || (place === 'depth' && savingDepth)) return false
+    const setRunning = (running: boolean): void => {
+      if (isDraftPlace(place)) setSaving((s) => ({ ...s, [place]: running }))
+      else setBusy(running)
+    }
+    if (busy || (isDraftPlace(place) && saving[place])) return false
     focusAfter.current = focus
     setRunning(true)
-    if (place === 'depth') clearFailure(place)
+    if (isDraftPlace(place)) clearFailure(place)
     else setFailures({})
 
     const previous = lastChange.current
@@ -407,7 +258,22 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
   }
 
   const failureAt = (place: Place): ReactNode =>
-    failures[place] !== undefined && <Alert inline={place === 'depth'}>{failures[place]}</Alert>
+    failures[place] !== undefined && <Alert inline={isDraftPlace(place)}>{failures[place]}</Alert>
+
+  /** What every draft field gets from the page. */
+  const draftProps = (place: DraftPlace) => ({
+    disabled: busy || saving[place] === true,
+    failure: failureAt(place),
+    onClearFailure: () => clearFailure(place)
+  })
+
+  /** Saves one of the branch rules, on top of those in effect when the save runs. */
+  const saveRules = (place: ChangePlace, edit: (rules: BranchRules) => Partial<BranchRules>, focus: (Element | null)[]) =>
+    change(place, ({ branches }) => api.setBranchRules({ ...branches, ...edit(branches) }), focus)
+
+  const saveApplication = (place: keyof OpenApplications, name: string, focus: Element[]) =>
+    change(place, ({ applications }) => api.setApplications({ ...applications, [place]: name }), focus)
+
   const settings = state.status === 'ready' ? state.settings : null
 
   return (
@@ -476,17 +342,34 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
               </div>
               {failureAt('folders')}
 
-              <DepthField
-                saved={settings.maxDepth}
-                disabled={busy || savingDepth}
-                failure={failureAt('depth')}
-                onClearFailure={() => clearFailure('depth')}
-                onSave={(maxDepth, focus) =>
-                  change('depth', ({ exclude }) => api.setScanOptions({ maxDepth, exclude }), focus)
-                }
-              />
-              <ExcludeField
-                names={settings.exclude}
+              <div className="mt-5">
+                <DraftField
+                  id="scan-depth"
+                  label="Depth"
+                  unit="levels below each folder"
+                  inputClassName="w-16"
+                  range={{ min: MIN_SCAN_DEPTH, max: MAX_SCAN_DEPTH }}
+                  saved={settings.maxDepth}
+                  parse={parseDepth}
+                  invalidMessage={`Enter a whole number from ${MIN_SCAN_DEPTH} to ${MAX_SCAN_DEPTH}`}
+                  {...draftProps('depth')}
+                  onSave={(maxDepth, focus) =>
+                    change('depth', ({ exclude }) => api.setScanOptions({ maxDepth, exclude }), focus)
+                  }
+                />
+              </div>
+              <ListField
+                title="Skipped names"
+                hint="Folders with these names are never entered, at any depth."
+                values={settings.exclude}
+                max={MAX_SCAN_EXCLUDE}
+                isValid={isValidExcludeName}
+                invalidMessage="Enter a folder name, not a path"
+                fullMessage={`The list can hold ${MAX_SCAN_EXCLUDE} names at most`}
+                inputLabel="Folder name to skip"
+                placeholder="Folder name"
+                addText="Add name"
+                removeLabel={(name) => `Stop skipping ${name}`}
                 disabled={busy}
                 failure={failureAt('exclude')}
                 onClearFailure={() => clearFailure('exclude')}
@@ -500,6 +383,78 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
               />
             </Section>
 
+            <Section title="Branches">
+              <Subtitle>Other branches merge into the long-lived ones, and unmerged work is measured against them</Subtitle>
+              <ListField
+                title="Long-lived names"
+                hint="A branch with one of these names is long-lived. The default branch of a project always is."
+                values={settings.branches.longLivedNames}
+                max={MAX_LONG_LIVED}
+                isValid={isValidBranchName}
+                invalidMessage="Enter a whole branch name, without spaces or wildcards"
+                fullMessage={`The list can hold ${MAX_LONG_LIVED} names at most`}
+                inputLabel="Long-lived branch name"
+                placeholder="Branch name"
+                addText="Add long-lived name"
+                removeLabel={(name) => `Remove long-lived name ${name}`}
+                disabled={busy}
+                failure={failureAt('longLivedNames')}
+                onClearFailure={() => clearFailure('longLivedNames')}
+                onSave={(edit, focus) =>
+                  saveRules('longLivedNames', (rules) => ({ longLivedNames: edit(rules.longLivedNames) }), focus)
+                }
+              />
+              <ListField
+                title="Long-lived prefixes"
+                hint="A branch whose name starts with one of these is long-lived too."
+                values={settings.branches.longLivedPrefixes}
+                max={MAX_LONG_LIVED}
+                isValid={isValidBranchPrefix}
+                invalidMessage="Enter the start of a branch name, without spaces or wildcards"
+                fullMessage={`The list can hold ${MAX_LONG_LIVED} prefixes at most`}
+                inputLabel="Long-lived prefix"
+                placeholder="Prefix, such as release/"
+                addText="Add prefix"
+                removeLabel={(prefix) => `Remove long-lived prefix ${prefix}`}
+                disabled={busy}
+                failure={failureAt('longLivedPrefixes')}
+                onClearFailure={() => clearFailure('longLivedPrefixes')}
+                onSave={(edit, focus) =>
+                  saveRules('longLivedPrefixes', (rules) => ({ longLivedPrefixes: edit(rules.longLivedPrefixes) }), focus)
+                }
+              />
+              <div className="mt-5 space-y-3">
+                <DraftField
+                  id="stale-days"
+                  label="Needs a look after"
+                  labelClassName="w-32"
+                  unit="days"
+                  hint="A pushed branch, not merged and with no open merge request, whose last commit is older than this. A clean worktree that was not used for longer than this, when its branch is Keep."
+                  inputClassName="w-20"
+                  range={{ min: MIN_DAYS, max: MAX_DAYS }}
+                  saved={settings.branches.staleDays}
+                  parse={parseDays}
+                  invalidMessage={DAYS_MESSAGE}
+                  {...draftProps('staleDays')}
+                  onSave={(staleDays, focus) => saveRules('staleDays', () => ({ staleDays }), focus)}
+                />
+                <DraftField
+                  id="recent-days"
+                  label="Left alone for"
+                  labelClassName="w-32"
+                  unit="days"
+                  hint="A worktree used within this time is Keep instead of Safe to clean. So is a new branch, never pushed and without commits of its own."
+                  inputClassName="w-20"
+                  range={{ min: MIN_DAYS, max: MAX_DAYS }}
+                  saved={settings.branches.recentDays}
+                  parse={parseDays}
+                  invalidMessage={DAYS_MESSAGE}
+                  {...draftProps('recentDays')}
+                  onSave={(recentDays, focus) => saveRules('recentDays', () => ({ recentDays }), focus)}
+                />
+              </div>
+            </Section>
+
             <Section title="Knowledge folder">
               <Subtitle>Where the digests are read from</Subtitle>
               <div className="flex items-center gap-2">
@@ -510,6 +465,34 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
                 </Button>
               </div>
               {failureAt('knowledge')}
+            </Section>
+
+            <Section title="Applications">
+              <Subtitle>What “Open in the editor” and “Open in the terminal” start</Subtitle>
+              <div className="space-y-2">
+                <DraftField
+                  id="editor-app"
+                  label="Editor"
+                  labelClassName="w-16"
+                  inputClassName="w-64"
+                  saved={settings.applications.editorApp}
+                  parse={parseAppName}
+                  invalidMessage="Enter the name of an application, not a path"
+                  {...draftProps('editorApp')}
+                  onSave={(name, focus) => saveApplication('editorApp', name, focus)}
+                />
+                <DraftField
+                  id="terminal-app"
+                  label="Terminal"
+                  labelClassName="w-16"
+                  inputClassName="w-64"
+                  saved={settings.applications.terminalApp}
+                  parse={parseAppName}
+                  invalidMessage="Enter the name of an application, not a path"
+                  {...draftProps('terminalApp')}
+                  onSave={(name, focus) => saveApplication('terminalApp', name, focus)}
+                />
+              </div>
             </Section>
 
             {settings.warnings.length > 0 && (

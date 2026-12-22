@@ -32,12 +32,15 @@ You can drag the launcher to the Dock or to `/Applications`. At each launch it b
 
 ## Settings
 
-"Settings" in the top bar chooses what the cockpit scans:
+"Settings" in the top bar chooses what the cockpit scans, which branches are long-lived and which applications it opens:
 
 - **Scanned folders.** Every git repository inside one of them is a project. "Add folder…" opens the system folder dialog. With no folder chosen, `~/dev` is scanned when it exists; otherwise the overview asks you to choose one.
 - **Depth.** How many levels below each folder are read: 5 by default, from 1 to 8. A repository is not searched for other repositories inside it.
 - **Skipped names.** Folders with these names are never entered, at any depth: `archive` and `node_modules` by default. Folders whose name starts with a dot are always skipped.
+- **Long-lived branches.** The branch names and prefixes that make a branch long-lived, in every project: by default the names `main`, `master`, `dev`, `develop`, `development`, `lab`, `staging`, `stage`, `production`, `prod` and `release`, and the prefix `release/`. The default branch of a project is always long-lived. There are no wildcards.
+- **Thresholds.** "Needs a look after", 60 days by default: a pushed branch, not merged and with no open merge request, Needs a look when its last commit is older; so does a clean worktree that was not used for longer, when its branch is Keep. "Left alone for", 3 days by default: a worktree used within this time is Keep instead of Safe to clean; so is a new branch, never pushed and without commits of its own.
 - **Knowledge folder.** Where the digests are read from: `~/dev/knowledge` by default.
+- **Applications.** The names of the applications that "Open in the editor" and "Open in the terminal" start.
 
 Each change is applied at once and saved in `settings.json` in the app's data folder, `~/Library/Application Support/agent-cockpit/settings.json`. The page shows the path and opens it in the Finder. The app creates the file at the first change.
 
@@ -48,11 +51,15 @@ The file can also be edited by hand. It is read again at each read of the projec
 | `scan.folders` | List of the scanned folders, as absolute paths; `~` stands for the home folder | `["~/dev"]` when that folder exists |
 | `scan.maxDepth` | Levels below each folder, from 1 to 8 | `5` |
 | `scan.exclude` | List of the folder names that are never entered | `["archive", "node_modules"]` |
+| `branches.longLivedNames` | List of the long-lived branch names; it replaces the default list, and can be empty | the names above |
+| `branches.longLivedPrefixes` | List of the prefixes of long-lived branch names; it replaces the default list, and can be empty | `["release/"]` |
+| `branches.staleDays` | The days of "Needs a look after", from 0 to 3650 | `60` |
+| `branches.recentDays` | The days of "Left alone for", from 0 to 3650 | `3` |
 | `knowledgeFolder` | Absolute path of the knowledge folder | `~/dev/knowledge` |
 | `editorApp` | The application that "Open in the editor" starts | `Visual Studio Code` |
 | `terminalApp` | The application that "Open in the terminal" starts | `iTerm` |
 
-A scan value or a knowledge folder the app cannot use is ignored, and the settings page says which. `editorApp` and `terminalApp` have no field on the page: change them in the file. A name the app cannot use there keeps its default.
+A value the app cannot use is ignored, and the settings page says which kind.
 
 ## Checks
 

@@ -14,25 +14,10 @@ import type {
   WorktreeFacts,
   WorktreeOrigin
 } from '@shared/model'
+import { DEFAULT_LONG_LIVED_NAMES, DEFAULT_LONG_LIVED_PREFIXES, type BranchRules } from '@shared/settings'
 import { mapLimit } from './concurrency'
 import type { GitReader, GitResult } from './runner'
 
-/** The long-lived branch names of `tidy.py`. */
-export const LONG_LIVED_NAMES: ReadonlySet<string> = new Set([
-  'main',
-  'master',
-  'dev',
-  'develop',
-  'development',
-  'lab',
-  'staging',
-  'stage',
-  'production',
-  'prod',
-  'release'
-])
-
-const RELEASE_PREFIX = 'release/'
 const BRANCH_CONCURRENCY = 8
 const APP_POOL = /^[a-z]+-[a-z]+-[0-9a-f]{6}$/
 const OPS: readonly (readonly [string, GitOperation])[] = [
@@ -116,8 +101,20 @@ export function worktreeOrigin(path: string): WorktreeOrigin {
   return 'other'
 }
 
-export function isLongLivedName(name: string, defaultBranch: string | null): boolean {
-  return LONG_LIVED_NAMES.has(name) || name === defaultBranch || name.startsWith(RELEASE_PREFIX)
+/** Which branch names are long-lived in every project, besides its default branch. */
+export type LongLivedRules = Pick<BranchRules, 'longLivedNames' | 'longLivedPrefixes'>
+
+const DEFAULT_LONG_LIVED_RULES: LongLivedRules = {
+  longLivedNames: [...DEFAULT_LONG_LIVED_NAMES],
+  longLivedPrefixes: [...DEFAULT_LONG_LIVED_PREFIXES]
+}
+
+export function isLongLivedName(name: string, defaultBranch: string | null, rules: LongLivedRules): boolean {
+  return (
+    name === defaultBranch ||
+    rules.longLivedNames.includes(name) ||
+    rules.longLivedPrefixes.some((prefix) => name.startsWith(prefix))
+  )
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -299,10 +296,11 @@ export async function readProjectFacts(
   git: GitReader,
   projectPath: string,
   mergeRequests: MergeRequestData | null,
-  now: Millis
+  now: Millis,
+  longLived: LongLivedRules = DEFAULT_LONG_LIVED_RULES
 ): Promise<ProjectFacts> {
   try {
-    return await readFacts(git, projectPath, mergeRequests, now)
+    return await readFacts(git, projectPath, mergeRequests, now, longLived)
   } catch (error) {
     return {
       path: projectPath,
@@ -325,7 +323,8 @@ async function readFacts(
   git: GitReader,
   repo: string,
   mergeRequestData: MergeRequestData | null,
-  now: Millis
+  now: Millis,
+  longLived: LongLivedRules
 ): Promise<ProjectFacts> {
   const failures: string[] = []
 
@@ -346,7 +345,7 @@ async function readFacts(
   let defaultBranch: string | null = headOut.ok && headOut.text.includes('/') ? headOut.text.slice(headOut.text.indexOf('/') + 1) : null
   if (!defaultBranch) defaultBranch = ['main', 'master', 'develop'].find((n) => remoteNames.has(n)) ?? null
   const longLivedBranches = [...remoteNames]
-    .filter((n) => isLongLivedName(n, defaultBranch))
+    .filter((n) => isLongLivedName(n, defaultBranch, longLived))
     .sort()
     .map((n) => `origin/${n}`)
 
@@ -401,7 +400,7 @@ async function readFacts(
       tipDate: Number(f[4] || 0) * 1000,
       worktreePath: f[5] || null,
       checkedOutInMain: mainTree.branch === name,
-      isLongLived: isLongLivedName(name, defaultBranch),
+      isLongLived: isLongLivedName(name, defaultBranch, longLived),
       mergedInto: merged,
       longLivedIn: containing,
       localOnlyCommits: count(unique),
