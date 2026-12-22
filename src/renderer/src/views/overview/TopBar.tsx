@@ -4,6 +4,12 @@ import { useCockpit, fireAndForget } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
 import { hasGitHubProject, oldestLocalRead, oldestMergeRequestRead, type Summary } from '../../state/selectors'
 import { formatAgo, plural, tildify } from '../../lib/format'
+import {
+  STORE_MISSING_TOOLTIP,
+  incompleteSessionsReason,
+  skippedRecordsDetail,
+  skippedRecordsLabel
+} from '../../lib/session-notices'
 import { CLASS_LABEL } from '@shared/reasons'
 import { ClassGlyph } from '../../components/ClassBadge'
 import { Button } from '../../components/Button'
@@ -14,7 +20,8 @@ import { CloudDownIcon, GearIcon, InfoIcon, RefreshIcon, SearchIcon, SkillIcon, 
 export const FETCH_TOOLTIP =
   'Runs git fetch --prune in every project with a remote and reads its merge requests with glab and its open issues with gh. This is the only action that uses the network.'
 
-function SummaryLine({ summary }: { summary: Summary }) {
+function SummaryLine({ summary, sessionsRead }: { summary: Summary; sessionsRead: Snapshot['sessionsRead'] }) {
+  const incomplete = incompleteSessionsReason(sessionsRead)
   return (
     <p className="m-0 flex items-baseline gap-2 text-base" aria-live="polite">
       {summary.waiting > 0 ? (
@@ -22,7 +29,9 @@ function SummaryLine({ summary }: { summary: Summary }) {
           {plural(summary.waiting, 'session')} waiting for you
         </span>
       ) : (
-        <span className="text-muted">Nothing is waiting for you</span>
+        <span className="text-muted" title={incomplete ?? undefined}>
+          {incomplete === null ? 'Nothing is waiting for you' : 'No session found waiting for you'}
+        </span>
       )}
       <span className="text-faint" aria-hidden="true">·</span>
       <span className="text-fg">{summary.running} running</span>
@@ -107,7 +116,7 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
     <header className="shrink-0 border-b border-line bg-surface">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
         <h1 className="text-base font-semibold tracking-tight text-fg">Agent Cockpit</h1>
-        <SummaryLine summary={summary} />
+        <SummaryLine summary={summary} sessionsRead={sessionsRead} />
         <div className="ml-auto flex items-center gap-2">
           <label className="relative block">
             <span className="sr-only">Filter projects</span>
@@ -182,13 +191,13 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
           </Notice>
         )}
         {!sessionsRead.storeFound && (
-          <Notice icon="warning" title="The Claude desktop app's session store was not found, so open sessions may be missing">
+          <Notice icon="warning" title={STORE_MISSING_TOOLTIP}>
             Claude session store not found
           </Notice>
         )}
-        {sessionsRead.storeFound && sessionsRead.warnings.length > 0 && (
-          <Notice icon="warning" title={sessionsRead.warnings.join('\n')}>
-            {`Session store read with ${plural(sessionsRead.warnings.length, 'warning')}`}
+        {sessionsRead.warnings.length > 0 && (
+          <Notice icon="warning" title={skippedRecordsDetail(sessionsRead.warnings)}>
+            {skippedRecordsLabel(sessionsRead.warnings)}
           </Notice>
         )}
         {tools.git === null && <Notice icon="warning">git was not found: nothing can be read</Notice>}

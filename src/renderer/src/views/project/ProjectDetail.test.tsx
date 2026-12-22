@@ -254,6 +254,23 @@ describe('ProjectDetail sessions', () => {
     setup(P.charlie)
     expect(await screen.findByText('No open session in this project.')).toBeTruthy()
   })
+
+  it.each([
+    [
+      { storeFound: false, warnings: [] },
+      'The Claude session store was not found, so only sessions with a running process are shown.'
+    ],
+    [{ storeFound: true, warnings: ['unreadable-record'] }, '1 session record skipped, so a session may be missing.'],
+    [
+      { storeFound: false, warnings: ['unreadable-record', 'unreadable-record'] },
+      'The Claude session store was not found, so only sessions with a running process are shown. 2 session records skipped, so a session with a running process may be missing too.'
+    ]
+  ])('does not say there is none when the sessions were not all read: %o', async (read, reason) => {
+    const fake = createFakeApi({ ...testSnapshot(), sessionsRead: { readAt: 0, ...read } })
+    renderWithApi(<ProjectDetail projectId={P.charlie} onBack={() => undefined} />, fake)
+    expect(await screen.findByText(`No open session found in this project. ${reason}`)).toBeTruthy()
+    expect(screen.queryByText('No open session in this project.')).toBeNull()
+  })
 })
 
 describe('ProjectDetail digests', () => {

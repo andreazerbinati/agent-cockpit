@@ -194,6 +194,20 @@ describe('session reader', () => {
     ])
   })
 
+  it('counts a pid file without a folder as skipped only when its session has no record', async () => {
+    await record('local_a')
+    await record('local_b')
+    await pidFile(10, { hostSessionId: 'local_a', cwd: undefined })
+    await pidFile(11, { sessionId: 'cli-of-local_b', cwd: undefined })
+    await pidFile(12, { cwd: undefined })
+    const result = await createSessionReader({ home, isAlive: alive([10, 11, 12]) }).read()
+    expect(result.sessions.map((s) => [s.id, s.live]).sort()).toEqual([
+      ['local_a', true],
+      ['local_b', true]
+    ])
+    expect(result.warnings).toEqual(['unknown-record-shape'])
+  })
+
   it('reports a missing store without throwing', async () => {
     const empty = await mkdtemp(join(tmpdir(), 'cockpit-empty-'))
     try {
