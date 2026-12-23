@@ -45,7 +45,7 @@ describe('App', () => {
     const fake = createFakeApi(testSnapshot())
     renderWithApi(<App />, fake)
     const button = await screen.findByRole('button', { name: 'Settings' })
-    expect(button.title).toBe('The folders the cockpit scans')
+    expect(button.title).toBe('The scanned folders, the long-lived branches and the applications the cockpit opens')
     fireEvent.click(button)
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy()
     expect(fake.api.getSettings).toHaveBeenCalledTimes(1)

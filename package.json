@@ -11,8 +11,7 @@
     "start": "bash scripts/with-app-bundle.sh electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "lint": "eslint .",
-    "compare": "bash scripts/compare-with-tidy.sh"
+    "lint": "eslint ."
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -6,7 +6,7 @@ import { verdict } from './verdict'
 export interface BranchInput {
   branch: BranchFacts
   mergeRequests: BranchMergeRequests
-  /** `facts.mergeRequestData !== null`: tidy.py's `mrs is not None`. */
+  /** `facts.mergeRequestData !== null`. Without that data an empty list does not mean there is no MR. */
   hasMergeRequestData: boolean
   now: Millis
   options: ClassifyOptions
@@ -16,20 +16,20 @@ function isoDate(timestamp: Millis | null): string | undefined {
   return timestamp === null ? undefined : new Date(timestamp).toISOString().slice(0, 10)
 }
 
-/** tidy.py `classify_branch`: first matching rule wins, in the script's order. */
+/** The class of one branch before any adjustment: the first matching rule wins. */
 export function classifyBranch(input: BranchInput): ClassVerdict {
   const { branch: b, mergeRequests: mrs, hasMergeRequestData, now, options } = input
   const { opened, merged, closed } = mrs
   const localOnly = b.localOnlyCommits ?? 0
 
-  // 1, 2: long-lived branches
+  // 1, 2: a long-lived branch is never cleaned up; only its commits not pushed are work to do
   if (b.isLongLived) {
     return b.ahead > 0
       ? verdict('pending', 'unpushed-on-long-lived', { commits: b.ahead })
       : verdict('keep', 'long-lived')
   }
 
-  // 3: open merge request
+  // 3: an open merge request is work under review, wherever the tip already is
   const firstOpened = opened[0]
   if (firstOpened) {
     return verdict('pending', 'mr-open', { iid: firstOpened.iid, commits: b.ahead > 0 ? b.ahead : undefined })
@@ -37,7 +37,8 @@ export function classifyBranch(input: BranchInput): ClassVerdict {
 
   const newestMerged = merged[0]
 
-  // 4-7: the tip is already in a long-lived branch
+  // 4-7: the tip is already in a long-lived branch. Without a merged MR or an upstream, a recent
+  // reflog entry tells a branch just created, where work has not started, from a leftover
   if (b.mergedInto !== null) {
     if (newestMerged) {
       return verdict('safe', 'mr-merged-tip-in-long-lived', { iid: newestMerged.iid, target: b.mergedInto })
@@ -60,7 +61,7 @@ export function classifyBranch(input: BranchInput): ClassVerdict {
     }
   }
 
-  // 9: merged, but the branch has more than the MR had
+  // 9: an MR was merged, but none of the merged ones is known to cover the tip
   if (newestMerged) {
     return newestMerged.commitsAfter !== null
       ? verdict('review', 'mr-merged-with-later-commits', {
@@ -78,7 +79,8 @@ export function classifyBranch(input: BranchInput): ClassVerdict {
     return verdict('review', 'upstream-gone', { commits: localOnly, closedIid, noMr })
   }
 
-  // 11, 12: never pushed
+  // 11, 12: no upstream. Commits on no remote would be lost with the branch; a count that could
+  // not be read is taken as 0
   if (!b.upstream) {
     return localOnly > 0
       ? verdict('pending', 'never-pushed', { commits: localOnly, closedIid })
@@ -99,14 +101,18 @@ export function classifyBranch(input: BranchInput): ClassVerdict {
   return verdict('keep', 'in-sync', { closedIid })
 }
 
-/** tidy.py lines 383-388: a `safe` branch still checked out in the main checkout. */
+/**
+ * A `safe` branch checked out in the main checkout cannot be deleted before switching to another
+ * one. Without commits of its own it is where the next work goes, so it is kept; any other one
+ * needs a look.
+ */
 export function adjustForMainCheckout(current: ClassVerdict): ClassVerdict {
   if (current.class !== 'safe') return current
   if (current.reason === 'no-own-commits') return verdict('keep', 'main-checkout-no-commits')
   return { class: 'review', reason: 'checked-out-in-main', data: { ...current.data, wrapped: current.reason } }
 }
 
-/** tidy.py lines 440-442: a `safe` branch whose worktree stays. */
+/** A `safe` branch checked out in a worktree that is not `safe` cannot be deleted while it stays. */
 export function adjustForWorktreeThatStays(current: ClassVerdict): ClassVerdict {
   return { class: 'keep', reason: 'worktree-stays', data: { ...current.data, wrapped: current.reason } }
 }

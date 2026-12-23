@@ -10,7 +10,7 @@ export interface WorktreeInput {
   options: ClassifyOptions
 }
 
-/** tidy.py lines 391-443 for one extra worktree, rules in the script's order. */
+/** The class of one extra worktree: the first matching rule wins, then recent use may keep it. */
 export function classifyWorktree(input: WorktreeInput): ClassVerdict {
   const { worktree: w, branchVerdict, now, options } = input
 
@@ -20,7 +20,8 @@ export function classifyWorktree(input: WorktreeInput): ClassVerdict {
   const tree = w.tree
   let result: ClassVerdict
   if (w.origin === 'claude-app') {
-    // 2: before the dirty check, a dirty app worktree stays `keep`
+    // 2: the app owns the folder (its reuse pool or a session), so it is not the developer's to
+    // clean up. Checked before the tree: uncommitted files in it do not change that
     result = verdict('keep', 'claude-app-managed')
   } else if (w.locked) {
     result = verdict('keep', 'locked')
@@ -51,7 +52,8 @@ export function classifyWorktree(input: WorktreeInput): ClassVerdict {
   } else if (w.localOnlyCommits === 0) {
     result = verdict('safe', 'detached-on-remote')
   } else {
-    // tidy.py: a failed count (null) is `n == 0` false, so the worktree is pending with "0 commits"
+    // Only a count of 0 proves that every commit is on a remote. A count that could not be read
+    // (null) proves nothing, so the worktree stays pending, with 0 as the number to show
     result = verdict('pending', 'detached-local-commits', { commits: w.localOnlyCommits ?? 0 })
   }
 

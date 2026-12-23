@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BranchFacts, MergeRequest, MergeRequestData, ProjectFacts } from '@shared/model'
 import { parseOrigin } from '../network'
@@ -308,6 +309,27 @@ describe('long-lived branches that hold a branch', () => {
     expect(branch('main').longLivedIn).toEqual(['origin/main'])
   })
 
+  it('measures against the branches that the names and prefixes it is given make long-lived', async () => {
+    const read = (longLivedNames: string[], longLivedPrefixes: string[]): Promise<ProjectFacts> =>
+      readProjectFacts(git, project, null, NOW, { longLivedNames, longLivedPrefixes })
+    const of = (result: ProjectFacts, name: string): BranchFacts => result.branches.find((b) => b.name === name)!
+
+    const named = await read(['lab'], [])
+    expect(named.longLivedBranches).toEqual(['origin/lab', 'origin/main'])
+    expect(of(named, 'dev').isLongLived).toBe(false)
+    expect(of(named, 'in-dev')).toMatchObject({ longLivedIn: [], mergedInto: null })
+
+    const prefixed = await read([], ['de'])
+    expect(prefixed.longLivedBranches).toEqual(['origin/dev', 'origin/main'])
+    expect(of(prefixed, 'in-dev')).toMatchObject({ longLivedIn: ['origin/dev'], mergedInto: 'origin/dev' })
+
+    // The default branch stays long-lived with both lists empty.
+    const none = await read([], [])
+    expect(none.longLivedBranches).toEqual(['origin/main'])
+    expect(of(none, 'main').isLongLived).toBe(true)
+    expect(of(none, 'lab').isLongLived).toBe(false)
+  })
+
   it('keeps the first of them as the branch it is merged into', () => {
     expect(branch('promoted').mergedInto).toBe('origin/dev')
     expect(branch('in-dev').mergedInto).toBe('origin/dev')
@@ -328,6 +350,37 @@ describe('long-lived branches that hold a branch', () => {
   it('does not look for the squash commit of a merge request that does not cover the tip', () => {
     expect(branch('untouched').mergeRequests).toMatchObject([{ iid: 5, tipCovered: false, squashIn: null }])
     expect(branch('promoted').mergeRequests).toMatchObject([{ iid: 6, tipCovered: true, squashIn: null }])
+  })
+})
+
+describe('the default branch', () => {
+  let root: string
+  beforeAll(() => {
+    root = makeTempDir()
+  })
+  afterAll(() => removeDir(root))
+
+  /** The facts of a repository whose `origin` has these branches, and an `origin/HEAD` when one is given. */
+  async function read(name: string, remoteBranches: string[], head?: string): Promise<ProjectFacts> {
+    const repo = join(root, name)
+    initRepo(repo)
+    const sha = commit(repo, 'a.txt', 'one\n', 'first')
+    for (const branch of remoteBranches) gitSync(repo, 'update-ref', `refs/remotes/origin/${branch}`, sha)
+    if (head) gitSync(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${head}`)
+    return readProjectFacts(createGit((await findTool('git')) as string), repo, null, NOW)
+  }
+
+  it('is the one origin/HEAD names, which makes it long-lived whatever its name', async () => {
+    const facts = await read('head', ['main', 'trunk', 'feat-x'], 'trunk')
+    expect(facts.defaultBranch).toBe('trunk')
+    expect(facts.longLivedBranches).toEqual(['origin/main', 'origin/trunk'])
+  })
+
+  it('is the first of main, master and develop on the remote when origin/HEAD is not set', async () => {
+    expect((await read('main', ['develop', 'main', 'master'])).defaultBranch).toBe('main')
+    expect((await read('master', ['develop', 'master'])).defaultBranch).toBe('master')
+    expect((await read('develop', ['develop', 'feat-x'])).defaultBranch).toBe('develop')
+    expect((await read('none', ['feat-x'])).defaultBranch).toBeNull()
   })
 })
 
@@ -386,7 +439,7 @@ describe('credentials in the origin URL', () => {
 })
 
 describe('pure helpers', () => {
-  it('classifies worktree origins as tidy.py does', () => {
+  it('classifies worktree origins by their path', () => {
     expect(worktreeOrigin('/Users/x/proj/.claude/worktrees/quick-owl-0a1b2c')).toBe('claude-app')
     expect(worktreeOrigin('/Users/x/proj/.claude/worktrees/my-feature')).toBe('claude')
     expect(worktreeOrigin('/Users/x/.cursor/worktrees/p/abc')).toBe('cursor')
@@ -396,10 +449,22 @@ describe('pure helpers', () => {
   })
 
   it('knows the long-lived names', () => {
-    expect(isLongLivedName('main', null)).toBe(true)
-    expect(isLongLivedName('release/1.2', null)).toBe(true)
-    expect(isLongLivedName('trunk', 'trunk')).toBe(true)
-    expect(isLongLivedName('feat-x', 'main')).toBe(false)
+    const rules = { longLivedNames: ['main'], longLivedPrefixes: ['release/'] }
+    expect(isLongLivedName('main', null, rules)).toBe(true)
+    expect(isLongLivedName('release/1.2', null, rules)).toBe(true)
+    expect(isLongLivedName('trunk', 'trunk', rules)).toBe(true)
+    expect(isLongLivedName('feat-x', 'main', rules)).toBe(false)
+  })
+
+  it('takes the names and prefixes it is given, and always the default branch', () => {
+    const rules = { longLivedNames: ['next'], longLivedPrefixes: ['rel-'] }
+    expect(isLongLivedName('next', null, rules)).toBe(true)
+    expect(isLongLivedName('rel-2', null, rules)).toBe(true)
+    expect(isLongLivedName('main', null, rules)).toBe(false)
+    expect(isLongLivedName('release/1.2', null, rules)).toBe(false)
+    const empty = { longLivedNames: [], longLivedPrefixes: [] }
+    expect(isLongLivedName('main', 'main', empty)).toBe(true)
+    expect(isLongLivedName('develop', 'main', empty)).toBe(false)
   })
 
   it('parses worktree list --porcelain', () => {

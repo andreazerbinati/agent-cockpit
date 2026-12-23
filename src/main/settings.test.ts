@@ -17,11 +17,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  DEFAULT_LONG_LIVED_NAMES,
   DEFAULT_SCAN_DEPTH,
   DEFAULT_SCAN_EXCLUDE,
+  MAX_DAYS,
+  MAX_LONG_LIVED,
   MAX_SCAN_DEPTH,
   MAX_SCAN_EXCLUDE,
   MAX_SCAN_FOLDERS,
+  type BranchRules,
+  type OpenApplications,
   type ScanOptions
 } from '@shared/settings'
 import { createSettingsStore, parseSettings, SettingsRejectedError, type ParsedSettings } from './settings'
@@ -34,11 +39,45 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 const HOME = '/Users/alex'
 
+const RULES: BranchRules = {
+  longLivedNames: [...DEFAULT_LONG_LIVED_NAMES],
+  longLivedPrefixes: ['release/'],
+  staleDays: 60,
+  recentDays: 3
+}
+
+const APPLICATIONS: OpenApplications = { editorApp: 'Visual Studio Code', terminalApp: 'iTerm' }
+
+/** Names and prefixes that neither list accepts. */
+const NOT_BRANCH_TEXT: unknown[] = [
+  '',
+  'a b',
+  'a\tb',
+  'a\u00a0b',
+  'a\0b',
+  'a\u007fb',
+  'a~1',
+  'a^',
+  'a:b',
+  'a?',
+  'rel-*',
+  'a[0]',
+  'a\\b',
+  'a..b',
+  '-a',
+  '/a',
+  'a'.repeat(256),
+  3,
+  null
+]
+
 const DEFAULTS: ParsedSettings = {
   folders: null,
   maxDepth: DEFAULT_SCAN_DEPTH,
   exclude: [...DEFAULT_SCAN_EXCLUDE],
   knowledgeFolder: '/Users/alex/dev/knowledge',
+  branches: RULES,
+  applications: APPLICATIONS,
   warnings: []
 }
 
@@ -50,7 +89,7 @@ describe('parseSettings', () => {
   it('gives the defaults without a file and for an empty object', () => {
     expect(parseSettings(undefined, HOME)).toEqual(DEFAULTS)
     expect(parse({})).toEqual(DEFAULTS)
-    expect(parse({ scan: {}, editorApp: 'Zed' })).toEqual(DEFAULTS)
+    expect(parse({ scan: {}, branches: {}, other: 'Zed' })).toEqual(DEFAULTS)
   })
 
   it('gives the defaults and a warning when the file is not a JSON object', () => {
@@ -65,13 +104,18 @@ describe('parseSettings', () => {
     expect(
       parse({
         scan: { folders: ['~/dev', '/Volumes/work/repos'], maxDepth: 3, exclude: ['old'] },
-        knowledgeFolder: '~/notes'
+        knowledgeFolder: '~/notes',
+        branches: { longLivedNames: ['trunk'], longLivedPrefixes: ['rel-'], staleDays: 0, recentDays: 3650 },
+        editorApp: 'Zed',
+        terminalApp: 'Ghostty'
       })
     ).toEqual({
       folders: ['/Users/alex/dev', '/Volumes/work/repos'],
       maxDepth: 3,
       exclude: ['old'],
       knowledgeFolder: '/Users/alex/notes',
+      branches: { longLivedNames: ['trunk'], longLivedPrefixes: ['rel-'], staleDays: 0, recentDays: 3650 },
+      applications: { editorApp: 'Zed', terminalApp: 'Ghostty' },
       warnings: []
     })
   })
@@ -156,10 +200,80 @@ describe('parseSettings', () => {
     expect(parse({ knowledgeFolder })).toEqual({ ...DEFAULTS, warnings: ['invalid-knowledge-folder'] })
   })
 
+  describe.each(['longLivedNames', 'longLivedPrefixes'] as const)('branches.%s', (key) => {
+    const list = (value: unknown): { list: string[]; warnings: ParsedSettings['warnings'] } => {
+      const { branches, warnings } = parse({ branches: { [key]: value } })
+      return { list: branches[key], warnings }
+    }
+
+    it('replaces the default list, an empty one included', () => {
+      expect(list(['trunk'])).toEqual({ list: ['trunk'], warnings: [] })
+      expect(list([])).toEqual({ list: [], warnings: [] })
+    })
+
+    it('drops duplicates silently', () => {
+      expect(list(['b', 'a', 'b'])).toEqual({ list: ['b', 'a'], warnings: [] })
+    })
+
+    it.each(NOT_BRANCH_TEXT)('drops %j with a warning', (entry) => {
+      expect(list(['ok', entry])).toEqual({ list: ['ok'], warnings: ['invalid-long-lived'] })
+    })
+
+    it('drops the entries past the limit with a warning', () => {
+      const max = names(MAX_LONG_LIVED)
+      expect(list([...max, 'n0'])).toEqual({ list: max, warnings: [] })
+      expect(list([...max, 'one-more'])).toEqual({ list: max, warnings: ['invalid-long-lived'] })
+    })
+
+    it.each([['main'], [null], [{}]])('replaces %j, which is not a list, with the default', (value) => {
+      expect(list(value)).toEqual({ list: RULES[key], warnings: ['invalid-long-lived'] })
+    })
+  })
+
+  it('allows a prefix to end with a slash, not a name', () => {
+    const { branches, warnings } = parse({ branches: { longLivedNames: ['a/', 'a/b'], longLivedPrefixes: ['a/'] } })
+    expect(branches).toMatchObject({ longLivedNames: ['a/b'], longLivedPrefixes: ['a/'] })
+    expect(warnings).toEqual(['invalid-long-lived'])
+  })
+
+  it.each(['staleDays', 'recentDays'] as const)('replaces each invalid branches.%s with the default', (key) => {
+    for (const days of [-1, MAX_DAYS + 1, 2.5, '5', null]) {
+      expect(parse({ branches: { [key]: days } })).toEqual({ ...DEFAULTS, warnings: ['invalid-days'] })
+    }
+  })
+
+  it('gives one warning for several invalid days', () => {
+    expect(parse({ branches: { staleDays: -1, recentDays: -1 } }).warnings).toEqual(['invalid-days'])
+  })
+
+  it.each([[null], ['x'], [[]], [3]])('treats branches = %j as absent, with one warning', (branches) => {
+    expect(parse({ branches })).toEqual({ ...DEFAULTS, warnings: ['invalid-long-lived'] })
+  })
+
+  it.each(['editorApp', 'terminalApp'] as const)('replaces each invalid %s with the default', (key) => {
+    for (const app of ['', '/Applications/Zed.app', '-a', 'x;rm', null, 3]) {
+      expect(parse({ [key]: app })).toEqual({ ...DEFAULTS, warnings: ['invalid-application'] })
+    }
+  })
+
   it('lists one warning per kind, in the order of the union', () => {
     expect(
-      parse({ knowledgeFolder: 'x', scan: { exclude: ['/', '..'], maxDepth: 0, folders: ['x', 'y'] } }).warnings
-    ).toEqual(['invalid-folder', 'invalid-depth', 'invalid-exclude', 'invalid-knowledge-folder'])
+      parse({
+        editorApp: '/x',
+        terminalApp: '/y',
+        branches: { staleDays: -1, longLivedNames: ['a b'] },
+        knowledgeFolder: 'x',
+        scan: { exclude: ['/', '..'], maxDepth: 0, folders: ['x', 'y'] }
+      }).warnings
+    ).toEqual([
+      'invalid-folder',
+      'invalid-depth',
+      'invalid-exclude',
+      'invalid-knowledge-folder',
+      'invalid-long-lived',
+      'invalid-days',
+      'invalid-application'
+    ])
   })
 })
 
@@ -188,6 +302,8 @@ describe('settings store', () => {
         maxDepth: DEFAULT_SCAN_DEPTH,
         exclude: [...DEFAULT_SCAN_EXCLUDE],
         knowledgeFolder: join(home, 'dev', 'knowledge'),
+        branches: RULES,
+        applications: APPLICATIONS,
         warnings: []
       })
       expect(await readdir(home)).toEqual(['dev'])
@@ -279,6 +395,70 @@ describe('settings store', () => {
       expect(await readJson()).toEqual({ ...before, scan })
       await store().setKnowledgeFolder('/k')
       expect(await readJson()).toEqual({ ...before, scan, knowledgeFolder: '/k' })
+    })
+
+    it('writes the branch rules without duplicates, empty lists included', async () => {
+      const result = await store().setBranchRules({
+        longLivedNames: ['trunk', 'next', 'trunk'],
+        longLivedPrefixes: [],
+        staleDays: 0,
+        recentDays: MAX_DAYS
+      })
+      const branches = { longLivedNames: ['trunk', 'next'], longLivedPrefixes: [], staleDays: 0, recentDays: MAX_DAYS }
+      expect(await readJson()).toEqual({ branches })
+      expect(result.branches).toEqual(branches)
+      expect(result).toEqual(await store().load())
+    })
+
+    it('writes the applications', async () => {
+      const applications = { editorApp: 'Zed', terminalApp: 'Ghostty' }
+      expect((await store().setApplications(applications)).applications).toEqual(applications)
+      expect(await readJson()).toEqual(applications)
+    })
+
+    it('keeps every other key when the branch rules or the applications change', async () => {
+      const before = {
+        other: true,
+        scan: { folders: ['/a'] },
+        branches: { note: 'mine', staleDays: -1 },
+        editorApp: '/not/a/name'
+      }
+      await writeJson(before)
+      await store().setBranchRules(RULES)
+      expect(await readJson()).toEqual({ ...before, branches: { note: 'mine', ...RULES } })
+      await store().setApplications(APPLICATIONS)
+      expect(await readJson()).toEqual({ ...before, branches: { note: 'mine', ...RULES }, ...APPLICATIONS })
+    })
+
+    it('rejects every invalid branch rule and application, and writes nothing', async () => {
+      const s = store()
+      const rules = (change: Record<string, unknown>) => s.setBranchRules({ ...RULES, ...change } as BranchRules)
+      const applications = (change: Record<string, unknown>) =>
+        s.setApplications({ ...APPLICATIONS, ...change } as OpenApplications)
+      const refused = [
+        s.setBranchRules(null as unknown as BranchRules),
+        s.setApplications(null as unknown as OpenApplications),
+        ...NOT_BRANCH_TEXT.flatMap((entry) => [
+          rules({ longLivedNames: ['ok', entry] }),
+          rules({ longLivedPrefixes: ['ok', entry] })
+        ]),
+        rules({ longLivedNames: ['a/'] }),
+        ...['longLivedNames', 'longLivedPrefixes'].flatMap((key) => [
+          rules({ [key]: null }),
+          rules({ [key]: new Array<string>(1) }),
+          rules({ [key]: names(MAX_LONG_LIVED + 1) })
+        ]),
+        ...['staleDays', 'recentDays'].flatMap((key) =>
+          [-1, MAX_DAYS + 1, 2.5, NaN, '5', undefined].map((days) => rules({ [key]: days }))
+        ),
+        ...['editorApp', 'terminalApp'].flatMap((key) =>
+          ['', '/Applications/Zed.app', '-a', 'x;rm', undefined].map((app) => applications({ [key]: app }))
+        )
+      ]
+      for (const result of await Promise.allSettled(refused)) {
+        expect(result).toMatchObject({ status: 'rejected', reason: { name: 'SettingsRejectedError' } })
+      }
+      expect(await readdir(home)).toEqual([])
     })
 
     it('keeps what something else wrote between two changes of the same store', async () => {

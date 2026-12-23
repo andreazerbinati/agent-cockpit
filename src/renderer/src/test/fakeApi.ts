@@ -50,7 +50,9 @@ export function createFakeApi(
     removeScanFolder: vi.fn(() => Promise.resolve(settings)),
     setScanOptions: vi.fn(() => Promise.resolve(settings)),
     chooseKnowledgeFolder: vi.fn(() => Promise.resolve(settings)),
-    showSettingsFile: vi.fn(() => Promise.resolve())
+    showSettingsFile: vi.fn(() => Promise.resolve()),
+    setBranchRules: vi.fn(() => Promise.resolve(settings)),
+    setApplications: vi.fn(() => Promise.resolve(settings))
   }
   return {
     api,

@@ -1,7 +1,17 @@
 import { DISCUSSION_REJECTION_TEXT, discussionPrompt, resolveDiscussion } from '@shared/discussion'
 import type { CockpitApi, OpenTarget } from '@shared/ipc'
 import type { Millis, Project, ProjectGraph, Snapshot } from '@shared/model'
-import { isValidExcludeName, isValidScanDepth, MAX_SCAN_EXCLUDE, type SettingsView } from '@shared/settings'
+import {
+  isValidAppName,
+  isValidBranchName,
+  isValidBranchPrefix,
+  isValidDays,
+  isValidExcludeName,
+  isValidScanDepth,
+  MAX_LONG_LIVED,
+  MAX_SCAN_EXCLUDE,
+  type SettingsView
+} from '@shared/settings'
 import type { SkillsRead } from '@shared/skills'
 import { createMockSnapshot } from './data'
 import { MOCK_ACTION_EVENT } from './events'
@@ -292,6 +302,29 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
     },
     async showSettingsFile() {
       announce(`Would show ${settings.file} in the Finder`)
+    },
+    async setBranchRules({ longLivedNames, longLivedPrefixes, staleDays, recentDays }) {
+      if (!isValidDays(staleDays) || !isValidDays(recentDays)) throw new Error('The days are not valid')
+      if (longLivedNames.length > MAX_LONG_LIVED || !longLivedNames.every(isValidBranchName)) {
+        throw new Error('The long-lived names are not valid')
+      }
+      if (longLivedPrefixes.length > MAX_LONG_LIVED || !longLivedPrefixes.every(isValidBranchPrefix)) {
+        throw new Error('The long-lived prefixes are not valid')
+      }
+      return changeSettings({
+        branches: {
+          longLivedNames: [...longLivedNames],
+          longLivedPrefixes: [...longLivedPrefixes],
+          staleDays,
+          recentDays
+        }
+      })
+    },
+    async setApplications({ editorApp, terminalApp }) {
+      if (!isValidAppName(editorApp) || !isValidAppName(terminalApp)) throw new Error('The applications are not valid')
+      // Nothing is read again, so no snapshot is pushed.
+      settings = { ...settings, applications: { editorApp, terminalApp } }
+      return settings
     }
   }
 }

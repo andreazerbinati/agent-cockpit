@@ -9,7 +9,6 @@ Agent Cockpit is a read-only macOS app. It shows every git repository under the 
 - `git`.
 - `glab`, optional. It is used only by "Fetch & merge requests", to read the merge requests of the repositories whose remote host has `gitlab` in its name, and must be authenticated for that host.
 - `gh`, optional. It is used only by "Fetch & merge requests", to read the pull requests and the open issues of the repositories on github.com, and must be authenticated for github.com.
-- Python, only for `npm run compare`, which also needs a script that is not in this repository (see Checks).
 
 ## Run
 
@@ -32,12 +31,15 @@ You can drag the launcher to the Dock or to `/Applications`. At each launch it b
 
 ## Settings
 
-"Settings" in the top bar chooses what the cockpit scans:
+"Settings" in the top bar chooses what the cockpit scans, which branches are long-lived and which applications it opens:
 
 - **Scanned folders.** Every git repository inside one of them is a project. "Add folder…" opens the system folder dialog. With no folder chosen, `~/dev` is scanned when it exists; otherwise the overview asks you to choose one.
 - **Depth.** How many levels below each folder are read: 5 by default, from 1 to 8. A repository is not searched for other repositories inside it.
 - **Skipped names.** Folders with these names are never entered, at any depth: `archive` and `node_modules` by default. Folders whose name starts with a dot are always skipped.
+- **Long-lived branches.** The branch names and prefixes that make a branch long-lived, in every project: by default the names `main`, `master`, `dev`, `develop`, `development`, `lab`, `staging`, `stage`, `production`, `prod` and `release`, and the prefix `release/`. The default branch of a project is always long-lived. There are no wildcards.
+- **Thresholds.** "Needs a look after", 60 days by default: a pushed branch, not merged and with no open merge request, Needs a look when its last commit is older; so does a clean worktree that was not used for longer, when its branch is Keep. "Left alone for", 3 days by default: a worktree used within this time is Keep instead of Safe to clean; so is a new branch, never pushed and without commits of its own.
 - **Knowledge folder.** Where the digests are read from: `~/dev/knowledge` by default.
+- **Applications.** The names of the applications that "Open in the editor" and "Open in the terminal" start.
 
 Each change is applied at once and saved in `settings.json` in the app's data folder, `~/Library/Application Support/agent-cockpit/settings.json`. The page shows the path and opens it in the Finder. The app creates the file at the first change.
 
@@ -48,11 +50,15 @@ The file can also be edited by hand. It is read again at each read of the projec
 | `scan.folders` | List of the scanned folders, as absolute paths; `~` stands for the home folder | `["~/dev"]` when that folder exists |
 | `scan.maxDepth` | Levels below each folder, from 1 to 8 | `5` |
 | `scan.exclude` | List of the folder names that are never entered | `["archive", "node_modules"]` |
+| `branches.longLivedNames` | List of the long-lived branch names; it replaces the default list, and can be empty | the names above |
+| `branches.longLivedPrefixes` | List of the prefixes of long-lived branch names; it replaces the default list, and can be empty | `["release/"]` |
+| `branches.staleDays` | The days of "Needs a look after", from 0 to 3650 | `60` |
+| `branches.recentDays` | The days of "Left alone for", from 0 to 3650 | `3` |
 | `knowledgeFolder` | Absolute path of the knowledge folder | `~/dev/knowledge` |
 | `editorApp` | The application that "Open in the editor" starts | `Visual Studio Code` |
 | `terminalApp` | The application that "Open in the terminal" starts | `iTerm` |
 
-A scan value or a knowledge folder the app cannot use is ignored, and the settings page says which. `editorApp` and `terminalApp` have no field on the page: change them in the file. A name the app cannot use there keeps its default.
+A value the app cannot use is ignored, and the settings page says which kind.
 
 ## Checks
 
@@ -60,10 +66,7 @@ A scan value or a knowledge folder the app cannot use is ignored, and the settin
 npm test           # Vitest suite
 npm run typecheck  # node and web sides, no emit
 npm run lint       # ESLint
-npm run compare    # checks that the cockpit gives the same facts and classes as tidy.py
 ```
-
-`npm run compare` runs `tidy.py`, the script of the author's own `tidy-up` skill that the class rules were ported from. The script is not part of this repository, so the command works only where that skill is installed.
 
 ## What it reads and what it never does
 
@@ -87,6 +90,32 @@ From a commit selected in the lane graph, "Discuss in Claude" asks the Claude de
 Opening an issue opens its `https://github.com` link in the browser. The link comes from what `gh` returned and is checked against the issues shown before it is opened.
 
 Opening the artifact of a digest opens a `https://claude.ai` link in the browser. The link comes from the digest's front matter and is checked again before it is opened.
+
+## The Claude app's session records
+
+Open sessions come from two places:
+
+- the desktop app's store, `~/Library/Application Support/Claude/claude-code-sessions/<account>/<organization>/`: one `local_<id>.json` record per session, and a `deleted_<id>` file for a deleted one;
+- the pid files of Claude Code, `~/.claude/sessions/<pid>.json`.
+
+| Fields | Used for |
+| --- | --- |
+| Record: `sessionId` | Identifying the session, opening it in the Claude app and joining it to its pid file |
+| Record: `cliSessionId` | Joining it to its pid file when that one does not name the record |
+| Record: `title`, `branch` | The name and the branch shown, and matched by the filter |
+| Record: `cwd`, `worktreePath` | The project and the checkout it belongs to |
+| Record: `isArchived` | Leaving out archived sessions |
+| Record: `postTurnSummary.status_category` | Waiting: blocked or ready for review |
+| Record: `lastActivityAt`, `prs` | Last activity and merge request links |
+| Pid file: `pid`, `status` | Whether the process runs, and whether it is running or waiting |
+| Pid file: `sessionId`, `hostSessionId` | Joining it to its record |
+| Pid file: `cwd`, `name`, `updatedAt`, `startedAt` | A session that has a running process and no record |
+
+Both formats are internal to the Claude app and to Claude Code. Anthropic does not document them, and any update can change them.
+
+When the store is missing, the top bar says so, and only sessions with a running process are shown. A record without `sessionId` or `cwd`, a pid file without `sessionId`, and a pid file without `cwd` whose session has no record are skipped, and so is a file that is not valid JSON: the top bar says how many were skipped and why. In both cases an empty list of sessions says that it may be incomplete. Any other change gives no warning: when another field changes, what depends on it is missing or wrong; when the names of the files or the folder levels change, the sessions are missing.
+
+Checked on 2026-12-22 with the Claude app 19.39161.7 and Claude Code 2.1.341: the reader read 182 records and 3 pid files with no warning.
 
 ## Skill inspector
 

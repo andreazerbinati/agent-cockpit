@@ -14,25 +14,10 @@ import type {
   WorktreeFacts,
   WorktreeOrigin
 } from '@shared/model'
+import { DEFAULT_LONG_LIVED_NAMES, DEFAULT_LONG_LIVED_PREFIXES, type BranchRules } from '@shared/settings'
 import { mapLimit } from './concurrency'
 import type { GitReader, GitResult } from './runner'
 
-/** The long-lived branch names of `tidy.py`. */
-export const LONG_LIVED_NAMES: ReadonlySet<string> = new Set([
-  'main',
-  'master',
-  'dev',
-  'develop',
-  'development',
-  'lab',
-  'staging',
-  'stage',
-  'production',
-  'prod',
-  'release'
-])
-
-const RELEASE_PREFIX = 'release/'
 const BRANCH_CONCURRENCY = 8
 const APP_POOL = /^[a-z]+-[a-z]+-[0-9a-f]{6}$/
 const OPS: readonly (readonly [string, GitOperation])[] = [
@@ -49,7 +34,10 @@ const FULL_OR_ABBREVIATED_SHA = /^[0-9a-f]{4,64}$/i
 
 // ---------------------------------------------------------------- small helpers
 
-/** Python's `.strip("\n")`, which is what `tidy.py` applies to every git output. */
+/**
+ * `text` without leading and trailing newlines. Other whitespace is kept: a line of
+ * `status --porcelain` can begin with a space.
+ */
 function stripNewlines(text: string): string {
   return text.replace(/^\n+/, '').replace(/\n+$/, '')
 }
@@ -116,8 +104,20 @@ export function worktreeOrigin(path: string): WorktreeOrigin {
   return 'other'
 }
 
-export function isLongLivedName(name: string, defaultBranch: string | null): boolean {
-  return LONG_LIVED_NAMES.has(name) || name === defaultBranch || name.startsWith(RELEASE_PREFIX)
+/** Which branch names are long-lived in every project, besides its default branch. */
+export type LongLivedRules = Pick<BranchRules, 'longLivedNames' | 'longLivedPrefixes'>
+
+const DEFAULT_LONG_LIVED_RULES: LongLivedRules = {
+  longLivedNames: [...DEFAULT_LONG_LIVED_NAMES],
+  longLivedPrefixes: [...DEFAULT_LONG_LIVED_PREFIXES]
+}
+
+export function isLongLivedName(name: string, defaultBranch: string | null, rules: LongLivedRules): boolean {
+  return (
+    name === defaultBranch ||
+    rules.longLivedNames.includes(name) ||
+    rules.longLivedPrefixes.some((prefix) => name.startsWith(prefix))
+  )
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -291,18 +291,19 @@ function emptyTree(): TreeState {
 }
 
 /**
- * Reads the local facts of one project, as `scan_repo` of `tidy.py` does without fetch, merge
- * requests, sizes, workflows or ignored paths. Never throws: a failing call degrades the facts and
- * adds a note.
+ * Reads the local facts of one project from its repository on disk, without fetching; the merge
+ * requests are the ones passed in. Never throws: a failing call degrades the facts and may add a
+ * note.
  */
 export async function readProjectFacts(
   git: GitReader,
   projectPath: string,
   mergeRequests: MergeRequestData | null,
-  now: Millis
+  now: Millis,
+  longLived: LongLivedRules = DEFAULT_LONG_LIVED_RULES
 ): Promise<ProjectFacts> {
   try {
-    return await readFacts(git, projectPath, mergeRequests, now)
+    return await readFacts(git, projectPath, mergeRequests, now, longLived)
   } catch (error) {
     return {
       path: projectPath,
@@ -325,7 +326,8 @@ async function readFacts(
   git: GitReader,
   repo: string,
   mergeRequestData: MergeRequestData | null,
-  now: Millis
+  now: Millis,
+  longLived: LongLivedRules
 ): Promise<ProjectFacts> {
   const failures: string[] = []
 
@@ -346,7 +348,7 @@ async function readFacts(
   let defaultBranch: string | null = headOut.ok && headOut.text.includes('/') ? headOut.text.slice(headOut.text.indexOf('/') + 1) : null
   if (!defaultBranch) defaultBranch = ['main', 'master', 'develop'].find((n) => remoteNames.has(n)) ?? null
   const longLivedBranches = [...remoteNames]
-    .filter((n) => isLongLivedName(n, defaultBranch))
+    .filter((n) => isLongLivedName(n, defaultBranch, longLived))
     .sort()
     .map((n) => `origin/${n}`)
 
@@ -401,7 +403,7 @@ async function readFacts(
       tipDate: Number(f[4] || 0) * 1000,
       worktreePath: f[5] || null,
       checkedOutInMain: mainTree.branch === name,
-      isLongLived: isLongLivedName(name, defaultBranch),
+      isLongLived: isLongLivedName(name, defaultBranch, longLived),
       mergedInto: merged,
       longLivedIn: containing,
       localOnlyCommits: count(unique),
@@ -428,7 +430,8 @@ async function readFacts(
     if (t.prunable || !(await isDirectory(t.path))) {
       return { ...base, sha: null, missing: true, tree: null, localOnlyCommits: null }
     }
-    // tidy.py takes the detached path, and counts, also for a worktree whose branch was not listed.
+    // A worktree on a listed branch is classified from that branch. Without one (detached HEAD, or a
+    // branch missing from the list) its own commits on no remote are counted.
     const branchListed = t.branch !== null && branches.some((b) => b.name === t.branch)
     const [tree, localOnly] = await Promise.all([
       readTreeState(git, t.path),

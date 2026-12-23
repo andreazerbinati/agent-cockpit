@@ -12,17 +12,15 @@ import {
 } from '@shared/discussion'
 import type { DigestTarget, OpenTarget } from '@shared/ipc'
 import type { Digest, ProjectGraph, Snapshot } from '@shared/model'
+import { DEFAULT_EDITOR_APP, DEFAULT_TERMINAL_APP, isValidAppName, type OpenApplications } from '@shared/settings'
 
 export const OPEN_BINARY = '/usr/bin/open'
 export const SESSION_ID_PATTERN = /^local_[0-9a-f-]{36}$/
-export const APP_NAME_PATTERN = /^[\w .-]+$/
 
-export interface OpenSettings {
-  editorApp: string
-  terminalApp: string
+export const DEFAULT_OPEN_SETTINGS: OpenApplications = {
+  editorApp: DEFAULT_EDITOR_APP,
+  terminalApp: DEFAULT_TERMINAL_APP
 }
-
-export const DEFAULT_OPEN_SETTINGS: OpenSettings = { editorApp: 'Visual Studio Code', terminalApp: 'iTerm' }
 
 export class OpenRejectedError extends Error {
   constructor(reason: string) {
@@ -31,13 +29,8 @@ export class OpenRejectedError extends Error {
   }
 }
 
-/** An application name `open -a` may receive: letters, digits, `_`, space, `.` and `-`, not starting with `-`. */
-export function isValidAppName(name: unknown): name is string {
-  return typeof name === 'string' && APP_NAME_PATTERN.test(name) && !name.startsWith('-')
-}
-
 /** Settings from the parsed file; every missing or invalid field keeps its default. */
-export function parseOpenSettings(value: unknown): OpenSettings {
+export function parseOpenSettings(value: unknown): OpenApplications {
   const result = { ...DEFAULT_OPEN_SETTINGS }
   if (typeof value !== 'object' || value === null) return result
   const raw = value as Record<string, unknown>
@@ -47,7 +40,7 @@ export function parseOpenSettings(value: unknown): OpenSettings {
 }
 
 /** Reads `settings.json`; an absent or unreadable file gives the defaults. Never creates the file. */
-export async function loadOpenSettings(file: string): Promise<OpenSettings> {
+export async function loadOpenSettings(file: string): Promise<OpenApplications> {
   try {
     return parseOpenSettings(JSON.parse(await readFile(file, 'utf8')))
   } catch {

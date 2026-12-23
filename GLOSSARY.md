@@ -60,7 +60,7 @@ A local branch, or a worktree on a detached HEAD, whose work is neither in a lon
 _Avoid_: detached branch, orphan branch, stale branch
 
 **Long-lived branch**:
-A remote branch that other branches merge into and that is never itself merged away, such as the default branch.
+A remote branch that other branches merge into and that is never itself merged away, such as the default branch. A branch is recognised by its name: it is the project's default branch, or the settings list its name, or it starts with one of the prefixes of the settings. A local branch with such a name is long-lived too.
 _Avoid_: main branch, trunk
 
 **In a long-lived branch**:
@@ -86,21 +86,55 @@ Fetching one project's remote and reading its merge requests and its issues, don
 ### Classes
 
 **Class**:
-The verdict on whether a worktree, branch or stash can be cleaned up: Pending, Safe to clean, Needs a look or Keep. The cockpit and the `tidy-up` skill give the same class to the same item when they see the same local state and the same merge request data.
+The verdict on whether a worktree, branch or stash can be cleaned up: Pending, Safe to clean, Needs a look or Keep.
 _Avoid_: status, category
 
 **Pending**:
-Not to be cleaned yet: it holds work that exists nowhere else, or has an open merge request.
+Not to be cleaned yet: it holds work that exists nowhere else, has an open merge request, or has been pushed and still waits for one.
 
 **Safe to clean**:
-Clean, and its commits are in a long-lived branch or in a merged merge request.
+Nothing would be lost by cleaning it: a branch, or a clean worktree, whose commits are in a long-lived branch or in a merged merge request; a clean worktree on a detached HEAD whose commits are all on a remote; or a worktree whose folder is gone.
 
 **Needs a look**:
 Probably finished, but something does not add up.
 
 **Keep**:
-Nothing to clean and nothing to check: a long-lived branch, a branch in sync with its remote, a branch just created, or a worktree that is locked or that the Claude app manages. A worktree the Claude app manages is Keep even when it has uncommitted changes.
+Nothing to clean and nothing to check: a long-lived branch, a branch in sync with its remote, a branch just created, or a worktree that is locked or that the Claude app manages. A worktree the Claude app manages is Keep even when it has uncommitted changes. What would be Safe to clean is Keep too while it is still in use: a worktree used in the last few days, a branch checked out in a worktree that stays, or a branch without commits of its own checked out in the main checkout.
 _Avoid_: ignored, unclassified
+
+**Branch rules**:
+The rules that give a branch its class, in this order; the first that matches wins.
+1. A long-lived branch is Pending when it has commits not pushed, and Keep otherwise.
+2. A branch with an open merge request is Pending.
+3. A branch whose tip is in a long-lived branch is Safe to clean. One exception: without a merged merge request and without an upstream, a branch that moved in the recent days (3 by default) has just been created, and is Keep.
+4. A branch whose tip a merged merge request covers is Safe to clean.
+5. A branch with a merged merge request that does not cover its tip Needs a look.
+6. A branch whose upstream was deleted on the remote Needs a look.
+7. A branch without an upstream is Pending when it has commits that are on no remote, and Needs a look otherwise.
+8. A branch with commits not pushed is Pending.
+9. A branch whose tip is older than the stale days (more than 60 whole days by default) Needs a look.
+10. When the merge requests have been read and the branch has no open, merged or closed one, it is Pending.
+11. Any other branch is Keep.
+
+**Worktree rules**:
+The rules that give an extra worktree its class, in this order; the first that matches wins.
+1. A worktree whose folder is gone is Safe to clean.
+2. A worktree the Claude app manages is Keep.
+3. A locked worktree is Keep.
+4. A worktree where git cannot tell the state of the files Needs a look.
+5. A worktree with modified or untracked files, or with a merge, rebase, cherry-pick, revert or bisect in progress, is Pending.
+6. A worktree on a branch takes the class of the branch, as the main checkout adjustment leaves it. A Keep one Needs a look when the worktree has been idle for more than the stale days.
+7. A worktree on a detached HEAD, or on a branch git does not list, is Safe to clean when all its commits are on a remote, and Pending otherwise, also when they cannot be counted.
+
+A worktree that these rules make Safe to clean is Keep when it was used in the recent days, unless its folder is gone.
+
+**Stash rule**:
+Every stash Needs a look.
+
+**Adjustments**:
+How being checked out somewhere changes the class of a Safe to clean branch, in this order.
+1. In the main checkout: a branch without commits of its own (no upstream, no merged merge request, tip in a long-lived branch) is Keep; any other Needs a look, since it can be deleted only after switching to another branch.
+2. In an extra worktree that is not Safe to clean: the branch is Keep. A worktree whose folder is gone does not count.
 
 ### Skills
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { PerimeterFolder, Snapshot } from '@shared/model'
-import { MAX_SCAN_EXCLUDE, type SettingsView as Settings } from '@shared/settings'
+import { MAX_LONG_LIVED, MAX_SCAN_EXCLUDE, type SettingsView as Settings } from '@shared/settings'
 import { makeSettings } from '../../mock/factories'
 import { testSnapshot } from '../../test/fixtures'
 import { createFakeApi, type FakeApi } from '../../test/fakeApi'
@@ -36,6 +36,17 @@ const click = (name: string): void => void fireEvent.click(button(name))
 const row = (path: string): HTMLElement => screen.getByText(path).closest('li')!
 const depth = (): HTMLInputElement => screen.getByRole('spinbutton', { name: 'Depth' })
 const nameField = (): HTMLInputElement => screen.getByRole('textbox', { name: 'Folder name to skip' })
+const branchNameField = (): HTMLInputElement => screen.getByRole('textbox', { name: 'Long-lived branch name' })
+const prefixField = (): HTMLInputElement => screen.getByRole('textbox', { name: 'Long-lived prefix' })
+const staleDays = (): HTMLInputElement => screen.getByRole('spinbutton', { name: 'Needs a look after' })
+const recentDays = (): HTMLInputElement => screen.getByRole('spinbutton', { name: 'Left alone for' })
+const editor = (): HTMLInputElement => screen.getByRole('textbox', { name: 'Editor' })
+const terminal = (): HTMLInputElement => screen.getByRole('textbox', { name: 'Terminal' })
+const described = (field: HTMLElement): string =>
+  (field.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .map((id) => document.getElementById(id)?.textContent)
+    .join(' ')
 /** Waits for the running change to end. */
 const settled = (): Promise<void> => waitFor(() => expect(button('Add folder…').disabled).toBe(false))
 
@@ -129,11 +140,14 @@ describe('SettingsView', () => {
       fake.api.addScanFolders.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
       click('Add folder…')
       expect(fake.api.addScanFolders).toHaveBeenCalledWith()
-      for (const name of ['Add folder…', 'Remove ~/dev', 'Add name', 'Stop skipping archive', 'Choose…']) {
+      const buttons = ['Add folder…', 'Remove ~/dev', 'Add name', 'Stop skipping archive', 'Choose…']
+      for (const name of [...buttons, 'Add long-lived name', 'Add prefix', 'Remove long-lived name main']) {
         expect(button(name).disabled).toBe(true)
       }
-      expect(depth().disabled).toBe(true)
-      expect(nameField().disabled).toBe(true)
+      const draftFields = [depth(), staleDays(), recentDays(), editor(), terminal()]
+      for (const field of [nameField(), branchNameField(), prefixField(), ...draftFields]) {
+        expect(field.disabled).toBe(true)
+      }
       expect(button('Projects').disabled).toBe(false)
 
       await act(async () => finish({ ...settings, folders: [DEV, WORK], foldersFromFile: true }))
@@ -450,9 +464,300 @@ describe('SettingsView', () => {
     })
   })
 
+  describe.each([
+    {
+      title: 'long-lived names',
+      key: 'longLivedNames' as const,
+      list: 'Long-lived names',
+      field: branchNameField,
+      add: 'Add long-lived name',
+      remove: 'Remove long-lived name',
+      first: 'main',
+      typed: 'trunk',
+      invalid: 'Enter a whole branch name, without spaces or wildcards',
+      refused: ['', '  ', 'a b', 'rel-*', 'a..b', 'release/'],
+      full: 'The list can hold 64 names at most'
+    },
+    {
+      title: 'long-lived prefixes',
+      key: 'longLivedPrefixes' as const,
+      list: 'Long-lived prefixes',
+      field: prefixField,
+      add: 'Add prefix',
+      remove: 'Remove long-lived prefix',
+      first: 'release/',
+      typed: 'rel-',
+      invalid: 'Enter the start of a branch name, without spaces or wildcards',
+      refused: ['', '  ', 'a b', 'rel-*', '/a', '-a'],
+      full: 'The list can hold 64 prefixes at most'
+    }
+  ])('$title', ({ key, list, field, add, remove, first, typed, invalid, refused, full }) => {
+    const addTyped = (value: string): void => {
+      fireEvent.change(field(), { target: { value } })
+      click(add)
+    }
+
+    it('lists the entries in effect', async () => {
+      const { settings } = await setup()
+      const entries = within(screen.getByRole('list', { name: list })).getAllByRole('listitem')
+      expect(entries.map((entry) => entry.textContent)).toEqual(settings.branches[key])
+    })
+
+    it('adds a trimmed entry, with the other rules unchanged, and clears the field', async () => {
+      const { fake, settings } = await setup()
+      const branches = { ...settings.branches, [key]: [...settings.branches[key], typed] }
+      fake.api.setBranchRules.mockResolvedValueOnce({ ...settings, branches })
+      addTyped(` ${typed} `)
+      expect(fake.api.setBranchRules).toHaveBeenCalledWith(branches)
+      expect(await screen.findByRole('button', { name: `${remove} ${typed}` })).toBeTruthy()
+      await waitFor(() => expect(field().value).toBe(''))
+    })
+
+    it('adds with Enter and keeps the focus in the field', async () => {
+      const { fake } = await setup()
+      field().focus()
+      fireEvent.change(field(), { target: { value: typed } })
+      fireEvent.keyDown(field(), { key: 'Enter' })
+      expect(fake.api.setBranchRules).toHaveBeenCalledTimes(1)
+      dropFocus(field())
+      await settled()
+      expect(document.activeElement).toBe(field())
+    })
+
+    it('removes an entry and moves the focus to the button that adds', async () => {
+      const { fake, settings } = await setup()
+      const left = settings.branches[key].filter((value) => value !== first)
+      const branches = { ...settings.branches, [key]: left }
+      fake.api.setBranchRules.mockResolvedValueOnce({ ...settings, branches })
+      button(`${remove} ${first}`).focus()
+      click(`${remove} ${first}`)
+      expect(fake.api.setBranchRules).toHaveBeenCalledWith(branches)
+      await waitFor(() => expect(screen.queryByRole('button', { name: `${remove} ${first}` })).toBeNull())
+      expect(document.activeElement).toBe(button(add))
+    })
+
+    it.each(refused)('refuses "%s"', async (value) => {
+      const { fake } = await setup()
+      addTyped(value)
+      expect(screen.getByRole('alert').textContent).toBe(invalid)
+      expect(field().getAttribute('aria-invalid')).toBe('true')
+      expect(fake.api.setBranchRules).not.toHaveBeenCalled()
+    })
+
+    it('refuses an entry that is already in the list, and one when the list is full', async () => {
+      const values = Array.from({ length: MAX_LONG_LIVED }, (_, i) => `n${i}`)
+      const { branches } = makeSettings(testSnapshot())
+      const { fake } = await setup({ branches: { ...branches, [key]: values } })
+      addTyped('n0')
+      expect(screen.getByRole('alert').textContent).toBe('Already in the list')
+      addTyped(typed)
+      expect(screen.getByRole('alert').textContent).toBe(full)
+      expect(fake.api.setBranchRules).not.toHaveBeenCalled()
+    })
+
+    it('keeps the typed entry and shows the message when the change is rejected', async () => {
+      const { fake } = await setup()
+      fake.api.setBranchRules.mockRejectedValueOnce(new Error('SettingsRejectedError: Read-only disk'))
+      addTyped(typed)
+      expect((await screen.findByRole('alert')).textContent).toBe('Read-only disk')
+      expect(field().value).toBe(typed)
+    })
+
+    it('discards the typed entry and its error with Escape, without leaving the page', async () => {
+      const { onBack } = await setup()
+      field().focus()
+      addTyped('a b')
+      fireEvent.keyDown(field(), { key: 'Escape' })
+      expect(field().value).toBe('')
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(document.activeElement).not.toBe(field())
+      expect(onBack).not.toHaveBeenCalled()
+    })
+  })
+
+  describe.each([
+    { title: 'days until a look', key: 'staleDays' as const, field: staleDays, saved: '60', about: /^days A pushed branch.*A clean worktree/ },
+    { title: 'days left alone', key: 'recentDays' as const, field: recentDays, saved: '3', about: /^days A worktree used.*Keep instead of Safe to clean/ }
+  ])('$title', ({ key, field, saved, about }) => {
+    const commit = (value: string): void => {
+      fireEvent.change(field(), { target: { value } })
+      fireEvent.blur(field())
+    }
+
+    it('shows the saved number and what it counts', async () => {
+      await setup()
+      expect(field().value).toBe(saved)
+      expect(described(field())).toMatch(about)
+    })
+
+    it.each(['0', '3650'])('saves %s on blur, with the other rules unchanged', async (value) => {
+      const { fake, settings } = await setup()
+      const branches = { ...settings.branches, [key]: Number(value) }
+      fake.api.setBranchRules.mockResolvedValueOnce({ ...settings, branches })
+      commit(value)
+      expect(fake.api.setBranchRules).toHaveBeenCalledWith(branches)
+      expect(field().disabled).toBe(true)
+      expect(button('Add folder…').disabled).toBe(false)
+      await waitFor(() => expect(field().disabled).toBe(false))
+      expect(field().value).toBe(value)
+    })
+
+    it('saves on Enter, once, and keeps the focus', async () => {
+      const { fake } = await setup()
+      field().focus()
+      fireEvent.change(field(), { target: { value: '10' } })
+      fireEvent.keyDown(field(), { key: 'Enter' })
+      expect(fake.api.setBranchRules).toHaveBeenCalledTimes(1)
+      dropFocus(field())
+      await waitFor(() => expect(field().disabled).toBe(false))
+      expect(document.activeElement).toBe(field())
+      expect(fake.api.setBranchRules).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['-1', '3651', '2.5', ''])('refuses "%s"', async (value) => {
+      const { fake } = await setup()
+      commit(value)
+      expect(screen.getByRole('alert').textContent).toBe('Enter a whole number from 0 to 3650')
+      expect(field().getAttribute('aria-invalid')).toBe('true')
+      expect(fake.api.setBranchRules).not.toHaveBeenCalled()
+    })
+
+    it('does not save the number that is already saved', async () => {
+      const { fake } = await setup()
+      commit(`0${saved}`)
+      expect(fake.api.setBranchRules).not.toHaveBeenCalled()
+      expect(field().value).toBe(saved)
+    })
+
+    it('goes back to the saved number and shows the message when the change is rejected', async () => {
+      const { fake } = await setup()
+      fake.api.setBranchRules.mockRejectedValueOnce(new Error('SettingsRejectedError: Read-only disk'))
+      commit('10')
+      expect((await screen.findByRole('alert')).textContent).toBe('Read-only disk')
+      expect(field().value).toBe(saved)
+    })
+
+    it('discards what was typed with Escape, without leaving the page', async () => {
+      const { fake, onBack } = await setup()
+      field().focus()
+      fireEvent.change(field(), { target: { value: '10' } })
+      fireEvent.keyDown(field(), { key: 'Escape' })
+      expect(field().value).toBe(saved)
+      expect(document.activeElement).not.toBe(field())
+      expect(fake.api.setBranchRules).not.toHaveBeenCalled()
+      expect(onBack).not.toHaveBeenCalled()
+    })
+  })
+
+  it('saves the second number of days on top of the first one, still being saved', async () => {
+    const { fake, settings } = await setup()
+    let resolve: (settings: Settings) => void = () => undefined
+    fake.api.setBranchRules.mockReturnValueOnce(new Promise((res) => (resolve = res)))
+    fireEvent.change(staleDays(), { target: { value: '10' } })
+    fireEvent.blur(staleDays())
+    expect(recentDays().disabled).toBe(false)
+    fireEvent.change(recentDays(), { target: { value: '1' } })
+    fireEvent.blur(recentDays())
+    expect(fake.api.setBranchRules).toHaveBeenCalledTimes(1)
+
+    await act(async () => resolve({ ...settings, branches: { ...settings.branches, staleDays: 10 } }))
+    expect(fake.api.setBranchRules).toHaveBeenLastCalledWith({ ...settings.branches, staleDays: 10, recentDays: 1 })
+  })
+
+  it('saves the second application on top of the first one, still being saved', async () => {
+    const { fake, settings } = await setup()
+    let resolve: (settings: Settings) => void = () => undefined
+    fake.api.setApplications.mockReturnValueOnce(new Promise((res) => (resolve = res)))
+    fireEvent.change(editor(), { target: { value: 'Zed' } })
+    fireEvent.blur(editor())
+    expect(terminal().disabled).toBe(false)
+    fireEvent.change(terminal(), { target: { value: 'Ghostty' } })
+    fireEvent.blur(terminal())
+    expect(fake.api.setApplications).toHaveBeenCalledTimes(1)
+
+    await act(async () => resolve({ ...settings, applications: { ...settings.applications, editorApp: 'Zed' } }))
+    expect(fake.api.setApplications).toHaveBeenLastCalledWith({ editorApp: 'Zed', terminalApp: 'Ghostty' })
+  })
+
+  describe.each([
+    { title: 'editor', key: 'editorApp' as const, field: editor, saved: 'Visual Studio Code' },
+    { title: 'terminal', key: 'terminalApp' as const, field: terminal, saved: 'iTerm' }
+  ])('$title application', ({ key, field, saved }) => {
+    const commit = (value: string): void => {
+      fireEvent.change(field(), { target: { value } })
+      fireEvent.blur(field())
+    }
+
+    it('saves a trimmed name on blur, with the other application unchanged', async () => {
+      const { fake, settings } = await setup()
+      expect(field().value).toBe(saved)
+      const applications = { ...settings.applications, [key]: 'Zed' }
+      fake.api.setApplications.mockResolvedValueOnce({ ...settings, applications })
+      commit('  Zed ')
+      expect(fake.api.setApplications).toHaveBeenCalledWith(applications)
+      await waitFor(() => expect(field().disabled).toBe(false))
+      expect(field().value).toBe('Zed')
+    })
+
+    it('saves on Enter, once, and keeps the focus', async () => {
+      const { fake } = await setup()
+      field().focus()
+      fireEvent.change(field(), { target: { value: 'Zed' } })
+      fireEvent.keyDown(field(), { key: 'Enter' })
+      expect(fake.api.setApplications).toHaveBeenCalledTimes(1)
+      dropFocus(field())
+      await waitFor(() => expect(field().disabled).toBe(false))
+      expect(document.activeElement).toBe(field())
+      expect(fake.api.setApplications).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['', '   ', '/Applications/Zed.app', '-a', 'x;rm'])('refuses "%s"', async (value) => {
+      const { fake } = await setup()
+      commit(value)
+      expect(screen.getByRole('alert').textContent).toBe('Enter the name of an application, not a path')
+      expect(field().getAttribute('aria-invalid')).toBe('true')
+      expect(fake.api.setApplications).not.toHaveBeenCalled()
+    })
+
+    it('does not save the name that is already saved', async () => {
+      const { fake } = await setup()
+      commit(`${saved} `)
+      expect(fake.api.setApplications).not.toHaveBeenCalled()
+      expect(field().value).toBe(saved)
+    })
+
+    it('goes back to the saved name and shows the message when the change is rejected', async () => {
+      const { fake } = await setup()
+      fake.api.setApplications.mockRejectedValueOnce(new Error('SettingsRejectedError: Read-only disk'))
+      commit('Zed')
+      expect((await screen.findByRole('alert')).textContent).toBe('Read-only disk')
+      expect(field().value).toBe(saved)
+    })
+
+    it('discards what was typed with Escape, without leaving the page', async () => {
+      const { fake, onBack } = await setup()
+      field().focus()
+      fireEvent.change(field(), { target: { value: 'Zed' } })
+      fireEvent.keyDown(field(), { key: 'Escape' })
+      expect(field().value).toBe(saved)
+      expect(document.activeElement).not.toBe(field())
+      expect(fake.api.setApplications).not.toHaveBeenCalled()
+      expect(onBack).not.toHaveBeenCalled()
+    })
+  })
+
   it('lists the ignored values of the file', async () => {
     await setup({
-      warnings: ['invalid-json', 'invalid-folder', 'invalid-depth', 'invalid-exclude', 'invalid-knowledge-folder']
+      warnings: [
+        'invalid-json',
+        'invalid-folder',
+        'invalid-depth',
+        'invalid-exclude',
+        'invalid-knowledge-folder',
+        'invalid-long-lived',
+        'invalid-days',
+        'invalid-application'
+      ]
     })
     const lines = within(screen.getByRole('list', { name: 'Ignored values' })).getAllByRole('listitem')
     expect(lines.map((l) => l.textContent)).toEqual([
@@ -460,7 +765,10 @@ describe('SettingsView', () => {
       'Some scanned folders in the file are not absolute paths and are ignored.',
       'The depth in the file is not a whole number from 1 to 8; the default is used.',
       'Some skipped names in the file are not folder names and are ignored.',
-      'The knowledge folder in the file is not an absolute path; the default is used.'
+      'The knowledge folder in the file is not an absolute path; the default is used.',
+      'Some long-lived branch names or prefixes in the file are not valid and are ignored.',
+      'A number of days in the file is not a whole number from 0 to 3650; the default is used.',
+      'An application in the file is not a name the app can use; the default is used.'
     ])
   })
 

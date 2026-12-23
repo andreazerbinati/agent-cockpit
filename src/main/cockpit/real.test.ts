@@ -6,7 +6,14 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Snapshot } from '@shared/model'
-import { DEFAULT_SCAN_DEPTH, DEFAULT_SCAN_EXCLUDE } from '@shared/settings'
+import {
+  DEFAULT_LONG_LIVED_NAMES,
+  DEFAULT_LONG_LIVED_PREFIXES,
+  DEFAULT_RECENT_DAYS,
+  DEFAULT_SCAN_DEPTH,
+  DEFAULT_SCAN_EXCLUDE,
+  DEFAULT_STALE_DAYS
+} from '@shared/settings'
 import { findTool } from '../scan/git'
 import { createDefaultCockpit } from './compose'
 
@@ -28,7 +35,13 @@ describe.skipIf(process.env['COCKPIT_REAL'] !== '1')('the service over the real 
               foldersFromFile: false,
               maxDepth: DEFAULT_SCAN_DEPTH,
               exclude: [...DEFAULT_SCAN_EXCLUDE],
-              knowledgeFolder: join(homedir(), 'dev', 'knowledge')
+              knowledgeFolder: join(homedir(), 'dev', 'knowledge'),
+              branches: {
+                longLivedNames: [...DEFAULT_LONG_LIVED_NAMES],
+                longLivedPrefixes: [...DEFAULT_LONG_LIVED_PREFIXES],
+                staleDays: DEFAULT_STALE_DAYS,
+                recentDays: DEFAULT_RECENT_DAYS
+              }
             })
         },
         storeDirectory,

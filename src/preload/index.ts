@@ -25,7 +25,9 @@ const api: CockpitApi = {
   removeScanFolder: (path) => ipcRenderer.invoke(CHANNELS.removeScanFolder, path),
   setScanOptions: (options) => ipcRenderer.invoke(CHANNELS.setScanOptions, options),
   chooseKnowledgeFolder: () => ipcRenderer.invoke(CHANNELS.chooseKnowledgeFolder),
-  showSettingsFile: () => ipcRenderer.invoke(CHANNELS.showSettingsFile)
+  showSettingsFile: () => ipcRenderer.invoke(CHANNELS.showSettingsFile),
+  setBranchRules: (rules) => ipcRenderer.invoke(CHANNELS.setBranchRules, rules),
+  setApplications: (applications) => ipcRenderer.invoke(CHANNELS.setApplications, applications)
 }
 
 contextBridge.exposeInMainWorld('cockpit', api)
