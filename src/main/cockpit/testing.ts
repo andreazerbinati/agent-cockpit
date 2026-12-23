@@ -169,6 +169,7 @@ export interface World {
   /** `fetchPrune` result per path; defaults to success. */
   fetchResults: Map<string, { code: number; stderr: string }>
   mergeRequestResult: { data: MergeRequestData | null; error: string | null }
+  pullRequestResult: { data: MergeRequestData | null; error: string | null }
   issuesResult: IssuesRead
   failSessions: boolean
   digests: DigestsRead
@@ -203,6 +204,7 @@ export interface Harness {
     readGraph: string[]
     fetchPrune: string[]
     readMergeRequests: string[]
+    readPullRequests: string[]
     readIssues: string[]
     classify: number
     sessionReads: number
@@ -243,6 +245,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     stored: new Map(),
     fetchResults: new Map(),
     mergeRequestResult: { data: makeMergeRequestData(), error: null },
+    pullRequestResult: { data: makeMergeRequestData(), error: null },
     issuesResult: { kind: 'read', data: makeIssueData(), error: null },
     failSessions: false,
     digests: { digests: [], readAt: 1, folderFound: true, warnings: [] },
@@ -264,6 +267,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     readGraph: [],
     fetchPrune: [],
     readMergeRequests: [],
+    readPullRequests: [],
     readIssues: [],
     classify: 0,
     sessionReads: 0,
@@ -344,6 +348,10 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     gh: options.gh
       ? {
           path: '/usr/bin/gh',
+          readPullRequests: (origin) => {
+            calls.readPullRequests.push(origin)
+            return Promise.resolve(world.pullRequestResult)
+          },
           readIssues: (origin) => {
             calls.readIssues.push(origin)
             return Promise.resolve(world.issuesResult)

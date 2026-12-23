@@ -1,20 +1,9 @@
 import type { Millis, MergeRequest, MergeRequestData, MergeRequestState } from '@shared/model'
+import { forgeOf, parseOrigin } from '@shared/forge'
 import type { Glab } from './glab'
-import { parseOrigin } from './origin'
+import { millis, readListing, str, type Listing } from './read'
 
 const STATES: readonly string[] = ['opened', 'merged', 'closed', 'locked']
-const PAGE_SIZE = 100
-const DEFAULT_PAGES = 10
-
-function str(value: unknown): string | null {
-  return typeof value === 'string' ? value : null
-}
-
-function millis(value: unknown): Millis | null {
-  if (typeof value !== 'string') return null
-  const parsed = Date.parse(value)
-  return Number.isNaN(parsed) ? null : parsed
-}
 
 /** Maps one raw GitLab merge request; null when a required field is missing. */
 export function mapMergeRequest(raw: unknown): MergeRequest | null {
@@ -51,8 +40,17 @@ export function mapMergeRequest(raw: unknown): MergeRequest | null {
   }
 }
 
-function failure(code: string, message: string): string {
-  return message ? `${code}: ${message}` : code
+/** What a read of the merge requests of one project, or of its pull requests, gave. */
+export interface MergeRequestRead {
+  /** Null when nothing could be read, and when the project is not on the forge that was asked. */
+  data: MergeRequestData | null
+  error: string | null
+}
+
+export function mergeRequestRead(listing: Listing<MergeRequest>, now: Millis): MergeRequestRead {
+  const { items, problem, pagesRead } = listing
+  if (problem !== null && pagesRead === 0) return { data: null, error: problem }
+  return { data: { readAt: now, partial: problem !== null, mergeRequests: items }, error: problem }
 }
 
 export async function readMergeRequests(
@@ -60,49 +58,20 @@ export async function readMergeRequests(
   originUrl: string,
   now: Millis,
   options: { pages?: number } = {},
-): Promise<{ data: MergeRequestData | null; error: string | null }> {
+): Promise<MergeRequestRead> {
   const origin = parseOrigin(originUrl)
-  if (origin === null || !origin.host.includes('gitlab')) return { data: null, error: null }
+  if (origin === null || forgeOf(originUrl) !== 'gitlab') return { data: null, error: null }
 
-  const pages = Math.max(1, Math.floor(options.pages ?? DEFAULT_PAGES))
   const encoded = encodeURIComponent(origin.projectPath)
-  const mergeRequests: MergeRequest[] = []
-  let problem: string | null = null
-  let pagesRead = 0
-
-  for (let page = 1; page <= pages; page++) {
-    const endpoint =
-      `projects/${encoded}/merge_requests?state=all&per_page=${PAGE_SIZE}` +
-      `&order_by=updated_at&page=${page}`
-    const result = await glab.api(origin.host, endpoint)
-    if (!result.ok) {
-      problem = failure(result.code, result.message)
-      break
-    }
-    let chunk: unknown
-    try {
-      chunk = JSON.parse(result.stdout)
-    } catch {
-      problem = failure('glab-bad-output', 'unparseable glab output')
-      break
-    }
-    if (!Array.isArray(chunk)) {
-      problem = failure('glab-bad-output', 'unexpected glab output')
-      break
-    }
-    pagesRead++
-    for (const raw of chunk) {
-      const mapped = mapMergeRequest(raw)
-      if (mapped !== null) mergeRequests.push(mapped)
-    }
-    if (chunk.length < PAGE_SIZE) break
-  }
-
-  if (problem !== null && pagesRead === 0) {
-    return { data: null, error: problem }
-  }
-  return {
-    data: { readAt: now, partial: problem !== null, mergeRequests },
-    error: problem,
-  }
+  const listing = await readListing(
+    'glab',
+    (page, perPage) =>
+      glab.api(
+        origin.host,
+        `projects/${encoded}/merge_requests?state=all&per_page=${perPage}&order_by=updated_at&page=${page}`,
+      ),
+    mapMergeRequest,
+    options.pages,
+  )
+  return mergeRequestRead(listing, now)
 }

@@ -1,3 +1,8 @@
+// Which forge hosts a project, read from its `origin` remote. Pure: the main process uses it to
+// choose what it reads and what a prompt says, the renderer what it shows.
+
+export type Forge = 'gitlab' | 'github'
+
 export interface ParsedOrigin {
   host: string
   projectPath: string
@@ -27,4 +32,15 @@ export function parseOrigin(originUrl: string): ParsedOrigin | null {
   if (full) return clean(full[2] ?? '', full[3] ?? '')
 
   return null
+}
+
+/**
+ * GitHub for the host `github.com` exactly, GitLab for a host whose name contains `gitlab`; null for
+ * any other host, for a URL `parseOrigin` cannot read and without a remote.
+ */
+export function forgeOf(originUrl: string | null): Forge | null {
+  const host = originUrl === null ? undefined : parseOrigin(originUrl)?.host
+  if (host === undefined) return null
+  if (host === 'github.com') return 'github'
+  return host.includes('gitlab') ? 'gitlab' : null
 }
