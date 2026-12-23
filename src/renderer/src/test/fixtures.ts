@@ -5,6 +5,7 @@ import {
   makeBranchMergeRequest,
   makeProject,
   makeSession,
+  makeSubagent,
   makeSnapshot,
   makeStash,
   makeTree,
@@ -29,7 +30,7 @@ export const P = {
 }
 
 /**
- * alpha: a waiting and a running session, a dirty extra worktree, branches of every class, two MRs.
+ * alpha: a waiting session and a running one with two subagents, a dirty extra worktree, branches of every class, two MRs.
  * bravo: one running session. foxtrot: one idle session, recent. charlie: only an unmerged branch.
  * delta, echo: quiet. One session outside any project.
  * Digests: five about alpha (one per column state), one about bravo, one about echo, two outside any project.
@@ -155,7 +156,28 @@ export function testSnapshot(now = Date.now()): Snapshot {
       state: 'running',
       stateDetail: 'busy',
       live: true,
-      lastActivityAt: ago(30_000)
+      lastActivityAt: ago(30_000),
+      subagents: [
+        makeSubagent({
+          id: 'agent-1',
+          type: 'implementer',
+          description: 'Build the index reader',
+          worktreePath: `${P.alpha}/.claude/worktrees/agent-1`,
+          worktreeBranch: 'worktree-agent-1',
+          startedAt: ago(12 * MIN + 20_000),
+          lastActivityAt: ago(30_000)
+        }),
+        makeSubagent({
+          id: 'agent-2',
+          type: 'Explore',
+          description: 'Find the callers',
+          parentId: 'agent-1',
+          depth: 2,
+          background: false,
+          startedAt: ago(8 * MIN + 20_000),
+          lastActivityAt: ago(7 * MIN + 20_000)
+        })
+      ]
     }),
     makeSession({
       id: 'local_b1',

@@ -15,6 +15,17 @@ export function formatAgo(at: Millis, now: Millis): string {
   return `${months} mo ago`
 }
 
+/** A length of time: "40 s", "12 min", "2 h 5 min", "3 d". A negative one reads as "0 s". */
+export function formatDuration(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000))
+  if (seconds < 60) return `${seconds} s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 48) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`
+  return `${Math.floor(hours / 24)} d`
+}
+
 /** Full local date and time, for tooltips. */
 export function formatDateTime(at: Millis): string {
   return new Date(at).toLocaleString(undefined, {

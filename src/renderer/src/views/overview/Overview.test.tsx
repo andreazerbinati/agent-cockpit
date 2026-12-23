@@ -95,6 +95,16 @@ describe('Overview', () => {
     expect(within(alpha).getByRole('img', { name: 'Running' })).toBeTruthy()
   })
 
+  it('shows on the chip of a session how many subagents it is running', async () => {
+    await setup()
+    const alpha = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+    const chip = within(alpha).getByText('Profile the index build').parentElement!
+    expect(within(chip).getByLabelText('2 subagents running').textContent).toBe('↳ 2')
+    expect(chip.title).toContain('(2 subagents running)')
+    const bravo = screen.getByRole('button', { name: 'Open project bravo' }).closest('li')!
+    expect(within(bravo).queryByLabelText(/subagents? running/)).toBeNull()
+  })
+
   it('shows counts for worktrees, classes, stashes and open merge requests', async () => {
     await setup()
     const alpha = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!

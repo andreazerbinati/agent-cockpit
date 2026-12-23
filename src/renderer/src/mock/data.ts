@@ -27,6 +27,7 @@ import {
   makeDigest,
   makeProject,
   makeSession,
+  makeSubagent,
   makeSnapshot,
   makeStash,
   makeTree,
@@ -174,6 +175,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
       cli?: boolean
       mrs?: SessionView['mergeRequests']
       cwd?: string
+      subagents?: SessionView['subagents']
     }
   ): SessionView => {
     const checkout = o.checkout ?? projectPath
@@ -190,6 +192,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
       live: o.live ?? state !== 'idle',
       lastActivityAt: ago(o.activity),
       mergeRequests: o.mrs ?? [],
+      subagents: o.subagents ?? [],
       projectId: projectPath,
       checkoutPath: checkout ?? null
     })
@@ -687,14 +690,52 @@ export function createMockSnapshot(now: Millis): Snapshot {
     session('a3', 'Investigate flaky integration test on CI', harbor, 'running', {
       detail: 'busy',
       branch: 'main',
-      activity: 20_000
+      activity: 20_000,
+      subagents: [
+        makeSubagent({
+          id: 'a1f0c2',
+          type: 'implementer',
+          description: 'Isolate the test that leaks the port',
+          worktreePath: `${harbor}/.claude/worktrees/agent-a1f0c2`,
+          worktreeBranch: 'worktree-agent-a1f0c2',
+          startedAt: ago(26 * MIN),
+          lastActivityAt: ago(12_000)
+        }),
+        makeSubagent({
+          id: 'b7d914',
+          type: 'Explore',
+          description: 'Find who else binds port 8080',
+          parentId: 'a1f0c2',
+          depth: 2,
+          background: false,
+          startedAt: ago(9 * MIN),
+          lastActivityAt: ago(7 * MIN)
+        }),
+        makeSubagent({
+          id: 'c33e58',
+          type: 'code-reviewer',
+          description: 'Review the retry helper',
+          startedAt: ago(3 * MIN),
+          lastActivityAt: ago(4_000)
+        })
+      ]
     }),
     session('b1', 'Onboarding v2: finish the rebase and fix the conflicts with main', lumen, 'running', {
       detail: 'busy',
       checkout: lumenWt,
       branch: 'feat/onboarding-v2',
       activity: 15_000,
-      mrs: [{ url: mrUrl('lumen-web', 877), number: 877 }]
+      mrs: [{ url: mrUrl('lumen-web', 877), number: 877 }],
+      subagents: [
+        makeSubagent({
+          id: 'd90a17',
+          type: 'general-purpose',
+          description: 'Resolve the conflicts in the router',
+          background: false,
+          startedAt: ago(100 * MIN),
+          lastActivityAt: ago(40_000)
+        })
+      ]
     }),
     session('b2', 'Explore Storybook upgrade', lumen, 'idle', { branch: 'main', activity: 2 * DAY, live: false }),
     session('c1', 'Streaming client: which transport do we expose?', atlas, 'waiting', {

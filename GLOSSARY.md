@@ -32,6 +32,14 @@ _Avoid_: live session, active session
 What an open session is doing now: running, waiting for the developer, or idle.
 _Avoid_: session status
 
+**Subagent**:
+A separate conversation with the model that an open session, or another subagent, starts inside the session's process to do one task and report back. It has no chat of its own in the Claude desktop app: it is shown in the chat of its session. The cockpit shows only the subagents that are running now.
+_Avoid_: agent (an agent is a coding tool), child session (a session that another session started is itself an open session), task
+
+**Nested subagent**:
+A subagent that another subagent started. Its level is 2 when a subagent of the session started it, 3 one further down, and so on.
+_Avoid_: stacked subagent, sub-subagent
+
 ### Digests
 
 **Digest**:

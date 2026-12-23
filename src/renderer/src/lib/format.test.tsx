@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatAgo, humanizeCode, plural, relativeTo, tildify } from './format'
+import { formatAgo, formatDuration, humanizeCode, plural, relativeTo, tildify } from './format'
 
 describe('formatAgo', () => {
   const now = 1_000_000_000_000
@@ -16,6 +16,19 @@ describe('formatAgo', () => {
 
   it('treats a time in the future as just now', () => {
     expect(formatAgo(now + 60_000, now)).toBe('just now')
+  })
+})
+
+describe('formatDuration', () => {
+  it.each([
+    [-5_000, '0 s'],
+    [40_000, '40 s'],
+    [12 * 60_000, '12 min'],
+    [2 * 3_600_000, '2 h'],
+    [2 * 3_600_000 + 5 * 60_000, '2 h 5 min'],
+    [3 * 86_400_000, '3 d']
+  ])('reads %i ms as %s', (ms, text) => {
+    expect(formatDuration(ms)).toBe(text)
   })
 })
 

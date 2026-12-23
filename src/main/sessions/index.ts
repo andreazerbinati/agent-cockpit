@@ -1,4 +1,3 @@
-import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type {
@@ -7,8 +6,22 @@ import type {
   SessionMergeRequest,
   SessionState,
   SessionStateDetail,
-  SessionsRead
+  SessionsRead,
+  Subagent
 } from '@shared/model'
+import {
+  isObject,
+  listDir,
+  loadCached,
+  num,
+  pruneCache,
+  str,
+  UNKNOWN_SHAPE,
+  UNREADABLE,
+  type FileCache,
+  type Parsed
+} from './files'
+import { createSubagentReader } from './subagents'
 
 export interface SessionReaderOptions {
   home?: string
@@ -25,6 +38,8 @@ interface RecordSlim {
   cliSessionId: string | null
   title: string
   cwd: string
+  /** The folder the session was started in; `cwd` differs once the session has moved. */
+  originCwd: string | null
   worktreePath: string | null
   branch: string | null
   archived: boolean
@@ -41,29 +56,8 @@ interface PidSlim {
   name: string | null
   status: string | null
   startedAt: Millis
-}
-
-type Parsed<T> = { ok: true; value: T } | { ok: false; code: string }
-
-interface CacheEntry<T> {
-  mtimeMs: number
-  size: number
-  parsed: Parsed<T>
-}
-
-const UNREADABLE = 'unreadable-record'
-const UNKNOWN_SHAPE = 'unknown-record-shape'
-
-function str(value: unknown): string | null {
-  return typeof value === 'string' && value !== '' ? value : null
-}
-
-function num(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+  /** When the process started; null when the pid file does not say. */
+  processStartedAt: Millis | null
 }
 
 function parseMergeRequests(value: unknown): SessionMergeRequest[] {
@@ -97,6 +91,7 @@ function parseRecord(text: string): Parsed<RecordSlim> {
       cliSessionId: str(raw.cliSessionId),
       title: str(raw.title) ?? basename(cwd),
       cwd,
+      originCwd: str(raw.originCwd),
       worktreePath: str(raw.worktreePath),
       branch: str(raw.branch),
       archived: raw.isArchived === true,
@@ -128,7 +123,8 @@ function parsePid(text: string, fileName: string): Parsed<PidSlim> {
       cwd: str(raw.cwd),
       name: str(raw.name),
       status: str(raw.status),
-      startedAt: num(raw.updatedAt) ?? num(raw.startedAt) ?? 0
+      startedAt: num(raw.updatedAt) ?? num(raw.startedAt) ?? 0,
+      processStartedAt: num(raw.startedAt)
     }
   }
 }
@@ -139,14 +135,6 @@ function defaultIsAlive(pid: number): boolean {
     return true
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-async function listDir(dir: string): Promise<string[] | null> {
-  try {
-    return await readdir(dir)
-  } catch {
-    return null
   }
 }
 
@@ -170,25 +158,23 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
   const storeRoot = join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions')
   const pidDir = join(home, '.claude', 'sessions')
 
-  const recordCache = new Map<string, CacheEntry<RecordSlim>>()
-  const pidCache = new Map<string, CacheEntry<PidSlim>>()
+  const recordCache: FileCache<RecordSlim> = new Map()
+  const pidCache: FileCache<PidSlim> = new Map()
+  const subagentReader = createSubagentReader(home)
 
-  async function load<T>(
-    path: string,
-    cache: Map<string, CacheEntry<T>>,
-    parse: (text: string) => Parsed<T>
-  ): Promise<Parsed<T> | null> {
+  /** The subagents running in a live process; none when reading them fails. */
+  async function subagentsOf(pid: PidSlim, cwds: (string | null)[], warnings: string[]): Promise<Subagent[]> {
     try {
-      const info = await stat(path)
-      const hit = cache.get(path)
-      if (hit && hit.mtimeMs === info.mtimeMs && hit.size === info.size) return hit.parsed
-      const parsed = parse(await readFile(path, 'utf8'))
-      cache.set(path, { mtimeMs: info.mtimeMs, size: info.size, parsed })
-      return parsed
+      return await subagentReader.read(
+        {
+          cliSessionId: pid.sessionId,
+          cwds: cwds.filter((cwd): cwd is string => cwd !== null),
+          processStartedAt: pid.processStartedAt
+        },
+        warnings
+      )
     } catch {
-      // Removed or unreadable between listing and reading.
-      cache.delete(path)
-      return null
+      return []
     }
   }
 
@@ -213,7 +199,7 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
           } else if (file.startsWith('local_') && file.endsWith('.json')) {
             const path = join(dir, file)
             seenRecordPaths.add(path)
-            const parsed = await load(path, recordCache, parseRecord)
+            const parsed = await loadCached(path, recordCache, parseRecord)
             if (parsed === null) warnings.push(UNREADABLE)
             else if (parsed.ok) records.push(parsed.value)
             else warnings.push(parsed.code)
@@ -228,14 +214,14 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
       if (!/^\d+\.json$/.test(file)) continue
       const path = join(pidDir, file)
       seenPidPaths.add(path)
-      const parsed = await load(path, pidCache, (text) => parsePid(text, file))
+      const parsed = await loadCached(path, pidCache, (text) => parsePid(text, file))
       if (parsed === null) continue
       if (!parsed.ok) warnings.push(parsed.code)
       else if (isAlive(parsed.value.pid)) livePids.push(parsed.value)
     }
 
-    for (const path of recordCache.keys()) if (!seenRecordPaths.has(path)) recordCache.delete(path)
-    for (const path of pidCache.keys()) if (!seenPidPaths.has(path)) pidCache.delete(path)
+    pruneCache(recordCache, seenRecordPaths)
+    pruneCache(pidCache, seenPidPaths)
 
     // Join pid files to records: hostSessionId first, then the transcript id.
     const byHost = new Map<string, PidSlim>()
@@ -269,7 +255,8 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
         ...deriveState(pid, record.statusCategory),
         live: pid !== null,
         lastActivityAt: record.lastActivityAt,
-        mergeRequests: record.mergeRequests
+        mergeRequests: record.mergeRequests,
+        subagents: pid === null ? [] : await subagentsOf(pid, [pid.cwd, record.cwd, record.originCwd], warnings)
       })
     }
 
@@ -292,9 +279,11 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
         ...deriveState(pid, null),
         live: true,
         lastActivityAt: pid.startedAt,
-        mergeRequests: []
+        mergeRequests: [],
+        subagents: await subagentsOf(pid, [pid.cwd], warnings)
       })
     }
+    subagentReader.endRead()
 
     sessions.sort((a, b) => b.lastActivityAt - a.lastActivityAt)
     return { sessions, readAt: now(), storeFound, warnings }

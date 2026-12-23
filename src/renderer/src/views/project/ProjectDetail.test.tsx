@@ -271,6 +271,52 @@ describe('ProjectDetail sessions', () => {
     expect(await screen.findByText(`No open session found in this project. ${reason}`)).toBeTruthy()
     expect(screen.queryByText('No open session in this project.')).toBeNull()
   })
+
+  it('lists the running subagents of a session below it, a nested one after its starter', async () => {
+    setup()
+    const region = await screen.findByRole('region', { name: 'Open sessions' })
+    const rows = within(region).getAllByRole('row').slice(1)
+    expect(rows.map((row) => row.textContent?.includes('Subagent') ?? false)).toEqual([false, false, true, true])
+    expect(rows[1]?.textContent).toContain('Profile the index build')
+
+    const first = rows[2]!
+    expect(within(first).getByText('Build the index reader')).toBeTruthy()
+    expect(within(first).getByText('implementer, in the background')).toBeTruthy()
+    expect(within(first).getByText('.claude/worktrees/agent-1')).toBeTruthy()
+    expect(within(first).getByText('worktree-agent-1')).toBeTruthy()
+    expect(within(first).getByText('Running for 12 min')).toBeTruthy()
+    expect(within(first).getByText('Last activity 30 s ago')).toBeTruthy()
+
+    const nested = rows[3]!
+    expect(within(nested).getByText('Find the callers')).toBeTruthy()
+    expect(within(nested).getByText('Explore, level 2, started by “Build the index reader”')).toBeTruthy()
+    expect(within(nested).getByText('Checkout of the session')).toBeTruthy()
+    expect(within(nested).getByText('Running for 8 min')).toBeTruthy()
+    expect(within(nested).getByText('No activity for 7 min')).toBeTruthy()
+    const indent = (row: HTMLElement): number => Number.parseInt(row.querySelector('td')!.style.paddingLeft, 10)
+    expect(indent(nested)).toBeGreaterThan(indent(first))
+  })
+
+  it('opens in Claude the session that runs a subagent', async () => {
+    const { fake } = setup()
+    const region = await screen.findByRole('region', { name: 'Open sessions' })
+    fireEvent.click(
+      within(region).getByRole('button', { name: 'Open in Claude the session of the subagent: Find the callers' })
+    )
+    expect(fake.api.openSession).toHaveBeenCalledWith('local_a2')
+  })
+
+  it('offers no Claude button for the subagents of a CLI session', async () => {
+    const snapshot = testSnapshot()
+    const fake = createFakeApi({
+      ...snapshot,
+      sessions: snapshot.sessions.map((s) => (s.id === 'local_a2' ? { ...s, source: 'cli' as const } : s))
+    })
+    renderWithApi(<ProjectDetail projectId={P.alpha} onBack={() => undefined} />, fake)
+    const region = await screen.findByRole('region', { name: 'Open sessions' })
+    expect(within(region).getByText('Find the callers')).toBeTruthy()
+    expect(within(region).queryByRole('button', { name: /the session of the subagent/ })).toBeNull()
+  })
 })
 
 describe('ProjectDetail digests', () => {

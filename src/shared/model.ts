@@ -262,6 +262,33 @@ export interface SessionMergeRequest {
   number: number | null
 }
 
+/**
+ * Glossary "Subagent", as the session reader returns it: one that is running now. Only its meta file
+ * and the times of its transcript are read, never the transcript. Never log `description`.
+ */
+export interface Subagent {
+  /** The id Claude Code gave it; unique within its session. */
+  id: string
+  /** The agent type it was started as, e.g. `Explore` or `implementer`; null when the meta file has none. */
+  type: string | null
+  /** The few words its starter described the task with; null when the meta file has none. */
+  description: string | null
+  /** Id of the subagent that started it; null when the session itself did. */
+  parentId: string | null
+  /** 1 when the session started it, 2 when a subagent of the session did, and so on. */
+  depth: number
+  /** True when its starter went on working without waiting for it. */
+  background: boolean
+  /** The worktree it was started in; null when it works in the checkout of its session. */
+  worktreePath: string | null
+  /** Branch of that worktree, when the meta file names it. */
+  worktreeBranch: string | null
+  /** Creation time of its transcript. */
+  startedAt: Millis
+  /** Last write to its transcript. */
+  lastActivityAt: Millis
+}
+
 /** An open session as the session reader returns it. Never log `title`. */
 export interface OpenSession {
   /** Desktop id (`local_<uuid>`), or `cli_<uuid>` for a session with no desktop record. */
@@ -279,6 +306,11 @@ export interface OpenSession {
   live: boolean
   lastActivityAt: Millis
   mergeRequests: SessionMergeRequest[]
+  /**
+   * The subagents running in the session's process, each after the one that started it, else oldest
+   * first. Empty without a running process.
+   */
+  subagents: Subagent[]
 }
 
 export interface SessionsRead {

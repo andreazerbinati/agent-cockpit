@@ -9,6 +9,7 @@ import type {
   MergeRequest,
   Project,
   SessionView,
+  Subagent,
   Snapshot,
   Stash,
   TreeState,
@@ -138,6 +139,21 @@ export function makeStash(partial: Partial<Stash> = {}): Stash {
   }
 }
 
+export function makeSubagent(partial: Partial<Subagent> & { id: string }): Subagent {
+  return {
+    type: 'general-purpose',
+    description: null,
+    parentId: null,
+    depth: 1,
+    background: true,
+    worktreePath: null,
+    worktreeBranch: null,
+    startedAt: 0,
+    lastActivityAt: 0,
+    ...partial
+  }
+}
+
 export function makeSession(partial: Partial<SessionView> & { id: string }): SessionView {
   return {
     cliSessionId: null,
@@ -151,6 +167,7 @@ export function makeSession(partial: Partial<SessionView> & { id: string }): Ses
     live: false,
     lastActivityAt: 0,
     mergeRequests: [],
+    subagents: [],
     projectId: null,
     checkoutPath: null,
     ...partial

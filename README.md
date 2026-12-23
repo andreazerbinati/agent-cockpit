@@ -76,6 +76,7 @@ It reads:
 
 - local git repositories, with read-only git commands;
 - the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`;
+- for each session with a running process, the meta files of its subagents in `~/.claude/projects/` and the creation and last-write times of their transcripts; a transcript is never opened;
 - the front matter of the Markdown files in the knowledge folder (the digests); the rest of each file is never read;
 - when the skill inspector is opened or refreshed, the skill folders of the three agents (see below).
 

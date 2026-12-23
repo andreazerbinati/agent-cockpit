@@ -97,6 +97,7 @@ export function makeSession(id: string, cwd: string, overrides: Partial<OpenSess
     live: false,
     lastActivityAt: 1,
     mergeRequests: [],
+    subagents: [],
     ...overrides
   }
 }
