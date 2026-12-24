@@ -33,6 +33,13 @@ export const SKILL_SCOPES: readonly SkillScope[] = ['personal', 'project', 'acco
  */
 export type SkillInvocation = 'auto' | 'manual' | 'agent-only'
 
+/** Glossary "Skill use": what Claude Code has recorded about the times a skill was started. */
+export interface SkillUsage {
+  /** Uses in all, whoever started the skill. */
+  count: number
+  lastUsedAt: Millis
+}
+
 /** Glossary "Skill": one skill folder as one agent finds it. */
 export interface Skill {
   /** `<agent>:<path>`; unique in a read. */
@@ -59,6 +66,8 @@ export interface Skill {
   installedFrom: string | null
   /** When `SKILL.md` was last modified. */
   updatedAt: Millis
+  /** Null when no use is recorded; always null for Cursor and Codex, whose uses are not read. */
+  usage: SkillUsage | null
 }
 
 /** Stable codes; `path` is the folder or link the warning is about. Never file text. */

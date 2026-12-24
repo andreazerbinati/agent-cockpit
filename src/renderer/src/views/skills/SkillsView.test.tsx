@@ -14,7 +14,7 @@ function skillsRead(now = Date.now()): SkillsRead {
     readAt: now,
     warnings: [],
     skills: [
-      makeSkill({ name: 'tdd', description: 'Test first.', installedFrom: 'mattpocock/skills', updatedAt: now - 3 * HOUR }),
+      makeSkill({ name: 'tdd', description: 'Test first.', installedFrom: 'mattpocock/skills', updatedAt: now - 3 * HOUR, usage: { count: 12, lastUsedAt: now - 5 * HOUR } }),
       makeSkill({ name: 'tidy-up', description: 'Cleans up branches.', invocation: 'manual' }),
       makeSkill({ name: 'house-style', description: null, invocation: 'agent-only' }),
       makeSkill({ name: 'review', scope: 'project', project: 'alpha' }),
@@ -53,16 +53,23 @@ describe('SkillsView', () => {
     expect(screen.getByText(/^6 skills/).textContent).toBe('6 skills · 4 the agent may start by itself')
   })
 
-  it('shows what a skill does, how it starts, where it comes from and when it changed', async () => {
+  it('shows what a skill does, how it starts, where it comes from, when it was last used and when it changed', async () => {
     await setup()
     const cells = within(rowOf('Claude Code', 'tdd')).getAllByRole('cell').map((c) => c.textContent)
-    expect(cells).toEqual(['tdd~/.claude/skills/tdd', 'Test first.', 'Automatic', 'Installed from mattpocock/skills', '3 h ago'])
+    expect(cells).toEqual(['tdd~/.claude/skills/tdd', 'Test first.', 'Automatic', 'Installed from mattpocock/skills', 'Last 7 days', '3 h ago'])
+    expect(within(rowOf('Claude Code', 'tdd')).getByText('Last 7 days').title).toMatch(/ · 12 uses in all$/)
 
     expect(within(rowOf('Claude Code', 'tidy-up')).getByText('Manual').title).toBe('It starts only when you name it')
     expect(within(rowOf('Claude Code', 'house-style')).getByText('Agent only')).toBeTruthy()
     expect(within(rowOf('Claude Code', 'house-style')).getByText('No description')).toBeTruthy()
     expect(within(rowOf('Claude Code', 'review')).getByText('Project alpha')).toBeTruthy()
     expect(within(rowOf('Cursor', 'add-icon')).getByText('Built-in')).toBeTruthy()
+  })
+
+  it('tells a Claude Code skill never used from an agent whose uses are not read', async () => {
+    await setup()
+    expect(within(rowOf('Claude Code', 'tidy-up')).getByText('Never')).toBeTruthy()
+    expect(within(rowOf('Codex', 'tdd')).getByTitle('The uses of Codex are not read').textContent).toBe('—')
   })
 
   it('keeps one agent when its button is pressed', async () => {

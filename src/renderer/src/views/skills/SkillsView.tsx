@@ -7,6 +7,7 @@ import {
   groupWarnings,
   INVOCATION_HINT,
   INVOCATION_LABEL,
+  lastUseBracket,
   NO_SKILL_FILTERS,
   SKILL_SOURCES,
   SOURCE_HINT,
@@ -112,6 +113,30 @@ function Warnings({ warnings }: { warnings: SkillWarning[] }) {
   )
 }
 
+/** The bracket of the last use, with its date and the number of uses as the tooltip. */
+function LastUseCell({ skill, now }: { skill: Skill; now: number }) {
+  const { usage } = skill
+  if (usage === null) {
+    const claude = skill.agent === 'claude'
+    return (
+      <td
+        className={`${TD} whitespace-nowrap text-faint`}
+        title={claude ? 'Claude Code has recorded no use of this skill' : `The uses of ${AGENT_LABEL[skill.agent]} are not read`}
+      >
+        {claude ? 'Never' : '—'}
+      </td>
+    )
+  }
+  return (
+    <td
+      className={`${TD} whitespace-nowrap text-fg`}
+      title={`${formatDateTime(usage.lastUsedAt)} · ${plural(usage.count, 'use')} in all`}
+    >
+      {lastUseBracket(usage.lastUsedAt, now)}
+    </td>
+  )
+}
+
 function SkillRow({ skill }: { skill: Skill }) {
   const now = useNow()
   return (
@@ -136,9 +161,10 @@ function SkillRow({ skill }: { skill: Skill }) {
           {INVOCATION_LABEL[skill.invocation]}
         </span>
       </td>
-      <td className={`${TD} w-[18%] break-words text-muted`} title={skill.installedFrom ?? undefined}>
+      <td className={`${TD} w-[15%] break-words text-muted`} title={skill.installedFrom ?? undefined}>
         {sourceLabel(skill)}
       </td>
+      <LastUseCell skill={skill} now={now} />
       <td className={`${TD} whitespace-nowrap text-right text-muted`} title={formatDateTime(skill.updatedAt)}>
         {formatAgo(skill.updatedAt, now)}
       </td>
@@ -162,8 +188,11 @@ function AgentSection({ group, filtered }: { group: SkillGroup; filtered: boolea
             <th scope="col" className={`${TH} w-28`} title="Whether the agent may start the skill by itself">
               Invocation
             </th>
-            <th scope="col" className={`${TH} w-[18%]`}>
+            <th scope="col" className={`${TH} w-[15%]`}>
               Source
+            </th>
+            <th scope="col" className={`${TH} w-36`} title="The last time the skill was started, by you or by the agent">
+              Last used
             </th>
             <th scope="col" className={`${TH} w-24 pr-0 text-right`}>
               Changed

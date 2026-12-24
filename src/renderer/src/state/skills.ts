@@ -1,4 +1,5 @@
 // Pure functions over a skills read: labels, counts and filtering for the skill inspector.
+import type { Millis } from '@shared/model'
 import {
   SKILL_AGENTS,
   type Skill,
@@ -66,6 +67,24 @@ export const INVOCATION_HINT: Record<SkillInvocation, string> = {
   auto: 'The agent may start it by itself when the description fits the task; you can also name it',
   manual: 'It starts only when you name it',
   'agent-only': 'Only the agent starts it; you cannot name it'
+}
+
+const DAY = 24 * 3_600_000
+
+/** The brackets of the last use, nearest first; `days` is the longest time since then, included. */
+const LAST_USE_BRACKETS = [
+  { days: 7, label: 'Last 7 days' },
+  { days: 30, label: 'Last 30 days' },
+  { days: 90, label: '1–3 months ago' },
+  { days: Infinity, label: 'Over 3 months ago' }
+] as const
+
+export type LastUseBracket = (typeof LAST_USE_BRACKETS)[number]['label']
+
+/** Glossary "Last use": the bracket that the time since the last use falls in. */
+export function lastUseBracket(lastUsedAt: Millis, now: Millis): LastUseBracket {
+  const days = (now - lastUsedAt) / DAY
+  return LAST_USE_BRACKETS.find((bracket) => days <= bracket.days)?.label ?? 'Over 3 months ago'
 }
 
 const WARNING_TEXT: Record<SkillWarning['code'], { one: string; many: string }> = {

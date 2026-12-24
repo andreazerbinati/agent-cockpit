@@ -159,5 +159,13 @@ _Avoid_: level, location
 Who can start a skill: Automatic (the agent by itself when the description fits the task, and the developer by naming it), Manual (only the developer) or Agent only (only the agent).
 _Avoid_: trigger, activation, auto-invoked
 
+**Skill use**:
+One time a skill was started in Claude Code, by the developer or by the agent. Claude Code records, by the name of the skill, how many there were and when the last one was; two skills with the same name share the record. The uses of Cursor and Codex are not read.
+_Avoid_: invocation (it says who can start a skill), activation, run
+
+**Last use**:
+When a skill was last used, shown as a bracket: Last 7 days, Last 30 days, 1–3 months ago, Over 3 months ago, or Never when no use is recorded.
+_Avoid_: frequency (how often a skill is used is not shown)
+
 **Installed skill**:
 A personal skill whose folder is in the shared store `~/.agents/skills` and in its lock file, which names the repository it came from. A personal skill that is not in the lock file was written or copied by hand.

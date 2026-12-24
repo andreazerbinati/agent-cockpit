@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SkillsRead, SkillWarning } from '@shared/skills'
 import { makeSkill } from '../mock/skills'
-import { buildSkillsView, groupWarnings, NO_SKILL_FILTERS, shortRepository, sourceLabel, sourceOf, warningText } from './skills'
+import { buildSkillsView, groupWarnings, lastUseBracket, NO_SKILL_FILTERS, shortRepository, sourceLabel, sourceOf, warningText } from './skills'
 
 const read: SkillsRead = {
   readAt: 0,
@@ -44,6 +44,25 @@ describe('sourceOf', () => {
     // Only a personal skill can be installed: the lock file is about the personal store.
     expect(sourceOf(makeSkill({ name: 'a', scope: 'plugin', plugin: 'p', installedFrom: 'owner/repo' }))).toBe('plugin')
     expect(sourceOf(makeSkill({ name: 'a', scope: 'built-in' }))).toBe('built-in')
+  })
+})
+
+describe('lastUseBracket', () => {
+  const DAY = 24 * 3_600_000
+  const now = 1000 * DAY
+
+  it.each([
+    [0, 'Last 7 days'],
+    [7, 'Last 7 days'],
+    [7.1, 'Last 30 days'],
+    [30, 'Last 30 days'],
+    [30.1, '1–3 months ago'],
+    [90, '1–3 months ago'],
+    [90.1, 'Over 3 months ago'],
+    // A clock set back leaves a last use in the future.
+    [-1, 'Last 7 days']
+  ])('puts a use %s days ago in "%s"', (days, label) => {
+    expect(lastUseBracket(now - days * DAY, now)).toBe(label)
   })
 })
 

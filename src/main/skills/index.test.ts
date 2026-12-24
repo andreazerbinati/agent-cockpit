@@ -59,7 +59,8 @@ describe('createSkillReader', () => {
         projectId: null,
         plugin: null,
         installedFrom: null,
-        updatedAt: 2_000_000
+        updatedAt: 2_000_000,
+        usage: null
       }
     ])
   })
@@ -204,6 +205,36 @@ describe('createSkillReader', () => {
       ['claude', 'project', 'review', 'alpha', project.id],
       ['cursor', 'project', 'fe-qa', 'alpha', project.id],
       ['codex', 'project', 'grill-me', 'alpha', project.id]
+    ])
+  })
+
+  it('gives each Claude Code skill the uses recorded under the name it is started with', async () => {
+    const claude = join(home, '.claude')
+    const plugin = join(claude, 'plugins', 'synced', 'acct', 'p1')
+    await skill(join(claude, 'skills', 'grill'))
+    await skill(join(claude, 'skills', 'unused'))
+    await skill(join(claude, 'skills', 'synced', 'acct', 'docs'))
+    await write(join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'notes' }))
+    await skill(join(plugin, 'skills', 'grill'))
+    await skill(join(home, '.agents', 'skills', 'grill'))
+    await write(
+      join(home, '.claude.json'),
+      JSON.stringify({
+        skillUsage: {
+          grill: { usageCount: 3, lastUsedAt: 9000 },
+          'anthropic-skills:docs': { usageCount: 4, lastUsedAt: 8000 },
+          'notes:grill': { usageCount: 1, lastUsedAt: 7000 }
+        }
+      })
+    )
+
+    expect((await read()).skills.map((s) => [s.agent, s.scope, s.name, s.usage])).toEqual([
+      ['claude', 'personal', 'grill', { count: 3, lastUsedAt: 9000 }],
+      ['claude', 'personal', 'unused', null],
+      ['claude', 'account', 'docs', { count: 4, lastUsedAt: 8000 }],
+      ['claude', 'plugin', 'grill', { count: 1, lastUsedAt: 7000 }],
+      // The record is Claude Code's: it says nothing about the other agents.
+      ['codex', 'personal', 'grill', null]
     ])
   })
 

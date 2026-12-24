@@ -9,10 +9,12 @@ import {
   type SkillAgent,
   type SkillInvocation,
   type SkillScope,
+  type SkillUsage,
   type SkillsRead,
   type SkillWarning
 } from '@shared/skills'
 import { allowsImplicitInvocation, isFalse, isTrue, readFrontMatter } from './front-matter'
+import { readUsage, usageOf } from './usage'
 
 /** A project of the perimeter whose skill folders are read. */
 export interface SkillProject {
@@ -51,6 +53,8 @@ interface Context {
   /** Real path of the shared store `~/.agents/skills`, and the source of each of its folders. */
   storeDir: string
   installedFrom: Map<string, string>
+  /** Recorded uses, by the name Claude Code starts the skill with. */
+  usage: Map<string, SkillUsage>
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -153,19 +157,23 @@ async function readSkillFolder(root: Root, folder: string, context: Context): Pr
     // Removed between listing and reading: it stays not installed.
   }
 
-  context.skills.push({
-    id: `${root.agent}:${folder}`,
+  const identity = {
     agent: root.agent,
     scope: root.scope,
     name: frontMatter?.get('name') || basename(folder),
+    path: folder,
+    plugin: root.plugin ?? null
+  }
+  context.skills.push({
+    ...identity,
+    id: `${root.agent}:${folder}`,
     description,
     invocation: await invocationOf(root.agent, folder, frontMatter),
-    path: folder,
     project: root.project?.name ?? null,
     projectId: root.project?.id ?? null,
-    plugin: root.plugin ?? null,
     installedFrom,
-    updatedAt
+    updatedAt,
+    usage: usageOf(identity, context.usage)
   })
 }
 
@@ -235,7 +243,8 @@ export function createSkillReader(options: SkillReaderOptions = {}): SkillReader
       skills: [],
       warnings: [],
       storeDir: await realpath(store).catch(() => store),
-      installedFrom: await readLock(join(home, '.agents', '.skill-lock.json'))
+      installedFrom: await readLock(join(home, '.agents', '.skill-lock.json')),
+      usage: readUsage(await readJson(join(home, '.claude.json')))
     }
 
     const claudeSkills = join(home, '.claude', 'skills')

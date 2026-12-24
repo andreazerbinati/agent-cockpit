@@ -78,7 +78,7 @@ It reads:
 - the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`;
 - for each session with a running process, the meta files of its subagents in `~/.claude/projects/` and the creation and last-write times of their transcripts; a transcript is never opened;
 - the front matter of the Markdown files in the knowledge folder (the digests); the rest of each file is never read;
-- when the skill inspector is opened or refreshed, the skill folders of the three agents (see below).
+- when the skill inspector is opened or refreshed, the skill folders of the three agents, and the skill uses in `~/.claude.json` (see below).
 
 It runs `git fetch --prune`, reads merge requests through `glab` and reads open issues through `gh` only when "Fetch & merge requests" is pressed.
 
@@ -131,6 +131,8 @@ Checked on 2026-12-22 with the Claude app 19.39161.7 and Claude Code 2.1.341: th
 Project folders are read in the main checkout of each project of the perimeter. A personal skill that is a folder of `~/.agents/skills`, or a link to one, shows the repository that `~/.agents/.skill-lock.json` says it was installed from.
 
 Whether the agent may start a skill by itself comes from `disable-model-invocation` and `user-invocable` in the front matter for Claude Code, from `disable-model-invocation` for Cursor, and from `policy.allow_implicit_invocation` in `agents/openai.yaml` for Codex.
+
+"Last used" comes from the uses Claude Code records in `~/.claude.json`: for each skill name, how many and when the last one was. Nothing else of that file is kept or shown. The column shows a bracket: Last 7 days, Last 30 days, 1–3 months ago (up to 90 days), Over 3 months ago, or Never when no use is recorded; the tooltip has the exact date and the number of uses. Two skills with the same name share the record. The uses of Cursor and Codex are not read.
 
 Not shown: the skills built into Claude Code itself, which are not files; the commands of a plugin; whether a plugin or an account skill is enabled, which is not recorded in these folders.
 

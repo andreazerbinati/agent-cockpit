@@ -19,6 +19,7 @@ describe.skipIf(process.env['COCKPIT_REAL'] !== '1')('the skill reader over the 
       skills: skills.length,
       counts,
       installed: skills.filter((s) => s.installedFrom !== null).length,
+      used: skills.filter((s) => s.usage !== null).length,
       withoutDescription: skills.filter((s) => s.description === null).length,
       longestDescription: Math.max(0, ...skills.map((s) => s.description?.length ?? 0)),
       warnings: codes
