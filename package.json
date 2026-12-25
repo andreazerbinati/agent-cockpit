@@ -9,11 +9,13 @@
     "dev:web": "vite --config vite.web.config.mts",
     "build": "electron-vite build",
     "start": "bash scripts/with-app-bundle.sh electron-vite preview",
+    "dist": "electron-vite build && node scripts/make-dmg.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "lint": "eslint ."
   },
   "devDependencies": {
+    "@electron/packager": "^20.3.1",
     "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/dom": "^10.4.2",

@@ -4,15 +4,31 @@
 # instead of Electron's. electron-vite reads the executable from ELECTRON_EXEC_PATH.
 # The copy lives in node_modules/.cache and is rebuilt when Electron or build/icon.icns changes.
 # On APFS it is a clone, so it takes no extra disk space. Elsewhere than macOS the command runs as is.
+# What a fresh clone lacks is installed first: the npm packages, then Electron.app.
 set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+
+# npm writes this file at the end of an install, so an interrupted one is done again.
+if [[ ! -f "$root/node_modules/.package-lock.json" ]]; then
+  echo "Installing the npm packages (first launch only)..."
+  (cd "$root" && npm ci)
+fi
 
 if [[ "$(uname)" != Darwin ]]; then exec "$@"; fi
 
-root="$(cd "$(dirname "$0")/.." && pwd)"
 source_app="$root/node_modules/electron/dist/Electron.app"
 icon="$root/build/icon.icns"
 cache="$root/node_modules/.cache/agent-cockpit"
 app="$cache/Agent Cockpit.app"
+
+# The electron package has no postinstall script: npm does not download Electron.app.
+# Its installer does, and exits at once when this version is already there.
+if [[ ! -d "$source_app" ]]; then echo "Downloading Electron (first launch only)..."; fi
+if ! node "$root/node_modules/electron/install.js"; then
+  echo "Electron could not be downloaded from github.com. Check the connection or the proxy, then run the command again." >&2
+  exit 1
+fi
 
 electron_version="$(node -p 'require(process.argv[1]).version' "$root/node_modules/electron/package.json")"
 stamp="$electron_version $(shasum "$icon" | cut -d ' ' -f 1)"

@@ -2,23 +2,41 @@
 
 Agent Cockpit is a read-only macOS app. It shows every git repository under the folders you choose that has open Claude Code sessions, extra worktrees or unmerged branches, with the class of each branch and worktree. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself. It is built with Electron, React and TypeScript.
 
+## Install
+
+1. Download the `.dmg` from the [latest release](https://github.com/andreazerbinati/agent-cockpit/releases/latest). The same file is for Apple silicon and Intel.
+2. Open it and drag Agent Cockpit to Applications.
+3. Open the app. macOS blocks it the first time, because it is not signed with an Apple Developer ID: go to System Settings, Privacy & Security, and choose "Open Anyway". It is needed again after each update.
+
+To run it from the source instead, see [Run from the source](#run-from-the-source).
+
 ## Requirements
 
 - macOS.
-- Node 24.
+- Node 24, only to run from the source.
 - `git`.
 - `glab`, optional. It is used only by "Fetch & merge requests", and must be authenticated for the GitLab host of your repositories.
 - `gh`, optional. It is used only by "Fetch & merge requests", to read the open issues of the repositories on github.com, and must be authenticated for github.com.
 
-`git`, `glab` and `gh` are looked for in the folders of the `PATH`, in their order, then in `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. An entry of the `PATH` that is not an absolute path, or that lies inside a `node_modules` folder, is ignored. The launcher (see Run) starts from a login shell, so a folder added to the `PATH` in `~/.zprofile` counts.
+`git`, `glab` and `gh` are looked for in the folders of the `PATH`, in their order, then in `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. An entry of the `PATH` that is not an absolute path, or that lies inside a `node_modules` folder, is ignored. The launcher (see [Run from the source](#run-from-the-source)) starts from a login shell, so a folder added to the `PATH` in `~/.zprofile` counts.
 
-## Run
+## Run from the source
+
+In the folder of the repository:
 
 ```sh
-npm install
-npm start          # builds and opens the app on real data
+npm start
+```
+
+This is the only command needed, also after a fresh clone: the first launch installs the npm packages and downloads Electron from github.com, then builds and opens the app on real data. The next launches only build and open it.
+
+After an update of the repository, run `npm ci` to install the packages it now asks for. Prefer it to `npm install`, which can rewrite `package-lock.json`.
+
+For development:
+
+```sh
 npm run dev        # development mode (electron-vite)
-npm run dev:web    # the interface in a browser on port 5199, with invented data
+npm run dev:web    # the interface in a browser on port 5199, with invented data; needs npm ci first
 ```
 
 To open the app with a double click, without a Terminal window, generate the launcher once:
@@ -30,6 +48,14 @@ bash scripts/make-launcher.sh   # creates "Agent Cockpit.app" in the repository 
 You can drag the launcher to the Dock or to `/Applications`. At each launch it builds the app and starts it; the output of the last launch is in `~/Library/Logs/Agent Cockpit.log`. It holds the absolute path of the repository, so run the script again if you move the repository. The app is not signed: the first time, right-click it and choose Open.
 
 `npm start` and `npm run dev` start Electron from a copy of `Electron.app` named Agent Cockpit, kept in `node_modules/.cache`, so the Dock and the menu bar show the app's name and icon. The copy is rebuilt when Electron or `build/icon.icns` changes.
+
+## Release
+
+```sh
+npm run dist       # creates dist/Agent-Cockpit-<version>.dmg
+```
+
+To publish a version, set it in `package.json` and `package-lock.json` with `npm version <version>`, which also commits and creates the tag, then push the commit and the tag. The [release workflow](.github/workflows/release.yml) runs the checks, builds the `.dmg` and attaches it to a draft release on GitHub, to be reviewed and published by hand.
 
 ## Settings
 
