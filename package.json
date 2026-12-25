@@ -1,6 +1,6 @@
 {
   "name": "agent-cockpit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Read-only desktop app showing local git repositories with their Claude Code sessions, worktrees and branches",
   "main": "./out/main/index.js",
