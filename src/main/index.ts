@@ -45,8 +45,9 @@ function createWindow(onFocus: () => void): BrowserWindow {
 
 async function main(): Promise<void> {
   await app.whenReady()
-  // The app runs unpackaged (`electron .`), so without this the Dock shows Electron's own icon.
-  app.dock?.setIcon(appIcon)
+  // Unpackaged (`electron .`), without this the Dock shows Electron's own icon. The packaged app has
+  // its icon in the bundle, and does not contain this file.
+  if (!app.isPackaged) app.dock?.setIcon(appIcon)
   denyAllPermissions(session.defaultSession)
 
   const userData = app.getPath('userData')
