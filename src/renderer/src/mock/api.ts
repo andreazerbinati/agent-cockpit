@@ -1,7 +1,7 @@
 import { canDelete } from '@shared/deletion'
 import { DISCUSSION_REJECTION_TEXT, discussionPrompt, resolveDiscussion } from '@shared/discussion'
 import type { CockpitApi, OpenTarget } from '@shared/ipc'
-import type { Branch, ClassVerdict, Millis, Project, ProjectGraph, Snapshot } from '@shared/model'
+import type { Branch, ClassVerdict, Millis, Project, ProjectGraph, Snapshot, Snooze } from '@shared/model'
 import { canKeepAsReference, MAX_REFERENCE_NOTE } from '@shared/references'
 import {
   isValidAppName,
@@ -16,6 +16,7 @@ import {
   type SettingsView
 } from '@shared/settings'
 import type { SkillsRead } from '@shared/skills'
+import { canSnooze, snoozeEnd } from '@shared/snooze'
 import { createMockSnapshot } from './data'
 import { MOCK_ACTION_EVENT } from './events'
 import { HOME, isActive, isInside, makeSettings, verdict } from './factories'
@@ -169,8 +170,14 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
         readAt: clock(),
         branches: p.branches.map((b) => (b.name === next.name ? next : b))
       }
-      return { ...project, active: isActive(project) }
+      return { ...project, active: isActive(project, current.sessions) }
     })
+  }
+
+  function setSnooze(sessionId: string, snooze: Snooze | null): void {
+    const sessions = current.sessions.map((s) => (s.id === sessionId ? { ...s, snooze } : s))
+    const projects = current.projects.map((p) => ({ ...p, active: isActive(p, sessions) }))
+    push({ ...current, sessions, projects })
   }
 
   if (options.initialReadMs !== null) {
@@ -279,6 +286,15 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
     async openSession(sessionId) {
       announce(`Would open session ${sessionId} in the Claude app`)
     },
+    async snoozeSession(sessionId, choice) {
+      const session = current.sessions.find((s) => s.id === sessionId)
+      if (!session) throw new Error('This session is no longer open')
+      if (!canSnooze(session)) throw new Error('A running session cannot be snoozed')
+      setSnooze(sessionId, { at: clock(), until: snoozeEnd(choice, clock()) })
+    },
+    async unsnoozeSession(sessionId) {
+      setSnooze(sessionId, null)
+    },
     async openPath(path: string, target: OpenTarget) {
       announce(`Would open ${path} in the ${target}`)
     },
@@ -355,7 +371,7 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
       const gone = new Set(deletions.filter((d) => d.refusal === null).map((d) => d.branch))
       patchProjects([projectId], (p) => {
         const project = { ...p, readAt: clock(), branches: p.branches.filter((b) => !gone.has(b.name)) }
-        return { ...project, active: isActive(project) }
+        return { ...project, active: isActive(project, current.sessions) }
       })
       return deletions
     },

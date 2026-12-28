@@ -3,7 +3,7 @@ import type { Digest, PerimeterFolder, SessionView, Snapshot } from '@shared/mod
 import { useCockpit, useSnapshot, fireAndForget } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
 import { buildOverview, type ProjectRow } from '../../state/selectors'
-import { formatAgo, plural, tildify } from '../../lib/format'
+import { formatAgo, plural, snoozeText, tildify } from '../../lib/format'
 import { rejectionText } from '../../lib/rejection'
 import { incompleteSessionsReason } from '../../lib/session-notices'
 import { CLASS_LABEL } from '@shared/reasons'
@@ -12,6 +12,7 @@ import { Button } from '../../components/Button'
 import { ProjectStateMark } from '../../components/ProjectStateMark'
 import { Section, SECTION_FRAME, SECTION_TITLE } from '../../components/Section'
 import { SessionChip } from '../../components/SessionChip'
+import { SnoozedCount, useSnooze } from '../../components/Snooze'
 import { Spinner } from '../../components/Spinner'
 import { ChevronRightIcon } from '../../components/icons'
 import { DigestActions } from '../project/DigestsSection'
@@ -24,12 +25,18 @@ export interface OverviewUi {
   setFilter: (value: string) => void
   quietOpen: boolean
   setQuietOpen: (open: boolean) => void
+  /** The snoozed sessions outside projects are listed. */
+  snoozedOpen: boolean
+  setSnoozedOpen: (open: boolean) => void
   /** Scroll offset of the list, remembered while the detail is shown. */
   scrollTopRef: RefObject<number>
 }
 
 /** Same order as the class cells of a row. */
 const CLASS_COLUMNS = ['pending', 'review', 'safe'] as const
+
+/** A button in a row of the overview. */
+const ROW_BUTTON = 'h-6 px-2 text-xs'
 
 function ColumnHeader() {
   const h = 'text-xs uppercase tracking-wide text-faint'
@@ -81,6 +88,7 @@ function QuietRow({ row, onOpen }: { row: ProjectRow; onOpen: (id: string) => vo
         <span className="w-48 shrink-0 truncate font-medium text-fg">{project.name}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{tildify(project.path)}</span>
         <ProjectStateMark project={project} />
+        <SnoozedCount sessions={row.snoozed} />
         {counts.stashes > 0 && (
           <span className="text-xs text-muted">{plural(counts.stashes, 'stash', 'stashes')}</span>
         )}
@@ -96,7 +104,7 @@ function QuietRow({ row, onOpen }: { row: ProjectRow; onOpen: (id: string) => vo
   )
 }
 
-function OutsideRow({ session }: { session: SessionView }) {
+function OutsideRow({ session, snoozeAction }: { session: SessionView; snoozeAction: ReactNode }) {
   const api = useCockpit()
   const now = useNow()
   return (
@@ -105,15 +113,62 @@ function OutsideRow({ session }: { session: SessionView }) {
       <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={session.cwd}>
         {tildify(session.cwd)}
       </span>
-      <span className="text-xs text-muted">{formatAgo(session.lastActivityAt, now)}</span>
+      <span className="text-xs text-muted">
+        {session.snooze === null ? formatAgo(session.lastActivityAt, now) : snoozeText(session.snooze)}
+      </span>
+      {snoozeAction}
       <Button
-        className="h-6 px-2 text-xs"
+        className={ROW_BUTTON}
         aria-label={`Open session ${session.title} in Claude`}
         onClick={() => fireAndForget(api.openSession(session.id))}
       >
         Open in Claude
       </Button>
     </li>
+  )
+}
+
+/** The open sessions in no project, with the snoozed ones in a group that opens at the bottom. */
+function OutsideSessions({
+  sessions,
+  snoozed,
+  open,
+  onOpenChange
+}: {
+  sessions: SessionView[]
+  snoozed: SessionView[]
+  /** The snoozed ones are listed. */
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const snooze = useSnooze(sessions)
+  const row = (s: SessionView): ReactNode => (
+    <OutsideRow key={s.id} session={s} snoozeAction={snooze.action(s, ROW_BUTTON)} />
+  )
+  return (
+    <Section title="Sessions outside projects" count={sessions.length + snoozed.length} flush>
+      <ul className="m-0 list-none p-0">{sessions.map(row)}</ul>
+      {snoozed.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls="snoozed-outside"
+            onClick={() => onOpenChange(!open)}
+            className="flex w-full items-center gap-2 border-t border-line px-4 py-1.5 text-left text-sm text-muted hover:bg-hover"
+          >
+            <ChevronRightIcon size={12} className={open ? 'rotate-90' : ''} />
+            {snoozed.length} snoozed
+          </button>
+          {open && (
+            <ul id="snoozed-outside" className="m-0 list-none p-0">
+              {snoozed.map(row)}
+            </ul>
+          )}
+        </>
+      )}
+      <div className="px-4">{snooze.outlet}</div>
+    </Section>
   )
 }
 
@@ -285,9 +340,17 @@ export function Overview({ ui, onOpenProject, onOpenSkills, onOpenSettings, focu
 
   const nothingMatches =
     overview.filtered &&
-    overview.active.length + overview.quiet.length + overview.outside.length + overview.outsideDigests.length === 0
+    overview.active.length +
+      overview.quiet.length +
+      overview.outside.length +
+      overview.outsideSnoozed.length +
+      overview.outsideDigests.length ===
+      0
 
   const incompleteSessions = incompleteSessionsReason(snapshot.sessionsRead)
+  // A snoozed session is open, but does not make its project active.
+  const quietSnoozed = overview.quiet.reduce((sum, row) => sum + row.snoozed.length, 0)
+  const exceptSnoozed = quietSnoozed === 0 ? '' : `, apart from ${plural(quietSnoozed, 'snoozed session')}`
 
   return (
     <div className="flex h-full flex-col">
@@ -329,7 +392,7 @@ export function Overview({ ui, onOpenProject, onOpenSkills, onOpenSettings, focu
             {overview.active.length === 0 && !overview.filtered && (
               <p className="px-4 py-6 text-muted">
                 {incompleteSessions === null
-                  ? 'No active project: nothing is open, in flight or unmerged.'
+                  ? `No active project: nothing is open, in flight or unmerged${exceptSnoozed}.`
                   : `No active project: nothing is in flight or unmerged, and no open session was found. ${incompleteSessions}`}
               </p>
             )}
@@ -351,8 +414,8 @@ export function Overview({ ui, onOpenProject, onOpenSkills, onOpenSettings, focu
                     <span className={SECTION_TITLE}>{plural(overview.quiet.length, 'quiet project')}</span>
                     <span className="text-sm font-normal text-muted">
                       {incompleteSessions === null
-                        ? 'nothing open and nothing unmerged'
-                        : 'no open session found and nothing unmerged'}
+                        ? `nothing open and nothing unmerged${exceptSnoozed}`
+                        : `no open session found and nothing unmerged${exceptSnoozed}`}
                     </span>
                   </button>
                 </h2>
@@ -366,14 +429,13 @@ export function Overview({ ui, onOpenProject, onOpenSkills, onOpenSettings, focu
               </section>
             )}
 
-            {overview.outside.length > 0 && (
-              <Section title="Sessions outside projects" count={overview.outside.length} flush>
-                <ul className="m-0 list-none p-0">
-                  {overview.outside.map((s) => (
-                    <OutsideRow key={s.id} session={s} />
-                  ))}
-                </ul>
-              </Section>
+            {overview.outside.length + overview.outsideSnoozed.length > 0 && (
+              <OutsideSessions
+                sessions={overview.outside}
+                snoozed={overview.outsideSnoozed}
+                open={ui.snoozedOpen || overview.filtered}
+                onOpenChange={ui.setSnoozedOpen}
+              />
             )}
 
             {overview.outsideDigests.length > 0 && (

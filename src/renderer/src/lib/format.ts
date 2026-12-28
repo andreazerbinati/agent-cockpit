@@ -1,4 +1,4 @@
-import type { Millis } from '@shared/model'
+import type { Millis, Snooze } from '@shared/model'
 import type { AutoFetchMinutes } from '@shared/settings'
 
 /** "40 s ago", "5 min ago", "2 h ago", "3 d ago". A time in the future reads as "just now". */
@@ -43,6 +43,22 @@ export function formatDateTime(at: Millis): string {
     hour: '2-digit',
     minute: '2-digit'
   })
+}
+
+/** Weekday, day and time without the year, for a time in the next days: "Tue, Dec 29, 08:00". */
+export function formatDayTime(at: Millis): string {
+  return new Date(at).toLocaleString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
+
+/** When a snoozed session comes back. */
+export function snoozeText(snooze: Snooze): string {
+  return snooze.until === null ? 'Until you bring it back' : `Until ${formatDayTime(snooze.until)}`
 }
 
 const HOME_PREFIX = /^\/(?:Users|home)\/[^/]+(?=\/|$)/

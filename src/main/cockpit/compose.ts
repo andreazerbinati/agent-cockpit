@@ -19,6 +19,7 @@ import {
 import { createDigestReader } from '../digests'
 import { createReferenceStore } from '../references'
 import { createSessionReader } from '../sessions'
+import { createSnoozeStore } from '../snoozes'
 import type { Snapshot } from '@shared/model'
 import {
   createCockpit,
@@ -39,7 +40,7 @@ export interface DefaultCockpitOptions {
   ghPath: string | null
   /** The settings of the perimeter, read from the settings file at each call. Never rejects. */
   settings: { load(): Promise<PerimeterSettings> }
-  /** Where `merge-requests/`, `references.json` and `snapshot.json` live. */
+  /** Where `merge-requests/`, `references.json`, `snoozes.json` and `snapshot.json` live. */
   storeDirectory: string
   /** False only when the computer has no connection. */
   isOnline(): boolean
@@ -92,6 +93,7 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
     digestReader: createDigestReader(),
     mergeRequestStore: createMergeRequestStore(join(options.storeDirectory, 'merge-requests')),
     referenceStore: createReferenceStore(join(options.storeDirectory, 'references.json')),
+    snoozeStore: createSnoozeStore(join(options.storeDirectory, 'snoozes.json')),
     snapshotStore: createSnapshotStore(join(options.storeDirectory, 'snapshot.json')),
     now: () => Date.now(),
     timers: systemTimers,

@@ -39,6 +39,8 @@ export function createFakeApi(
     ),
     getSkills: vi.fn(() => Promise.resolve(skills ?? { skills: [], readAt: 0, warnings: [] })),
     openSession: vi.fn(() => Promise.resolve()),
+    snoozeSession: vi.fn(() => Promise.resolve()),
+    unsnoozeSession: vi.fn(() => Promise.resolve()),
     openPath: vi.fn(() => Promise.resolve()),
     openMergeRequest: vi.fn(() => Promise.resolve()),
     openIssue: vi.fn(() => Promise.resolve()),

@@ -3,6 +3,7 @@ import type { DiscussAction } from './discussion'
 import type { ProjectGraph, Snapshot } from './model'
 import type { AutoFetchMinutes, BranchRules, OpenApplications, ScanOptions, SettingsView } from './settings'
 import type { SkillsRead } from './skills'
+import type { SnoozeChoice } from './snooze'
 
 /** Where a path can be opened. */
 export type OpenTarget = 'editor' | 'terminal' | 'finder'
@@ -11,7 +12,8 @@ export type OpenTarget = 'editor' | 'terminal' | 'finder'
  * API exposed by the preload script as `window.cockpit`.
  * The cockpit changes a repository in two ways only: `refreshNetwork` updates its remote-tracking
  * branches and `deleteBranches` deletes local branches. Nothing here changes a working tree, stash or
- * session. The only files it writes on request are its own `settings.json` and `references.json`.
+ * session. The only files it writes on request are its own `settings.json`, `references.json` and
+ * `snoozes.json`.
  */
 export interface CockpitApi {
   /** The current snapshot; at launch it may be the copy saved at the previous run. */
@@ -34,6 +36,13 @@ export interface CockpitApi {
   getSkills(): Promise<SkillsRead>
   /** Opens an open session in the Claude desktop app. */
   openSession(sessionId: string): Promise<void>
+  /**
+   * Puts an open session off (glossary "Snoozed session"), counting from now; replaces the snooze it
+   * has. Rejects for a session that is not open and for one that is running.
+   */
+  snoozeSession(sessionId: string, choice: SnoozeChoice): Promise<void>
+  /** Ends the snooze of a session; does nothing when it has none. */
+  unsnoozeSession(sessionId: string): Promise<void>
   /** Opens a checkout of a known project in the editor, the terminal or the Finder. */
   openPath(path: string, target: OpenTarget): Promise<void>
   /** Opens a merge request in the browser. */
@@ -119,6 +128,8 @@ export const CHANNELS = {
   getGraph: 'cockpit:get-graph',
   getSkills: 'cockpit:get-skills',
   openSession: 'cockpit:open-session',
+  snoozeSession: 'cockpit:snooze-session',
+  unsnoozeSession: 'cockpit:unsnooze-session',
   openPath: 'cockpit:open-path',
   openMergeRequest: 'cockpit:open-merge-request',
   openIssue: 'cockpit:open-issue',

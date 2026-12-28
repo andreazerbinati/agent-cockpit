@@ -75,9 +75,10 @@ function snapshot(): Snapshot {
         }),
         projectId: '/dev/app',
         checkoutPath: '/dev/app',
-        work: null
+        work: null,
+        snooze: null
       },
-      { ...makeSession(`cli_${UUID}`, '/dev/app', { source: 'cli' }), projectId: '/dev/app', checkoutPath: '/dev/app', work: null }
+      { ...makeSession(`cli_${UUID}`, '/dev/app', { source: 'cli' }), projectId: '/dev/app', checkoutPath: '/dev/app', work: null, snooze: null }
     ],
     generatedAt: 0,
     reading: false,

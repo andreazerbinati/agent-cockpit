@@ -37,6 +37,12 @@ function SummaryLine({ summary, sessionsRead }: { summary: Summary; sessionsRead
       <span className="text-fg">{summary.running} running</span>
       <span className="text-faint" aria-hidden="true">·</span>
       <span className="text-fg">{plural(summary.activeProjects, 'active project')}</span>
+      {summary.snoozed > 0 && (
+        <>
+          <span className="text-faint" aria-hidden="true">·</span>
+          <span className="text-muted">{summary.snoozed} snoozed</span>
+        </>
+      )}
       {summary.problems > 0 && (
         <>
           <span className="text-faint" aria-hidden="true">·</span>

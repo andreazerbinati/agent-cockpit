@@ -1,5 +1,6 @@
 import type { SessionView } from '@shared/model'
-import { plural } from '../lib/format'
+import { plural, snoozeText } from '../lib/format'
+import { SnoozeIcon } from './icons'
 import { SessionMark, SESSION_DETAIL_LABEL, SESSION_STATE_LABEL } from './SessionMark'
 
 const CHIP: Record<SessionView['state'], string> = {
@@ -8,17 +9,25 @@ const CHIP: Record<SessionView['state'], string> = {
   idle: 'border-line bg-transparent text-muted'
 }
 
-/** One open session as a small chip: state mark and title, the full story in the tooltip. */
+/**
+ * One open session as a small chip: state mark and title, the full story in the tooltip. A snoozed one
+ * is muted, whatever its state: it does not ask for the developer.
+ */
 export function SessionChip({ session }: { session: SessionView }) {
+  const { snooze } = session
   const detail = session.stateDetail ? ` (${SESSION_DETAIL_LABEL[session.stateDetail]})` : ''
   const running = session.subagents.length
   const subagents = running === 0 ? '' : ` (${plural(running, 'subagent')} running)`
   return (
     <span
-      title={`${SESSION_STATE_LABEL[session.state]}${detail}: ${session.title}${subagents}`}
-      className={`inline-flex max-w-[min(100%,26rem)] items-center gap-1.5 rounded-md border px-1.5 py-px text-sm ${CHIP[session.state]}`}
+      title={`${snooze === null ? '' : `Snoozed. ${snoozeText(snooze)}. `}${SESSION_STATE_LABEL[session.state]}${detail}: ${session.title}${subagents}`}
+      className={`inline-flex max-w-[min(100%,26rem)] items-center gap-1.5 rounded-md border px-1.5 py-px text-sm ${CHIP[snooze === null ? session.state : 'idle']}`}
     >
-      <SessionMark state={session.state} size={11} />
+      {snooze === null ? (
+        <SessionMark state={session.state} size={11} />
+      ) : (
+        <SnoozeIcon size={11} role="img" aria-hidden={false} aria-label="Snoozed" className="shrink-0" />
+      )}
       <span className="truncate">{session.title}</span>
       {running > 0 && (
         <span aria-label={`${plural(running, 'subagent')} running`} className="shrink-0 text-xs font-normal text-muted">

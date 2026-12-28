@@ -136,6 +136,12 @@ export const CloseIcon = (p: IconProps) => (
     <path d="m4 4 8 8M12 4l-8 8" />
   </Icon>
 )
+// Two Zs and not a clock, which is the glyph of the Pending class.
+export const SnoozeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.5 7h5.5l-5.5 6.5H8M10 2.5h3.75L10 7h3.75" />
+  </Icon>
+)
 export const PlayIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M5 3.25v9.5L12.5 8z" />

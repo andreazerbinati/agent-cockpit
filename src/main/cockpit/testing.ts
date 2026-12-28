@@ -12,6 +12,7 @@ import type {
   ProjectGraph,
   SessionsRead,
   Snapshot,
+  Snooze,
   Worktree
 } from '@shared/model'
 import type { ReferenceMark } from '@shared/references'
@@ -178,6 +179,10 @@ export interface World {
   referenceGates: Map<string, Deferred>
   /** The load of the marks throws, and a change rejects. */
   failReferences: boolean
+  /** What `snoozes.json` holds, by session id. */
+  snoozes: Map<string, Snooze>
+  /** A change of the snoozes rejects. */
+  failSnoozes: boolean
   /** `fetchPrune` result per path; defaults to success. */
   fetchResults: Map<string, { code: number; stderr: string }>
   mergeRequestResult: { data: MergeRequestData | null; error: string | null }
@@ -268,6 +273,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     references: new Map(),
     referenceGates: new Map(),
     failReferences: false,
+    snoozes: new Map(),
+    failSnoozes: false,
     fetchResults: new Map(),
     mergeRequestResult: { data: makeMergeRequestData(), error: null },
     pullRequestResult: { data: makeMergeRequestData(), error: null },
@@ -448,6 +455,19 @@ export function createHarness(options: HarnessOptions = {}): Harness {
       remove: (path, branch) => {
         if (world.failReferences) return Promise.reject(new Error('references.json cannot be read'))
         world.references.get(path)?.delete(branch)
+        return Promise.resolve()
+      }
+    },
+    snoozeStore: {
+      load: () => Promise.resolve(new Map(world.snoozes)),
+      set: (sessionId, snooze) => {
+        if (world.failSnoozes) return Promise.reject(new Error('snoozes.json cannot be read'))
+        world.snoozes.set(sessionId, snooze)
+        return Promise.resolve()
+      },
+      remove: (sessionIds) => {
+        if (world.failSnoozes) return Promise.reject(new Error('snoozes.json cannot be read'))
+        for (const id of sessionIds) world.snoozes.delete(id)
         return Promise.resolve()
       }
     },

@@ -9,19 +9,20 @@ type View = { kind: 'overview' } | { kind: 'project'; id: string } | { kind: 'sk
 
 /**
  * The app shell: the overview, one project's detail, the skill inspector, or the settings. The view is plain
- * React state; the overview's filter, quiet-list toggle and scroll offset live here so they survive a visit to a project.
+ * React state; the overview's filter, list toggles and scroll offset live here so they survive a visit to a project.
  */
 export function App() {
   const [view, setView] = useState<View>({ kind: 'overview' })
   const [filter, setFilter] = useState('')
   const [quietOpen, setQuietOpen] = useState(false)
+  const [snoozedOpen, setSnoozedOpen] = useState(false)
   const scrollTopRef = useRef(0)
   // The project last opened: the overview focuses its button when the developer comes back.
   const [focusProjectId, setFocusProjectId] = useState<string | null>(null)
 
   const ui = useMemo<OverviewUi>(
-    () => ({ filter, setFilter, quietOpen, setQuietOpen, scrollTopRef }),
-    [filter, quietOpen]
+    () => ({ filter, setFilter, quietOpen, setQuietOpen, snoozedOpen, setSnoozedOpen, scrollTopRef }),
+    [filter, quietOpen, snoozedOpen]
   )
   const openProject = useCallback((id: string) => {
     setFocusProjectId(id)

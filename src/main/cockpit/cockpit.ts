@@ -14,18 +14,21 @@ import type {
   ProjectGraph,
   SessionView,
   SessionsRead,
-  Snapshot
+  Snapshot,
+  Snooze
 } from '@shared/model'
 import { canDelete, type BranchAtTip, type BranchDeletion, type LostCommits } from '@shared/deletion'
 import { forgeOf } from '@shared/forge'
 import { canKeepAsReference, MAX_REFERENCE_NOTE, type ReferenceMarks } from '@shared/references'
 import { DEFAULT_AUTO_FETCH_MINUTES, DEFAULT_SCAN_DEPTH, type AutoFetchMinutes, type BranchRules } from '@shared/settings'
+import { canSnooze, snoozeEnd, snoozeHolds, type SnoozeChoice } from '@shared/snooze'
 import type { ReferenceStore } from '../references'
 import type { PerimeterDiscovery } from '../scan/git'
 import { mapLimit } from '../scan/git/concurrency'
 import type { IssuesRead } from '../scan/network/issues'
 import type { MergeRequestRead } from '../scan/network/merge-requests'
 import { chooseAgeRef, placeDigest } from './digest-join'
+import type { SnoozeStore } from '../snoozes'
 import { checkoutsOf, isActiveProject, isInside, placeSession, workOf, type Checkout } from './session-join'
 import type { SnapshotStore } from './snapshot-store'
 
@@ -137,6 +140,7 @@ export interface CockpitDeps {
   digestReader: { read(root: string): Promise<DigestsRead> }
   mergeRequestStore: MergeRequestStorage
   referenceStore: ReferenceStore
+  snoozeStore: SnoozeStore
   snapshotStore: SnapshotStore
   now(): Millis
   timers: Timers
@@ -174,6 +178,10 @@ export interface Cockpit {
   countLostCommits(projectId: string, branches: readonly BranchAtTip[]): Promise<LostCommits[]>
   /** As `CockpitApi.deleteBranches`; rejects for an unknown project, before anything is deleted. */
   deleteBranches(projectId: string, branches: readonly BranchAtTip[]): Promise<BranchDeletion[]>
+  /** As `CockpitApi.snoozeSession`. */
+  snoozeSession(sessionId: string, choice: SnoozeChoice): Promise<void>
+  /** As `CockpitApi.unsnoozeSession`. */
+  unsnoozeSession(sessionId: string): Promise<void>
   onWindowFocus(): void
 }
 
@@ -278,6 +286,8 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   let rawSessions: OpenSession[] = []
   let sessionsInfo: Snapshot['sessionsRead'] = { readAt: null, storeFound: true, warnings: [] }
   let sessionsSignature: string | null = null
+  /** By session id, as `snoozes.json` holds them. One that no longer holds is dropped at the next read of the sessions. */
+  let snoozes = new Map<string, Snooze>()
   let rawDigests: DigestFacts[] = []
   /** Null before the first read. */
   let digestsInfo: Snapshot['digestsRead'] | null = null
@@ -338,11 +348,11 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   // Snapshot
   // ---------------------------------------------------------------------------
 
-  function toProject(entry: Entry, sessionIds: string[]): Project {
+  function toProject(entry: Entry, sessionIds: string[], awakeSessions: number): Project {
     return {
       ...entry.data,
       id: entry.data.path,
-      active: isActiveProject(entry.data, sessionIds.length),
+      active: isActiveProject(entry.data, awakeSessions),
       sessionIds,
       issues: entry.issues,
       local: entry.local,
@@ -384,21 +394,29 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
 
   function buildSnapshot(): Snapshot {
     const checkouts = allCheckouts()
+    const now = deps.now()
 
     const sessions: SessionView[] = []
     const idsByProject = new Map<string, string[]>()
+    const awakeByProject = new Map<string, number>()
     for (const session of rawSessions) {
       const placement = placeSession(session, checkouts)
-      sessions.push({ ...session, ...placement, work: workOf(session, placement, checkouts) })
+      const snooze = heldSnooze(session, now)
+      sessions.push({ ...session, ...placement, work: workOf(session, placement, checkouts), snooze })
       if (placement.projectId !== null) {
         const ids = idsByProject.get(placement.projectId) ?? []
         ids.push(session.id)
         idsByProject.set(placement.projectId, ids)
+        if (snooze === null) {
+          awakeByProject.set(placement.projectId, (awakeByProject.get(placement.projectId) ?? 0) + 1)
+        }
       }
     }
 
     const projects = [...entries.values()]
-      .map((entry) => toProject(entry, idsByProject.get(entry.data.path) ?? []))
+      .map((entry) =>
+        toProject(entry, idsByProject.get(entry.data.path) ?? [], awakeByProject.get(entry.data.path) ?? 0)
+      )
       .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
 
     const digests: Digest[] =
@@ -412,7 +430,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     return {
       projects,
       sessions,
-      generatedAt: deps.now(),
+      generatedAt: now,
       reading,
       fromDisk,
       perimeter: {
@@ -466,7 +484,8 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
           local: { state: 'idle', error: entry.local.error },
           network: { ...entry.network, state: 'idle' }
         },
-        []
+        [],
+        0
       )
     )
     saveChain = saveChain.then(() => deps.snapshotStore.save(projects)).catch(() => undefined)
@@ -911,8 +930,9 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       if (stopped) return
       rawSessions = read.sessions
       sessionsInfo = { readAt: read.readAt, storeFound: read.storeFound, warnings: read.warnings }
+      const snoozesChanged = dropEndedSnoozes(read)
       const signature = JSON.stringify([read.sessions, read.storeFound, read.warnings])
-      if (signature !== sessionsSignature) {
+      if (signature !== sessionsSignature || snoozesChanged) {
         sessionsSignature = signature
         requestEmit()
       }
@@ -921,6 +941,50 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     } finally {
       sessionsBusy = false
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Snoozed sessions
+  // ---------------------------------------------------------------------------
+
+  function heldSnooze(session: OpenSession, now: Millis): Snooze | null {
+    const snooze = snoozes.get(session.id)
+    return snooze !== undefined && snoozeHolds(snooze, session, now) ? snooze : null
+  }
+
+  /**
+   * Drops the snoozes that no longer hold, and those of sessions that are no longer open. A read that
+   * may have missed some sessions does not say which ones are closed. True when any was dropped.
+   */
+  function dropEndedSnoozes(read: SessionsRead): boolean {
+    const now = deps.now()
+    const complete = read.storeFound && read.warnings.length === 0
+    const open = new Map(read.sessions.map((session) => [session.id, session]))
+    const ended = [...snoozes.keys()].filter((id) => {
+      const session = open.get(id)
+      return session === undefined ? complete : heldSnooze(session, now) === null
+    })
+    if (ended.length === 0) return false
+    for (const id of ended) snoozes.delete(id)
+    // One that stays in the file is found ended again at the next launch.
+    void deps.snoozeStore.remove(ended).catch(() => undefined)
+    return true
+  }
+
+  async function snoozeSession(sessionId: string, choice: SnoozeChoice): Promise<void> {
+    const session = rawSessions.find((candidate) => candidate.id === sessionId)
+    if (session === undefined) throw new Error('This session is no longer open')
+    if (!canSnooze(session)) throw new Error('A running session cannot be snoozed')
+    const at = deps.now()
+    const snooze: Snooze = { at, until: snoozeEnd(choice, at) }
+    await deps.snoozeStore.set(sessionId, snooze)
+    snoozes.set(sessionId, snooze)
+    requestEmit()
+  }
+
+  async function unsnoozeSession(sessionId: string): Promise<void> {
+    await deps.snoozeStore.remove([sessionId])
+    if (snoozes.delete(sessionId)) requestEmit()
   }
 
   // ---------------------------------------------------------------------------
@@ -1045,6 +1109,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       return
     }
 
+    snoozes = await deps.snoozeStore.load()
     let saved: Project[] | null
     try {
       saved = await deps.snapshotStore.load()
@@ -1118,6 +1183,8 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     stopKeeping,
     countLostCommits,
     deleteBranches,
+    snoozeSession,
+    unsnoozeSession,
     onWindowFocus
   }
 }

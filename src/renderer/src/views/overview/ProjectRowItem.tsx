@@ -8,6 +8,7 @@ import { ClassGlyph } from '../../components/ClassBadge'
 import { LinkButton } from '../../components/Button'
 import { ProjectStateMark } from '../../components/ProjectStateMark'
 import { SessionChip } from '../../components/SessionChip'
+import { SnoozedCount } from '../../components/Snooze'
 
 /** Column template shared by the header and the rows. Below the `wide` breakpoint the sessions move to a second line. */
 export const ROW_GRID =
@@ -50,7 +51,7 @@ function ClassCount({ cls, count, note }: { cls: ItemClass; count: number; note:
 export function ProjectRowItem({ row, onOpen }: { row: ProjectRow; onOpen: (id: string) => void }) {
   const api = useCockpit()
   const now = useNow()
-  const { project, sessions, counts } = row
+  const { project, sessions, snoozed, counts } = row
   const waiting = counts.sessions.waiting > 0
   const openMrs = openMergeRequests(project)
   const issues = project.issues
@@ -111,6 +112,7 @@ export function ProjectRowItem({ row, onOpen }: { row: ProjectRow; onOpen: (id: 
               +{sessions.length - MAX_CHIPS}
             </span>
           )}
+          <SnoozedCount sessions={snoozed} />
         </div>
 
         <div
