@@ -175,6 +175,7 @@ export function makeSession(partial: Partial<SessionView> & { id: string }): Ses
     projectId: null,
     checkoutPath: null,
     work: null,
+    snooze: null,
     ...partial
   }
 }
@@ -237,9 +238,9 @@ export function makeProject(partial: Partial<Project> & { name: string }): Proje
   }
 }
 
-/** Glossary "Active project": an open session, an extra worktree, or an unmerged branch not kept. */
-export function isActive(project: Project): boolean {
-  return project.sessionIds.length > 0 || project.worktrees.length > 0 || project.branches.some(countsAsUnmerged)
+/** Glossary "Active project": an open session that is not snoozed, an extra worktree, or an unmerged branch not kept. */
+export function isActive(project: Project, sessions: readonly SessionView[]): boolean {
+  return sessions.some((s) => s.projectId === project.id && s.snooze === null) || project.worktrees.length > 0 || project.branches.some(countsAsUnmerged)
 }
 
 /**
@@ -250,7 +251,7 @@ export function makeSnapshot(partial: Partial<Snapshot> = {}): Snapshot {
   const sessions = partial.sessions ?? []
   const projects = (partial.projects ?? []).map((project) => {
     const sessionIds = sessions.filter((s) => s.projectId === project.id).map((s) => s.id)
-    return { ...project, sessionIds, active: isActive({ ...project, sessionIds }) }
+    return { ...project, sessionIds, active: isActive(project, sessions) }
   })
   return {
     generatedAt: 0,

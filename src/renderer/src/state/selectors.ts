@@ -16,10 +16,12 @@ export const CLASS_ORDER: readonly ItemClass[] = ['pending', 'review', 'safe', '
 
 export type ClassCounts = Record<ItemClass, number>
 
+/** `waiting`, `running` and `idle` leave the snoozed sessions out; `total` does not. */
 export interface SessionCounts {
   waiting: number
   running: number
   idle: number
+  snoozed: number
   total: number
 }
 
@@ -41,7 +43,9 @@ export interface ProjectCounts {
 
 export interface ProjectRow {
   project: Project
+  /** The open sessions that are not snoozed. */
   sessions: SessionView[]
+  snoozed: SessionView[]
   digests: Digest[]
   counts: ProjectCounts
 }
@@ -50,6 +54,7 @@ export interface Summary {
   waiting: number
   running: number
   idle: number
+  snoozed: number
   activeProjects: number
   /** Projects with at least one problem (see `projectProblems`). */
   problems: number
@@ -59,8 +64,9 @@ export interface Overview {
   /** Active projects, plus any project with a problem even when it is not active. */
   active: ProjectRow[]
   quiet: ProjectRow[]
-  /** Sessions whose working directory is in no project. */
+  /** Sessions whose working directory is in no project, without the snoozed ones. */
   outside: SessionView[]
+  outsideSnoozed: SessionView[]
   /** Digests that name no project of the list. */
   outsideDigests: Digest[]
   summary: Summary
@@ -122,16 +128,29 @@ export function emptyClassCounts(): ClassCounts {
 }
 
 export function countSessions(sessions: readonly SessionView[]): SessionCounts {
-  const counts: SessionCounts = { waiting: 0, running: 0, idle: 0, total: sessions.length }
-  for (const session of sessions) counts[session.state]++
+  const counts: SessionCounts = { waiting: 0, running: 0, idle: 0, snoozed: 0, total: sessions.length }
+  for (const session of sessions) counts[session.snooze === null ? session.state : 'snoozed']++
   return counts
 }
 
-/** Waiting first, then running, then idle; the most recent first inside each state. */
+/**
+ * Waiting first, then running, then idle; the most recent first inside each state. The snoozed ones
+ * come last, whatever their state: the first to come back first, then those without an end.
+ */
 export function sortSessions(sessions: readonly SessionView[]): SessionView[] {
+  const rank = (s: SessionView): number => (s.snooze === null ? SESSION_RANK[s.state] : 3)
+  const back = (s: SessionView): number => (s.snooze === null ? 0 : (s.snooze.until ?? Number.MAX_SAFE_INTEGER))
   return [...sessions].sort(
-    (a, b) => SESSION_RANK[a.state] - SESSION_RANK[b.state] || b.lastActivityAt - a.lastActivityAt
+    (a, b) => rank(a) - rank(b) || back(a) - back(b) || b.lastActivityAt - a.lastActivityAt
   )
+}
+
+/** The snoozed sessions apart from the others, each in the order given. */
+export function splitSnoozed(sessions: readonly SessionView[]): { awake: SessionView[]; snoozed: SessionView[] } {
+  return {
+    awake: sessions.filter((s) => s.snooze === null),
+    snoozed: sessions.filter((s) => s.snooze !== null)
+  }
 }
 
 /** Open sessions grouped by project id; `null` collects the ones outside any project. */
@@ -226,7 +245,7 @@ export function sortRows(rows: readonly ProjectRow[]): ProjectRow[] {
 export function matchesQuery(row: ProjectRow, query: string): boolean {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (terms.length === 0) return true
-  const { project, sessions, digests } = row
+  const { project, sessions, snoozed, digests } = row
   const haystack = [
     project.name,
     project.path,
@@ -234,7 +253,7 @@ export function matchesQuery(row: ProjectRow, query: string): boolean {
     // The note of a mark that no longer holds is shown nowhere, so it does not match.
     ...project.branches.map((b) => (b.reference?.held ? b.reference.note : '')),
     ...project.worktrees.flatMap((w) => [w.path, w.branch ?? '']),
-    ...sessions.flatMap((s) => [s.title, s.work?.branch ?? '']),
+    ...[...sessions, ...snoozed].flatMap((s) => [s.title, s.work?.branch ?? '']),
     ...digests.flatMap((d) => [d.title, d.summary ?? '', d.branch ?? ''])
   ]
     .join('\n')
@@ -248,6 +267,7 @@ export function summarize(snapshot: Snapshot): Summary {
     waiting: counts.waiting,
     running: counts.running,
     idle: counts.idle,
+    snoozed: counts.snoozed,
     activeProjects: snapshot.projects.filter((p) => p.active).length,
     problems: snapshot.projects.filter((p) => projectProblems(p).length > 0).length
   }
@@ -264,19 +284,21 @@ export function buildOverview(snapshot: Snapshot, query = ''): Overview {
     .map((project): ProjectRow => {
       const sessions = groups.get(project.id) ?? []
       const digests = digestGroups.get(project.id) ?? []
-      return { project, sessions, digests, counts: countProject(project, sessions, digests) }
+      const { awake, snoozed } = splitSnoozed(sessions)
+      return { project, sessions: awake, snoozed, digests, counts: countProject(project, sessions, digests) }
     })
     .filter((row) => matchesQuery(row, query))
   const sorted = sortRows(rows)
-  const outside = groups.get(null) ?? []
   const outsideDigests = digestGroups.get(null) ?? []
   const needle = query.trim().toLowerCase()
+  const outside = splitSnoozed(
+    (groups.get(null) ?? []).filter((s) => `${s.title}\n${s.cwd}`.toLowerCase().includes(needle))
+  )
   return {
     active: sorted.filter(isListedActive),
     quiet: sorted.filter((r) => !isListedActive(r)),
-    outside: needle
-      ? outside.filter((s) => `${s.title}\n${s.cwd}`.toLowerCase().includes(needle))
-      : outside,
+    outside: outside.awake,
+    outsideSnoozed: outside.snoozed,
     outsideDigests: needle
       ? outsideDigests.filter((d) =>
           `${d.title}\n${d.summary ?? ''}\n${d.projectPath ?? ''}`.toLowerCase().includes(needle)

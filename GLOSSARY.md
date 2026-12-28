@@ -19,7 +19,7 @@ A folder the developer chose on the settings page: the cockpit looks for git rep
 _Avoid_: root folder, watched folder, source
 
 **Active project**:
-A project that has at least one open session, one extra worktree, or one unmerged branch that is not kept as reference.
+A project that has at least one open session that is not snoozed, one extra worktree, or one unmerged branch that is not kept as reference.
 _Avoid_: busy project, dirty project
 
 ### Sessions
@@ -31,6 +31,10 @@ _Avoid_: live session, active session
 **Session state**:
 What an open session is doing now: running, waiting for the developer, or idle.
 _Avoid_: session status
+
+**Snoozed session**:
+An open session that waits for the developer or is idle, and that the developer put off: until a time, or until they bring it back. It is not counted as waiting, does not make its project active and is listed apart from the other open sessions. The snooze ends by itself when its time comes or when the session shows newer activity, and the session is then shown as if it had never been snoozed. The snooze is the cockpit's own: the Claude app does not know about it.
+_Avoid_: archived session (one that is not open any more), hidden, muted, postponed
 
 **Last branch**:
 The branch an open session last worked on, with the folder it was in: the main checkout or a worktree. It is history: the folder may be on another branch now, and a session that resumes there works on that one.

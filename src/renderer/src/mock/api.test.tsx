@@ -225,6 +225,29 @@ describe('mock references', () => {
   })
 })
 
+describe('mock snoozes', () => {
+  it('snoozes the only open session of a project, which becomes quiet, and brings it back', async () => {
+    const api = createMockApi({ initialReadMs: null, stepMs: 1 })
+    let latest = await api.getSnapshot()
+    api.onSnapshot((s) => (latest = s))
+    const dune = () => latest.projects.find((p) => p.name === 'dune-parser')!
+    const session = () => latest.sessions.find((s) => s.projectId === dune().id)!
+    expect(dune().active).toBe(false)
+    await api.unsnoozeSession(session().id)
+    expect(session().snooze).toBeNull()
+    expect(dune().active).toBe(true)
+    await api.snoozeSession(session().id, 'week')
+    expect(session().snooze?.until).toBeGreaterThan(Date.now())
+    expect(dune().active).toBe(false)
+  })
+
+  it('refuses what the app refuses', async () => {
+    const api = createMockApi({ initialReadMs: null, stepMs: 1 })
+    await expect(api.snoozeSession('local_a3', 'week')).rejects.toThrow(/running/)
+    await expect(api.snoozeSession('local_gone', 'week')).rejects.toThrow(/no longer open/)
+  })
+})
+
 describe('mock deletions', () => {
   it('deletes the branches that are not checked out and refuses the others', async () => {
     const api = createMockApi({ initialReadMs: null, stepMs: 1 })

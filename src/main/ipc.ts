@@ -13,6 +13,7 @@ import {
   type ScanOptions
 } from '@shared/settings'
 import type { SkillsRead } from '@shared/skills'
+import { isSnoozeChoice, SNOOZE_CHOICES, type SnoozeChoice } from '@shared/snooze'
 import type { Cockpit } from './cockpit'
 import type { Opener } from './open'
 import type { SettingsActions } from './settings-actions'
@@ -61,6 +62,11 @@ export function parseDigestTarget(value: unknown): DigestTarget {
 
 export function parseDiscussAction(value: unknown): DiscussAction {
   if (value !== 'open' && value !== 'copy') throw new TypeError('action must be open or copy')
+  return value
+}
+
+export function parseSnoozeChoice(value: unknown): SnoozeChoice {
+  if (!isSnoozeChoice(value)) throw new TypeError(`choice must be one of ${SNOOZE_CHOICES.join(', ')}`)
   return value
 }
 
@@ -202,6 +208,10 @@ export function registerIpc({ ipcMain, cockpit, opener, settings, readSkills, is
   )
   handle(CHANNELS.getSkills, () => readSkills())
   handle(CHANNELS.openSession, (sessionId) => opener.openSession(parseText(sessionId, 'sessionId')))
+  handle(CHANNELS.snoozeSession, (sessionId, choice) =>
+    cockpit.snoozeSession(parseText(sessionId, 'sessionId'), parseSnoozeChoice(choice))
+  )
+  handle(CHANNELS.unsnoozeSession, (sessionId) => cockpit.unsnoozeSession(parseText(sessionId, 'sessionId')))
   handle(CHANNELS.openPath, (path, target) => opener.openPath(parseText(path, 'path'), parseTarget(target)))
   handle(CHANNELS.openMergeRequest, (url) => opener.openMergeRequest(parseText(url, 'url')))
   handle(CHANNELS.openIssue, (url) => opener.openIssue(parseText(url, 'url')))

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import type { ItemClass, Project, Snapshot } from '@shared/model'
+import type { ItemClass, Project, SessionView, Snapshot, Snooze } from '@shared/model'
+import { makeSession } from '../mock/factories'
 import { testSnapshot, P } from '../test/fixtures'
 import {
   DEFAULT_SHOWN_CLASSES,
   buildOverview,
   classCountsOfBranches,
   countProject,
+  countSessions,
   filterBranches,
   groupDigestsByProject,
   groupSessionsByProject,
@@ -17,6 +19,7 @@ import {
   projectProblems,
   readFailure,
   sortBranches,
+  sortSessions,
   summarize
 } from './selectors'
 
@@ -33,7 +36,7 @@ describe('counts', () => {
     const sessions = groupSessionsByProject(snapshot.sessions).get(P.alpha) ?? []
     const digests = groupDigestsByProject(snapshot.digests).get(P.alpha) ?? []
     const counts = countProject(projectOf(P.alpha), sessions, digests)
-    expect(counts.sessions).toEqual({ waiting: 1, running: 1, idle: 0, total: 2 })
+    expect(counts.sessions).toEqual({ waiting: 1, running: 1, idle: 0, snoozed: 0, total: 2 })
     expect(counts.extraWorktrees).toBe(2)
     expect(counts.dirtyWorktrees).toBe(1)
     expect(counts.unmergedBranches).toBe(2)
@@ -81,7 +84,7 @@ describe('counts', () => {
   })
 
   it('summarizes the sessions and the active projects', () => {
-    expect(summarize(snapshot)).toEqual({ waiting: 1, running: 2, idle: 2, activeProjects: 4, problems: 1 })
+    expect(summarize(snapshot)).toEqual({ waiting: 1, running: 2, idle: 2, snoozed: 0, activeProjects: 4, problems: 1 })
   })
 
   it('lists each open merge request once', () => {
@@ -98,6 +101,7 @@ describe('branches kept as reference', () => {
   const rowOf = (project: Project) => ({
     project,
     sessions: [],
+    snoozed: [],
     digests: [],
     counts: countProject(project, [], [])
   })
@@ -110,6 +114,38 @@ describe('branches kept as reference', () => {
   it('finds a project by the note of a kept branch, not by one that no longer holds', () => {
     expect(matchesQuery(rowOf(charlie({ note: 'Arrow layout', held: true })), 'arrow')).toBe(true)
     expect(matchesQuery(rowOf(charlie({ note: 'Arrow layout', held: false })), 'arrow')).toBe(false)
+  })
+})
+
+describe('snoozed sessions', () => {
+  const session = (id: string, snooze: Snooze | null, lastActivityAt = 0): SessionView =>
+    makeSession({ id, state: 'waiting', lastActivityAt, snooze })
+
+  it('are counted apart, whatever their state', () => {
+    expect(countSessions([session('a', null), session('b', { at: 1, until: 2 })])).toEqual({
+      waiting: 1,
+      running: 0,
+      idle: 0,
+      snoozed: 1,
+      total: 2
+    })
+  })
+
+  it('come last: the first to come back first, then those without an end', () => {
+    const sorted = sortSessions([
+      session('never', { at: 1, until: null }, 9),
+      session('late', { at: 1, until: 20 }, 8),
+      session('soon', { at: 1, until: 10 }, 7),
+      makeSession({ id: 'idle' })
+    ])
+    expect(sorted.map((s) => s.id)).toEqual(['idle', 'soon', 'late', 'never'])
+  })
+
+  it('are found by the filter, with the project they are in', () => {
+    const sessions = snapshot.sessions.map((s) => (s.id === 'local_b1' ? { ...s, snooze: { at: 1, until: null } } : s))
+    const [bravo] = buildOverview({ ...snapshot, sessions }, 'config loader').active
+    expect(bravo?.sessions).toEqual([])
+    expect(bravo?.snoozed.map((s) => s.id)).toEqual(['local_b1'])
   })
 })
 

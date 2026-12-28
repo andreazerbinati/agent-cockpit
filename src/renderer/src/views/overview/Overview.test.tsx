@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import type { PerimeterFolder, Project, Snapshot } from '@shared/model'
+import { makeSnapshot } from '../../mock/factories'
 import { testSnapshot, P } from '../../test/fixtures'
 import { createFakeApi, type FakeApi } from '../../test/fakeApi'
 import { renderWithApi } from '../../test/render'
@@ -16,16 +17,18 @@ function Harness({
 }) {
   const [filter, setFilter] = useState('')
   const [quietOpen, setQuietOpen] = useState(false)
+  const [snoozedOpen, setSnoozedOpen] = useState(false)
   const scrollTopRef = useRef(0)
-  const ui: OverviewUi = { filter, setFilter, quietOpen, setQuietOpen, scrollTopRef }
+  const ui: OverviewUi = { filter, setFilter, quietOpen, setQuietOpen, snoozedOpen, setSnoozedOpen, scrollTopRef }
   return <Overview ui={ui} onOpenProject={onOpen} onOpenSkills={() => undefined} onOpenSettings={onOpenSettings} />
 }
 
 function FocusHarness({ id }: { id: string }) {
   const [filter, setFilter] = useState('')
   const [quietOpen, setQuietOpen] = useState(false)
+  const [snoozedOpen, setSnoozedOpen] = useState(false)
   const scrollTopRef = useRef(0)
-  const ui: OverviewUi = { filter, setFilter, quietOpen, setQuietOpen, scrollTopRef }
+  const ui: OverviewUi = { filter, setFilter, quietOpen, setQuietOpen, snoozedOpen, setSnoozedOpen, scrollTopRef }
   return <Overview ui={ui} onOpenProject={() => undefined} onOpenSkills={() => undefined} onOpenSettings={() => undefined} focusProjectId={id} />
 }
 
@@ -676,5 +679,58 @@ describe('Overview issues', () => {
     const snapshot = { ...testSnapshot(), tools: { git: '/usr/bin/git', glab: '/usr/bin/glab', gh: null } }
     await setup(withProject(snapshot, P.echo, (p) => ({ ...p, origin: 'git@github.com:alex/echo.git' })))
     expect(screen.getByText('gh not found: issues unavailable')).toBeTruthy()
+  })
+})
+
+describe('snoozed sessions', () => {
+  const snoozed = (ids: string[]): Snapshot => {
+    const base = testSnapshot()
+    return makeSnapshot({
+      ...base,
+      sessions: base.sessions.map((s) => (ids.includes(s.id) ? { ...s, snooze: { at: Date.now(), until: null } } : s))
+    })
+  }
+
+  it('leaves the waiting count and the chips of its row, and is counted apart', async () => {
+    await setup(snoozed(['local_a1']))
+    expect(screen.getByText('Nothing is waiting for you')).toBeTruthy()
+    expect(screen.queryByText('Wire up the search page')).toBeNull()
+    const row = screen.getByRole('button', { name: 'Open project alpha' }).closest('li')!
+    const count = within(row).getByText('1 snoozed')
+    expect(count.title).toBe('Wire up the search page: Until you bring it back')
+    // In the row and in the summary line.
+    expect(screen.getAllByText('1 snoozed')).toHaveLength(2)
+  })
+
+  it('leaves its project among the quiet ones, which say so', async () => {
+    await setup(snoozed(['local_f1']))
+    expect(rowNames()).not.toContain('foxtrot')
+    const quiet = screen.getByRole('region', { name: 'Quiet projects' })
+    expect(within(quiet).getByText('nothing open and nothing unmerged, apart from 1 snoozed session')).toBeTruthy()
+    fireEvent.click(within(quiet).getByRole('button', { name: /quiet projects/ }))
+    expect(within(within(quiet).getByText('foxtrot').closest('li')!).getByText('1 snoozed')).toBeTruthy()
+  })
+
+  it('is in a closed group of the sessions outside projects, with "Unsnooze"', async () => {
+    const fake = await setup(snoozed(['local_x1']))
+    const outside = screen.getByRole('region', { name: 'Sessions outside projects' })
+    expect(within(outside).queryByText('Scratch pad outside any repo')).toBeNull()
+    fireEvent.click(within(outside).getByRole('button', { name: '1 snoozed' }))
+    expect(within(outside).getByText('Until you bring it back')).toBeTruthy()
+    fireEvent.click(within(outside).getByRole('button', { name: 'Unsnooze: Scratch pad outside any repo' }))
+    expect(fake.api.unsnoozeSession).toHaveBeenCalledWith('local_x1')
+  })
+
+  it('is found by the filter, which opens the group', async () => {
+    await setup(snoozed(['local_x1']))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'scratch pad' } })
+    expect(screen.getByText('Scratch pad outside any repo')).toBeTruthy()
+  })
+
+  it('snoozes a session outside projects from its row', async () => {
+    const fake = await setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Snooze: Scratch pad outside any repo' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^For a week/ }))
+    expect(fake.api.snoozeSession).toHaveBeenCalledWith('local_x1', 'week')
   })
 })

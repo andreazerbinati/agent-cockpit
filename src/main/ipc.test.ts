@@ -180,7 +180,9 @@ describe('registerIpc', () => {
       keepAsReference: vi.fn().mockResolvedValue(undefined),
       stopKeeping: vi.fn().mockResolvedValue(undefined),
       countLostCommits: vi.fn().mockResolvedValue('lost'),
-      deleteBranches: vi.fn().mockResolvedValue('deletions')
+      deleteBranches: vi.fn().mockResolvedValue('deletions'),
+      snoozeSession: vi.fn().mockResolvedValue(undefined),
+      unsnoozeSession: vi.fn().mockResolvedValue(undefined)
     }
     const opener = {
       openSession: vi.fn().mockResolvedValue(undefined),
@@ -255,6 +257,10 @@ describe('registerIpc', () => {
     const note = 'x'.repeat(4096)
     await call(CHANNELS.keepAsReference, '/dev/a', 'spike', 'abc123', note)
     expect(cockpit.keepAsReference).toHaveBeenLastCalledWith('/dev/a', 'spike', 'abc123', note)
+    await call(CHANNELS.snoozeSession, 'local_1', 'week')
+    expect(cockpit.snoozeSession).toHaveBeenCalledWith('local_1', 'week')
+    await call(CHANNELS.unsnoozeSession, 'local_1')
+    expect(cockpit.unsnoozeSession).toHaveBeenCalledWith('local_1')
     await call(CHANNELS.stopKeeping, '/dev/a', 'spike')
     expect(cockpit.stopKeeping).toHaveBeenCalledWith('/dev/a', 'spike')
   })
@@ -271,6 +277,10 @@ describe('registerIpc', () => {
     ]) {
       expect(() => call(CHANNELS.keepAsReference, ...args)).toThrow(TypeError)
     }
+    expect(() => call(CHANNELS.snoozeSession, '', 'week')).toThrow(TypeError)
+    expect(() => call(CHANNELS.snoozeSession, 'local_1', 'forever')).toThrow(TypeError)
+    expect(() => call(CHANNELS.unsnoozeSession, undefined)).toThrow(TypeError)
+    expect(cockpit.snoozeSession).not.toHaveBeenCalled()
     expect(() => call(CHANNELS.stopKeeping, '', 'spike')).toThrow(TypeError)
     expect(() => call(CHANNELS.stopKeeping, '/dev/a', undefined)).toThrow(TypeError)
     expect(cockpit.keepAsReference).not.toHaveBeenCalled()

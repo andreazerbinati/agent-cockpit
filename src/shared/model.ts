@@ -367,6 +367,13 @@ export interface SessionWork {
   branchNow: string | null
 }
 
+/** Glossary "Snoozed session": when the developer put a session off, and until when. */
+export interface Snooze {
+  at: Millis
+  /** Null when only the developer, or activity of the session, ends it. */
+  until: Millis | null
+}
+
 /** A session joined to the project and checkout its working directory is in. */
 export interface SessionView extends OpenSession {
   projectId: string | null
@@ -374,6 +381,8 @@ export interface SessionView extends OpenSession {
   checkoutPath: string | null
   /** Null when the session is in no project. */
   work: SessionWork | null
+  /** Set only while the snooze holds; null for a session that was never snoozed or is back. */
+  snooze: Snooze | null
 }
 
 // ---------------------------------------------------------------------------

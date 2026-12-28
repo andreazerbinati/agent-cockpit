@@ -1,12 +1,13 @@
 // Keeping a branch as reference (glossary "Kept as reference"): the popover that writes the note, used by
 // the lane graph and by the branch table, and the note and the actions of the Branch cell of the table.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { Branch } from '@shared/model'
 import { canKeepAsReference, MAX_REFERENCE_NOTE } from '@shared/references'
 import { useCockpit } from '../../state/cockpit'
 import { rejectionText } from '../../lib/rejection'
 import { Button, LinkButton } from '../../components/Button'
+import { POPOVER_BELOW, useEscapeHides } from '../../components/popover'
 
 export function hasReferenceActions(branch: Branch): boolean {
   return branch.reference?.held === true || canKeepAsReference(branch)
@@ -66,21 +67,7 @@ function NotePopover({
     field.current?.focus()
   }, [opening.source])
 
-  useEffect(() => {
-    // Before the listener of the view, which would take the same Escape to mean "back to the overview".
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      if (event.isComposing) {
-        // It only cancels the composition, which is the default action.
-        event.stopPropagation()
-        return
-      }
-      event.preventDefault()
-      popover.current?.hidePopover()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
+  useEscapeHides(popover)
 
   const submit = async (): Promise<void> => {
     if (busy) return
@@ -113,7 +100,7 @@ function NotePopover({
       // window once that action is gone.
       className={`w-80 rounded-md border border-line-strong bg-surface p-3 text-sm text-fg shadow-lg shadow-shadow/40 ${
         anchored
-          ? 'inset-auto my-1 [position-anchor:auto] [position-area:bottom_span-right] [position-try-fallbacks:flip-block]'
+          ? POPOVER_BELOW
           : // A branch just kept leaves its place a moment before the call ends: not worth a jump.
             `inset-0 m-auto h-fit ${busy ? 'opacity-0' : ''}`
       }`}

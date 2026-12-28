@@ -19,6 +19,7 @@ import type {
   Worktree,
   WorktreeOrigin
 } from '@shared/model'
+import { snoozeEnd } from '@shared/snooze'
 import {
   HOME,
   ROOT,
@@ -179,6 +180,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
       mrs?: SessionView['mergeRequests']
       cwd?: string
       subagents?: SessionView['subagents']
+      snooze?: SessionView['snooze']
       work?: Partial<NonNullable<SessionView['work']>>
     }
   ): SessionView => {
@@ -198,6 +200,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
       lastActivityAt: ago(o.activity),
       mergeRequests: o.mrs ?? [],
       subagents: o.subagents ?? [],
+      snooze: o.snooze ?? null,
       projectId: projectPath,
       checkoutPath: checkout ?? null,
       work: checkout === null ? null : { branch, path: checkout, missing: false, branchNow: branch, ...o.work }
@@ -769,6 +772,19 @@ export function createMockSnapshot(now: Millis): Snapshot {
       live: false,
       work: { branch: 'chore/storybook-upgrade', branchNow: 'main' }
     }),
+    session('b3', 'Decide the breakpoints of the new navigation', lumen, 'waiting', {
+      detail: 'awaiting-input',
+      branch: 'main',
+      activity: 26 * HOUR,
+      snooze: { at: ago(25 * HOUR), until: snoozeEnd('next-monday', now) }
+    }),
+    // The only open session of a quiet project: snoozed, it leaves the project among the quiet ones.
+    session('q1', 'Compare the two grammar generators', `${ROOT}/dune-parser`, 'waiting', {
+      detail: 'review-ready',
+      branch: 'main',
+      activity: 4 * DAY,
+      snooze: { at: ago(3 * DAY), until: null }
+    }),
     session('c1', 'Streaming client: which transport do we expose?', atlas, 'waiting', {
       detail: 'awaiting-input',
       branch: 'develop',
@@ -801,6 +817,12 @@ export function createMockSnapshot(now: Millis): Snapshot {
       detail: 'busy',
       cwd: ROOT,
       activity: 90_000
+    }),
+    session('x3', 'Plan the talk about the release process', null, 'idle', {
+      cwd: `${HOME}/Documents/talks`,
+      activity: 5 * DAY,
+      live: false,
+      snooze: { at: ago(2 * DAY), until: snoozeEnd('tomorrow', now) }
     })
   ]
 

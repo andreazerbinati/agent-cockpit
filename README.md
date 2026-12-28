@@ -83,6 +83,25 @@ The marks are in `references.json`, next to `settings.json` and readable by the 
 
 `project` is the absolute path of the main checkout. An entry counts only while `tip` is the commit the branch is on, and the branch is unmerged and has no open merge request: it stays in the file when that changes. Entries of branches and projects that no longer exist stay in the file.
 
+## Snoozed sessions
+
+"Snooze", on a session that waits for you or is idle, puts it off until tomorrow morning or next Monday (at 8:00, in local time), for a week, or until you bring it back. It is in the session table of a project and in "Sessions outside projects". A running session cannot be snoozed.
+
+A snoozed session leaves the "waiting for you" count and the chips of its project, and does not make its project active. The summary line and the row of the project count it as "1 snoozed", and the session table lists it in the "snoozed" group at the bottom, with when it comes back and "Unsnooze".
+
+A snooze ends by itself when its time comes, or when the session shows activity newer than the moment it was snoozed. Opening the session in the Claude app without writing to it is not activity.
+
+The snoozes are in `snoozes.json`, next to `settings.json` and readable by the owner only. It holds no title, and nothing is written to the Claude app's session records:
+
+```json
+{
+  "version": 1,
+  "snoozes": [{ "session": "local_<uuid>", "at": 1798464600000, "until": 1798527600000 }]
+}
+```
+
+`at` and `until` are in milliseconds since 1970; `until` is `null` for a session snoozed until you bring it back. An entry is removed when its snooze ends or its session is no longer open. When the session records are missing or some could not be read, the entry of a session that was not found stays.
+
 ## Deleting branches
 
 "Select", next to the title of the branch table, adds a checkbox to each branch and shows the Safe to clean ones, which the class filter hides by default. "Select all safe to clean" picks those on the page; the others are picked one by one. "Cancel" or Esc leaves the selection and puts the filter back.
@@ -124,7 +143,7 @@ The issues it reads are those of the repositories on github.com that the account
 
 It deletes local branches with `git branch -D`, only when "Delete" is confirmed in the dialog that names them.
 
-It changes nothing else: no working tree, stash, remote branch, session or skill. The only files it writes on request are its own: `settings.json`, when a setting is changed on the settings page, and `references.json`, when a branch is kept as reference or no longer kept.
+It changes nothing else: no working tree, stash, remote branch, session or skill. The only files it writes on request are its own: `settings.json`, when a setting is changed on the settings page, `references.json`, when a branch is kept as reference or no longer kept, and `snoozes.json`, when a session is snoozed or brought back; it also removes from `snoozes.json` the snoozes that have ended.
 
 From a commit selected in the lane graph, "Discuss in Claude" asks the Claude desktop app for a new Claude Code session about the branch of that commit, in the checkout of the branch and with a prompt ready to send. The cockpit only opens the link; what the session then does is outside it.
 
@@ -149,7 +168,7 @@ Open sessions come from two places, and their last branch from a third:
 | Record: `cwd`, `worktreePath` | The project and the checkout it belongs to |
 | Record: `isArchived` | Leaving out archived sessions |
 | Record: `postTurnSummary.status_category` | Waiting: blocked or ready for review |
-| Record: `lastActivityAt`, `prs` | Last activity and merge request links |
+| Record: `lastActivityAt`, `prs` | Last activity, which also ends a snooze, and merge request links |
 | Pid file: `pid`, `status` | Whether the process runs, and whether it is running or waiting |
 | Pid file: `sessionId`, `hostSessionId` | Joining it to its record |
 | Pid file: `cwd`, `name`, `updatedAt`, `startedAt` | A session that has a running process and no record |
@@ -193,7 +212,7 @@ Not shown: the skills built into Claude Code itself, which are not files; the co
 - `src/main/digests`: digest reader.
 - `src/main/skills`: skill reader.
 - `src/main/cockpit`: builds the snapshot.
-- `src/main/references.ts`: reads and writes `references.json`.
+- `src/main/references.ts`, `src/main/snoozes.ts`: read and write `references.json` and `snoozes.json`, through `src/main/list-file.ts`.
 - `src/main/settings.ts`: reads and writes `settings.json`; `src/main/settings-actions.ts`: what the settings page can ask for.
 - `src/main/ipc.ts`, `src/main/open.ts`.
 - `src/renderer`: views and the lane graph.

@@ -112,12 +112,12 @@ export function workOf(
 }
 
 /**
- * Glossary "Active project": an open session, an extra worktree that is not missing, or an unmerged
+ * Glossary "Active project": an open session that is not snoozed, an extra worktree that is not missing, or an unmerged
  * branch that is not kept as reference.
  */
-export function isActiveProject(project: ClassifiedProject, sessionCount: number): boolean {
+export function isActiveProject(project: ClassifiedProject, awakeSessions: number): boolean {
   return (
-    sessionCount > 0 ||
+    awakeSessions > 0 ||
     project.worktrees.some((worktree) => !worktree.missing) ||
     project.branches.some(countsAsUnmerged)
   )
