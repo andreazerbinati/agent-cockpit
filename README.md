@@ -7,8 +7,8 @@ Agent Cockpit is a read-only macOS app. It shows every git repository under the 
 - macOS.
 - Node 24.
 - `git`.
-- `glab`, optional. It is used only by "Fetch & merge requests", to read the merge requests of the repositories whose remote host has `gitlab` in its name, and must be authenticated for that host.
-- `gh`, optional. It is used only by "Fetch & merge requests", to read the pull requests and the open issues of the repositories on github.com, and must be authenticated for github.com.
+- `glab`, optional. It is used only by "Fetch & merge requests" and the automatic fetch, to read the merge requests of the repositories whose remote host has `gitlab` in its name, and must be authenticated for that host.
+- `gh`, optional. It is used only by "Fetch & merge requests" and the automatic fetch, to read the pull requests and the open issues of the repositories on github.com, and must be authenticated for github.com.
 
 `git`, `glab` and `gh` are looked for in the folders of the `PATH`, in their order, then in `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. An entry of the `PATH` that is not an absolute path, or that lies inside a `node_modules` folder, is ignored. The launcher (see Run) starts from a login shell, so a folder added to the `PATH` in `~/.zprofile` counts.
 
@@ -33,13 +33,14 @@ You can drag the launcher to the Dock or to `/Applications`. At each launch it b
 
 ## Settings
 
-"Settings" in the top bar chooses what the cockpit scans, which branches are long-lived and which applications it opens:
+"Settings" in the top bar chooses what the cockpit scans, which branches are long-lived, how often it fetches by itself and which applications it opens:
 
 - **Scanned folders.** Every git repository inside one of them is a project. "Add folder…" opens the system folder dialog. With no folder chosen, `~/dev` is scanned when it exists; otherwise the overview asks you to choose one.
 - **Depth.** How many levels below each folder are read: 5 by default, from 1 to 8. A repository is not searched for other repositories inside it.
 - **Skipped names.** Folders with these names are never entered, at any depth: `archive` and `node_modules` by default. Folders whose name starts with a dot are always skipped.
 - **Long-lived branches.** The branch names and prefixes that make a branch long-lived, in every project: by default the names `main`, `master`, `dev`, `develop`, `development`, `lab`, `staging`, `stage`, `production`, `prod` and `release`, and the prefix `release/`. The default branch of a project is always long-lived. There are no wildcards.
 - **Thresholds.** "Needs a look after", 60 days by default: a pushed branch, not merged and with no open merge request, Needs a look when its last commit is older; so does a clean worktree that was not used for longer, when its branch is Keep. "Left alone for", 3 days by default: a worktree used within this time is Keep instead of Safe to clean; so is a new branch, never pushed and without commits of its own.
+- **Automatic fetch.** Does by itself what "Fetch & merge requests" does, for every project with a remote: off by default, or every 15 minutes, 30 minutes, hour or 4 hours. The time is counted from the last fetch of every project, so pressing the button starts it again, and a fetch starts right away when the last one is older. It runs only while the app is open. It waits while the computer has no connection, and after a sleep it fetches once.
 - **Knowledge folder.** Where the digests are read from: `~/dev/knowledge` by default.
 - **Applications.** The names of the applications that "Open in the editor" and "Open in the terminal" start.
 
@@ -56,6 +57,7 @@ The file can also be edited by hand. It is read again at each read of the projec
 | `branches.longLivedPrefixes` | List of the prefixes of long-lived branch names; it replaces the default list, and can be empty | `["release/"]` |
 | `branches.staleDays` | The days of "Needs a look after", from 0 to 3650 | `60` |
 | `branches.recentDays` | The days of "Left alone for", from 0 to 3650 | `3` |
+| `autoFetchMinutes` | The minutes between two automatic fetches: `15`, `30`, `60` or `240`; `0` turns them off | `0` |
 | `knowledgeFolder` | Absolute path of the knowledge folder | `~/dev/knowledge` |
 | `editorApp` | The application that "Open in the editor" starts | `Visual Studio Code` |
 | `terminalApp` | The application that "Open in the terminal" starts | `iTerm` |
@@ -100,7 +102,7 @@ It reads:
 - the front matter of the Markdown files in the knowledge folder (the digests); the rest of each file is never read;
 - when the skill inspector is opened or refreshed, the skill folders of the three agents, and the skill uses in `~/.claude.json` (see below).
 
-It runs `git fetch --prune`, reads merge requests through `glab`, and reads pull requests and open issues through `gh`, only when "Fetch & merge requests" is pressed.
+It runs `git fetch --prune`, reads merge requests through `glab`, and reads pull requests and open issues through `gh`, only when "Fetch & merge requests" is pressed or the automatic fetch, off by default, is due.
 
 The host of the `origin` remote of a project decides which of the two reads it: `glab` when the name of the host contains `gitlab`, `gh` when the host is exactly `github.com`. On any other host, such as that of a GitHub Enterprise, neither merge requests nor pull requests are read. Pull requests are read for every repository on github.com that `gh` can read, with or without the right to push to it. A pull request from a fork, or from a fork that was deleted, is left out: its branch name belongs to another repository. So the branch it comes from is shown without a pull request, and its class is that of a branch that has none; this also holds for every branch of a clone of your own fork.
 

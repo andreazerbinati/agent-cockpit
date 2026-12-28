@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, session, shell } from 'electron'
 import { join } from 'node:path'
 import { CHANNELS } from '@shared/ipc'
 import type { Snapshot } from '@shared/model'
@@ -59,6 +59,7 @@ async function main(): Promise<void> {
     ghPath,
     settings: { load: () => settingsStore.load() },
     storeDirectory: userData,
+    isOnline: () => net.isOnline(),
     emit: (snapshot: Snapshot) => {
       const contents = mainWindow?.webContents
       if (contents && !contents.isDestroyed()) contents.send(CHANNELS.snapshot, snapshot)

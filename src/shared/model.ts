@@ -2,6 +2,8 @@
 // Vocabulary follows GLOSSARY.md. Every timestamp is epoch milliseconds.
 // This file is the contract between slices: change it only by agreement with its owner.
 
+import type { AutoFetchMinutes } from './settings'
+
 export type Millis = number
 
 // ---------------------------------------------------------------------------
@@ -485,6 +487,12 @@ export interface Snapshot {
     maxDepth: number
     /** False when the settings file names no folders and the default ones are used. */
     fromSettings: boolean
+  }
+  autoFetch: {
+    /** Minutes between two automatic fetches; 0 when they are off. */
+    minutes: AutoFetchMinutes
+    /** When the next one is due; in the past while it waits to start. Null when none will run. */
+    nextAt: Millis | null
   }
   tools: { git: string | null; glab: string | null; gh: string | null }
   sessionsRead: { readAt: Millis | null; storeFound: boolean; warnings: string[] }

@@ -4,6 +4,7 @@ import type { Branch, ClassVerdict, Millis, Project, ProjectGraph, Snapshot } fr
 import { canKeepAsReference, MAX_REFERENCE_NOTE } from '@shared/references'
 import {
   isValidAppName,
+  isValidAutoFetchMinutes,
   isValidBranchName,
   isValidBranchPrefix,
   isValidDays,
@@ -78,9 +79,16 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
     options.initialReadMs === null ? finished : options.scenario === 'empty' ? withoutProjects : loading
 
   let settings = makeSettings(finished)
+  /** When every project was last fetched; the mock shows when the next fetch is due but never starts one. */
+  let lastFullFetchAt: Millis = clock()
   let firstReadRunning = options.initialReadMs !== null
   /** The knowledge folder of the last read; it follows `settings` one step later. */
   let knowledgeRead = settings.knowledgeFolder
+
+  function autoFetch(): Snapshot['autoFetch'] {
+    const minutes = settings.autoFetchMinutes
+    return { minutes, nextAt: minutes === 0 ? null : lastFullFetchAt + minutes * 60_000 }
+  }
 
   /** `base` limited to the folders and the knowledge folder in effect. */
   function applySettings(base: Snapshot): Snapshot {
@@ -98,6 +106,7 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
         d.projectId === null || ids.has(d.projectId) ? d : { ...d, projectId: null, age: null }
       ),
       digestsRead: { ...base.digestsRead, root: knowledgeRead },
+      autoFetch: autoFetch(),
       perimeter: {
         folders: settings.folders.map((path) => ({
           path,
@@ -250,6 +259,10 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
     },
     async refreshNetwork(projectId) {
       await readNetwork(idsOf(projectId))
+      if (projectId === undefined) {
+        lastFullFetchAt = clock()
+        push({ ...current, autoFetch: autoFetch() })
+      }
     },
     async getGraph(projectId, withKept): Promise<ProjectGraph> {
       await sleep(step)
@@ -368,6 +381,10 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
           recentDays
         }
       })
+    },
+    async setAutoFetchMinutes(minutes) {
+      if (!isValidAutoFetchMinutes(minutes)) throw new Error('The minutes are not valid')
+      return changeSettings({ autoFetchMinutes: minutes })
     },
     async setApplications({ editorApp, terminalApp }) {
       if (!isValidAppName(editorApp) || !isValidAppName(terminalApp)) throw new Error('The applications are not valid')

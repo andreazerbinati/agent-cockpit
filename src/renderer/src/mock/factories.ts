@@ -16,6 +16,7 @@ import type {
   Worktree
 } from '@shared/model'
 import {
+  DEFAULT_AUTO_FETCH_MINUTES,
   DEFAULT_EDITOR_APP,
   DEFAULT_LONG_LIVED_NAMES,
   DEFAULT_LONG_LIVED_PREFIXES,
@@ -260,6 +261,7 @@ export function makeSnapshot(partial: Partial<Snapshot> = {}): Snapshot {
       maxDepth: DEFAULT_SCAN_DEPTH,
       fromSettings: false
     },
+    autoFetch: { minutes: DEFAULT_AUTO_FETCH_MINUTES, nextAt: null },
     tools: { git: '/usr/bin/git', glab: '/opt/homebrew/bin/glab', gh: '/opt/homebrew/bin/gh' },
     sessionsRead: { readAt: 0, storeFound: true, warnings: [] },
     digests: [],
@@ -285,6 +287,7 @@ export function makeSettings(snapshot: Snapshot, partial: Partial<SettingsView> 
       staleDays: DEFAULT_STALE_DAYS,
       recentDays: DEFAULT_RECENT_DAYS
     },
+    autoFetchMinutes: snapshot.autoFetch.minutes,
     applications: { editorApp: DEFAULT_EDITOR_APP, terminalApp: DEFAULT_TERMINAL_APP },
     warnings: [],
     ...partial

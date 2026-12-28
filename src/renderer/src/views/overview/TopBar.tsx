@@ -3,7 +3,7 @@ import type { PerimeterFolder, Snapshot } from '@shared/model'
 import { useCockpit, fireAndForget } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
 import { hasGitHubProject, oldestLocalRead, oldestMergeRequestRead, type Summary } from '../../state/selectors'
-import { formatAgo, plural, tildify } from '../../lib/format'
+import { autoFetchLabel, formatAgo, formatDuration, plural, tildify } from '../../lib/format'
 import {
   STORE_MISSING_TOOLTIP,
   incompleteSessionsReason,
@@ -18,7 +18,7 @@ import { ThemeToggle } from '../../components/ThemeToggle'
 import { CloudDownIcon, GearIcon, InfoIcon, RefreshIcon, SearchIcon, SkillIcon, WarningIcon } from '../../components/icons'
 
 export const FETCH_TOOLTIP =
-  'Runs git fetch --prune in every project with a remote and reads its merge requests with glab and its open issues with gh. This is the only action that uses the network.'
+  'Runs git fetch --prune in every project with a remote and reads its merge requests with glab and its open issues with gh. Nothing else uses the network, except the automatic fetch when the settings turn it on.'
 
 function SummaryLine({ summary, sessionsRead }: { summary: Summary; sessionsRead: Snapshot['sessionsRead'] }) {
   const incomplete = incompleteSessionsReason(sessionsRead)
@@ -90,6 +90,18 @@ function PerimeterStatus({ folders }: { folders: PerimeterFolder[] }) {
         </Notice>
       )}
     </>
+  )
+}
+
+/** How often every project is fetched by itself, and when next. Nothing when that is off. */
+function AutoFetchStatus({ autoFetch, fetching, now }: { autoFetch: Snapshot['autoFetch']; fetching: boolean; now: number }) {
+  const { minutes, nextAt } = autoFetch
+  if (minutes === 0) return null
+  const next = nextAt === null || fetching ? '' : nextAt <= now ? ', due now' : `, next in ${formatDuration(nextAt - now)}`
+  return (
+    <span title="Runs by itself while the app is open, and waits while the computer has no connection. Change it in the settings.">
+      {`Automatic fetch ${autoFetchLabel(minutes).toLowerCase()}${next}`}
+    </span>
   )
 }
 
@@ -165,7 +177,7 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
           >
             Skills
           </Button>
-          <Button icon={<GearIcon />} title="The scanned folders, the long-lived branches and the applications the cockpit opens" onClick={onOpenSettings}>
+          <Button icon={<GearIcon />} title="The scanned folders, the long-lived branches, the automatic fetch and the applications the cockpit opens" onClick={onOpenSettings}>
             Settings
           </Button>
           <ThemeToggle />
@@ -178,6 +190,7 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
         <span title="The oldest merge request read among the projects that have one">
           {mrRead === null ? 'Merge requests not read yet' : `Merge requests read ${formatAgo(mrRead, now)}`}
         </span>
+        <AutoFetchStatus autoFetch={snapshot.autoFetch} fetching={fetching} now={now} />
         <PerimeterStatus folders={snapshot.perimeter.folders} />
         {snapshot.reading && (
           <span className="inline-flex items-center gap-1 text-fg">

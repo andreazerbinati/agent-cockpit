@@ -41,10 +41,12 @@ describe.skipIf(process.env['COCKPIT_REAL'] !== '1')('the service over the real 
                 longLivedPrefixes: [...DEFAULT_LONG_LIVED_PREFIXES],
                 staleDays: DEFAULT_STALE_DAYS,
                 recentDays: DEFAULT_RECENT_DAYS
-              }
+              },
+              autoFetchMinutes: 0
             })
         },
         storeDirectory,
+        isOnline: () => true,
         emit: () => {
           emits += 1
         }

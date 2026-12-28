@@ -2,8 +2,11 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { CHANNELS, type DigestTarget, type OpenTarget } from '@shared/ipc'
 import type { DiscussAction } from '@shared/discussion'
 import {
+  AUTO_FETCH_MINUTES,
+  isValidAutoFetchMinutes,
   MAX_LONG_LIVED,
   MAX_SCAN_EXCLUDE,
+  type AutoFetchMinutes,
   type BranchRules,
   type OpenApplications,
   type ScanOptions
@@ -106,6 +109,12 @@ export function parseBranchRules(value: unknown): BranchRules {
   }
 }
 
+/** Not a shape: the value itself is one of a short list. */
+export function parseAutoFetchMinutes(value: unknown): AutoFetchMinutes {
+  if (!isValidAutoFetchMinutes(value)) throw new TypeError(`minutes must be one of ${AUTO_FETCH_MINUTES.join(', ')}`)
+  return value
+}
+
 /** The shape only: which application names are allowed is checked by the settings store. */
 export function parseApplications(value: unknown): OpenApplications {
   const { editorApp, terminalApp } = parseObject(value, 'applications')
@@ -197,5 +206,6 @@ export function registerIpc({ ipcMain, cockpit, opener, settings, readSkills, is
   handle(CHANNELS.chooseKnowledgeFolder, () => settings.chooseKnowledgeFolder())
   handle(CHANNELS.showSettingsFile, () => settings.showSettingsFile())
   handle(CHANNELS.setBranchRules, (rules) => settings.setBranchRules(parseBranchRules(rules)))
+  handle(CHANNELS.setAutoFetchMinutes, (minutes) => settings.setAutoFetchMinutes(parseAutoFetchMinutes(minutes)))
   handle(CHANNELS.setApplications, (applications) => settings.setApplications(parseApplications(applications)))
 }

@@ -195,6 +195,7 @@ describe('registerIpc', () => {
       setScanOptions: vi.fn().mockResolvedValue('set'),
       chooseKnowledgeFolder: vi.fn().mockResolvedValue('chosen'),
       setBranchRules: vi.fn().mockResolvedValue('rules'),
+      setAutoFetchMinutes: vi.fn().mockResolvedValue('minutes'),
       setApplications: vi.fn().mockResolvedValue('applications'),
       showSettingsFile: vi.fn().mockResolvedValue(undefined)
     }
@@ -289,6 +290,8 @@ describe('registerIpc', () => {
     const rules = { longLivedNames: ['trunk'], longLivedPrefixes: [], staleDays: 30, recentDays: 1 }
     expect(await call(CHANNELS.setBranchRules, { ...rules, other: 1 })).toBe('rules')
     expect(settings.setBranchRules).toHaveBeenCalledWith(rules)
+    expect(await call(CHANNELS.setAutoFetchMinutes, 30)).toBe('minutes')
+    expect(settings.setAutoFetchMinutes).toHaveBeenCalledWith(30)
     const applications = { editorApp: 'Zed', terminalApp: 'Ghostty' }
     expect(await call(CHANNELS.setApplications, { ...applications, other: 1 })).toBe('applications')
     expect(settings.setApplications).toHaveBeenCalledWith(applications)
@@ -302,6 +305,10 @@ describe('registerIpc', () => {
     expect(() => call(CHANNELS.setScanOptions, { maxDepth: 2, exclude: [1] })).toThrow(TypeError)
     expect(() => call(CHANNELS.setBranchRules, {})).toThrow(TypeError)
     expect(() => call(CHANNELS.setApplications, { editorApp: 'Zed' })).toThrow(TypeError)
+    for (const minutes of [undefined, '30', 1, -15]) {
+      expect(() => call(CHANNELS.setAutoFetchMinutes, minutes)).toThrow(TypeError)
+    }
+    expect(settings.setAutoFetchMinutes).not.toHaveBeenCalled()
     expect(settings.removeScanFolder).not.toHaveBeenCalled()
     expect(settings.setScanOptions).not.toHaveBeenCalled()
     expect(settings.setBranchRules).not.toHaveBeenCalled()

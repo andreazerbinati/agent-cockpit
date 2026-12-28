@@ -2,7 +2,7 @@
 // comes from the system folder dialog or from the settings already in effect.
 import { access } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import type { BranchRules, OpenApplications, ScanOptions, SettingsView } from '@shared/settings'
+import type { AutoFetchMinutes, BranchRules, OpenApplications, ScanOptions, SettingsView } from '@shared/settings'
 import { SettingsRejectedError, type LoadedSettings, type SettingsStore } from './settings'
 
 export interface SettingsActionsDeps {
@@ -15,7 +15,7 @@ export interface SettingsActionsDeps {
     properties: Array<'openDirectory' | 'multiSelections' | 'createDirectory'>
   }): Promise<{ canceled: boolean; filePaths: string[] }>
   shell: { showItemInFolder(path: string): void }
-  /** Called after every written change that changes what is read: every one but that of the applications. */
+  /** Called after every written change that the cockpit must apply: every one but that of the applications. */
   onChanged(): void
   /** True when the path exists. Defaults to an `access` check. */
   exists?(path: string): Promise<boolean>
@@ -28,6 +28,7 @@ export interface SettingsActions {
   setScanOptions(options: ScanOptions): Promise<SettingsView>
   chooseKnowledgeFolder(): Promise<SettingsView>
   setBranchRules(rules: BranchRules): Promise<SettingsView>
+  setAutoFetchMinutes(minutes: AutoFetchMinutes): Promise<SettingsView>
   setApplications(applications: OpenApplications): Promise<SettingsView>
   showSettingsFile(): Promise<void>
 }
@@ -112,6 +113,10 @@ export function createSettingsActions(deps: SettingsActionsDeps): SettingsAction
 
     setBranchRules(rules) {
       return change(() => store.setBranchRules(rules))
+    },
+
+    setAutoFetchMinutes(minutes) {
+      return change(() => store.setAutoFetchMinutes(minutes))
     },
 
     setApplications(applications) {

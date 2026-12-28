@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { PerimeterFolder, Snapshot } from '@shared/model'
 import {
+  AUTO_FETCH_MINUTES,
   isValidAppName,
   isValidBranchName,
   isValidBranchPrefix,
@@ -19,22 +20,22 @@ import {
   type SettingsWarning
 } from '@shared/settings'
 import { useCockpit, useSnapshot } from '../../state/cockpit'
-import { plural, tildify } from '../../lib/format'
+import { autoFetchLabel, plural, tildify } from '../../lib/format'
 import { rejectionText } from '../../lib/rejection'
 import { Button, IconButton } from '../../components/Button'
 import { Section } from '../../components/Section'
 import { Spinner } from '../../components/Spinner'
 import { ThemeToggle } from '../../components/ThemeToggle'
 import { ArrowLeftIcon, CloseIcon, FolderIcon, WarningIcon } from '../../components/icons'
-import { Alert, DraftField, ListField } from './fields'
+import { Alert, DraftField, ListField, SelectField } from './fields'
 
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
   | { status: 'ready'; settings: Settings }
 
-/** The fields saved when they lose the focus: a save of one disables that field only. */
-const DRAFT_PLACES = ['depth', 'staleDays', 'recentDays', 'editorApp', 'terminalApp'] as const
+/** The fields of one value: a save of one disables that field only. */
+const DRAFT_PLACES = ['depth', 'staleDays', 'recentDays', 'autoFetch', 'editorApp', 'terminalApp'] as const
 type DraftPlace = (typeof DRAFT_PLACES)[number]
 
 /** The control a call was asked from: the message of a rejection is shown next to it. */
@@ -72,6 +73,7 @@ const WARNING_TEXT: Record<SettingsWarning, string> = {
   'invalid-knowledge-folder': 'The knowledge folder in the file is not an absolute path; the default is used.',
   'invalid-long-lived': 'Some long-lived branch names or prefixes in the file are not valid and are ignored.',
   'invalid-days': `A number of days in the file is not a whole number from ${MIN_DAYS} to ${MAX_DAYS}; the default is used.`,
+  'invalid-auto-fetch': `The minutes between automatic fetches in the file are not one of ${AUTO_FETCH_MINUTES.join(', ')}; the default is used.`,
   'invalid-application': 'An application in the file is not a name the app can use; the default is used.'
 }
 
@@ -130,8 +132,8 @@ function FolderPath({ path }: { path: string }) {
 }
 
 /**
- * The settings page: which folders are scanned and how, which branches are long-lived, where the digests
- * are and which applications open a checkout. Each change is saved
+ * The settings page: which folders are scanned and how, which branches are long-lived, how often the
+ * projects are fetched, where the digests are and which applications open a checkout. Each change is saved
  * at once and answered with the settings in effect; what was found in each folder comes from the snapshot.
  */
 export function SettingsView({ onBack }: { onBack: () => void }) {
@@ -453,6 +455,20 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
                   onSave={(recentDays, focus) => saveRules('recentDays', () => ({ recentDays }), focus)}
                 />
               </div>
+            </Section>
+
+            <Section title="Automatic fetch">
+              <Subtitle>Does by itself what “Fetch &amp; merge requests” does, for every project with a remote</Subtitle>
+              <SelectField
+                id="auto-fetch"
+                label="Fetch"
+                hint="Counted from the last fetch of every project: when that is older, a fetch starts right away. Runs only while the app is open and the computer has a connection."
+                saved={settings.autoFetchMinutes}
+                options={AUTO_FETCH_MINUTES.map((value) => ({ value, label: autoFetchLabel(value) }))}
+                disabled={busy || saving.autoFetch === true}
+                failure={failureAt('autoFetch')}
+                onSave={(minutes, focus) => void change('autoFetch', () => api.setAutoFetchMinutes(minutes), focus)}
+              />
             </Section>
 
             <Section title="Knowledge folder">

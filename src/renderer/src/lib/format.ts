@@ -1,4 +1,5 @@
 import type { Millis } from '@shared/model'
+import type { AutoFetchMinutes } from '@shared/settings'
 
 /** "40 s ago", "5 min ago", "2 h ago", "3 d ago". A time in the future reads as "just now". */
 export function formatAgo(at: Millis, now: Millis): string {
@@ -24,6 +25,13 @@ export function formatDuration(ms: number): string {
   const hours = Math.floor(minutes / 60)
   if (hours < 48) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`
   return `${Math.floor(hours / 24)} d`
+}
+
+/** How often the automatic fetch runs: "Off", "Every 15 minutes", "Every hour", "Every 4 hours". */
+export function autoFetchLabel(minutes: AutoFetchMinutes): string {
+  if (minutes === 0) return 'Off'
+  if (minutes < 60) return `Every ${minutes} minutes`
+  return minutes === 60 ? 'Every hour' : `Every ${minutes / 60} hours`
 }
 
 /** Full local date and time, for tooltips. */
