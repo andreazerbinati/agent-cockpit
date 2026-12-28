@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { longLivedMerges } from './branch'
 import { branch, classifyBranchOf as run, daysAgo, mainCheckout, mergeRequest, NOW } from './factories'
+import type { BranchFacts } from '@shared/model'
+import type { ReferenceMark } from '@shared/references'
 
 const merged = (overrides: Parameters<typeof mergeRequest>[0] = {}) =>
   mergeRequest({ state: 'merged', mergedAt: Date.UTC(2026, 4, 2, 9, 30), ...overrides })
@@ -170,7 +172,63 @@ describe('branch rule 8: squash merge, merged MR covers the tip', () => {
   })
 })
 
-describe('branch rule 9: merged MR that does not cover the tip', () => {
+describe('branch rule 9: kept as reference', () => {
+  const marked = (mark: Partial<ReferenceMark> = {}) =>
+    new Map([['feat-x', { tip: 'a'.repeat(40), note: 'Canvas or SVG', ...mark }]])
+  const kept = (branchFacts: Partial<BranchFacts>, marks = marked(), withMergeRequestData = false) =>
+    run(branchFacts, { withMergeRequestData }, undefined, marks)
+
+  it('is keep, with the note, and still unmerged', () => {
+    const b = kept({})
+    expect(b.verdict).toEqual({ class: 'keep', reason: 'kept-as-reference' })
+    expect(b.reference).toEqual({ note: 'Canvas or SVG', held: true })
+    expect(b.unmerged).toBe(true)
+  })
+
+  it('is keep with an empty note', () => {
+    expect(kept({}, marked({ note: '' })).reference).toEqual({ note: '', held: true })
+  })
+
+  it('has no reference without marks, or without a mark of its own', () => {
+    expect(run({}).reference).toBeNull()
+    expect(kept({ name: 'other' }).reference).toBeNull()
+    expect(kept({ name: 'other' }).verdict.reason).toBe('in-sync')
+  })
+
+  it.each([
+    ['a branch never pushed', { upstream: null, localOnlyCommits: 3 }],
+    ['commits not pushed', { ahead: 2 }],
+    ['an upstream that is gone', { upstreamGone: true }],
+    ['a stale tip', { tipDate: daysAgo(90) }],
+    ['a merged MR that does not cover the tip', { mergeRequests: [merged({ commitsAfter: 2 })] }],
+    ['a closed MR', { mergeRequests: [mergeRequest({ state: 'closed' })] }]
+  ])('wins over %s', (_name, branchFacts) => {
+    expect(kept(branchFacts, marked(), true).verdict).toEqual({ class: 'keep', reason: 'kept-as-reference' })
+  })
+
+  it('lapses when the branch moves, and leaves the note', () => {
+    const b = kept({ sha: 'f'.repeat(40), ahead: 1 })
+    expect(b.verdict.reason).toBe('unpushed')
+    expect(b.reference).toEqual({ note: 'Canvas or SVG', held: false })
+  })
+
+  it.each([
+    ['has an open MR', { mergeRequests: [mergeRequest()] }, 'mr-open'],
+    ['is in a long-lived branch', { mergedInto: 'origin/main' }, 'merged-into-long-lived'],
+    ['is covered by a merged MR', { mergeRequests: [merged({ tipCovered: true })] }, 'mr-merged'],
+    ['is long-lived', { isLongLived: true }, 'long-lived']
+  ])('does not hold while the branch %s', (_name, branchFacts, reason) => {
+    const b = kept(branchFacts)
+    expect(b.verdict.reason).toBe(reason)
+    expect(b.reference).toEqual({ note: 'Canvas or SVG', held: false })
+  })
+
+  it('stays keep in the main checkout', () => {
+    expect(kept({ checkedOutInMain: true }).verdict).toEqual({ class: 'keep', reason: 'kept-as-reference' })
+  })
+})
+
+describe('branch rule 10: merged MR that does not cover the tip', () => {
   it('is review with the commits made after the merge', () => {
     const b = run({ mergeRequests: [merged({ iid: 5, tipCovered: false, commitsAfter: 2 })] })
     expect(b.verdict).toEqual({
@@ -201,7 +259,7 @@ describe('branch rule 9: merged MR that does not cover the tip', () => {
   })
 })
 
-describe('branch rule 10: upstream gone', () => {
+describe('branch rule 11: upstream gone', () => {
   it('is review with the local-only commits', () => {
     const b = run({ upstreamGone: true, localOnlyCommits: 4 })
     expect(b.verdict).toEqual({ class: 'review', reason: 'upstream-gone', data: { commits: 4 } })
@@ -231,7 +289,7 @@ describe('branch rule 10: upstream gone', () => {
   })
 })
 
-describe('branch rule 11: no upstream, commits only local', () => {
+describe('branch rule 12: no upstream, commits only local', () => {
   it('is pending (never pushed)', () => {
     const b = run({ upstream: null, localOnlyCommits: 2 })
     expect(b.verdict).toEqual({ class: 'pending', reason: 'never-pushed', data: { commits: 2 } })
@@ -243,7 +301,7 @@ describe('branch rule 11: no upstream, commits only local', () => {
   })
 })
 
-describe('branch rule 12: no upstream, all commits on a remote branch', () => {
+describe('branch rule 13: no upstream, all commits on a remote branch', () => {
   it('is review', () => {
     const b = run({ upstream: null, localOnlyCommits: 0 })
     expect(b.verdict).toEqual({ class: 'review', reason: 'no-upstream-on-remote' })
@@ -255,7 +313,7 @@ describe('branch rule 12: no upstream, all commits on a remote branch', () => {
   })
 })
 
-describe('branch rule 13: commits not pushed', () => {
+describe('branch rule 14: commits not pushed', () => {
   it('comes after a missing upstream', () => {
     const b = run({ upstream: null, ahead: 2, localOnlyCommits: 0 })
     expect(b.verdict.reason).toBe('no-upstream-on-remote')
@@ -272,7 +330,7 @@ describe('branch rule 13: commits not pushed', () => {
   })
 })
 
-describe('branch rule 14: pushed and untouched for more than the stale days', () => {
+describe('branch rule 15: pushed and untouched for more than the stale days', () => {
   it('is review with the age in whole days', () => {
     const b = run({ tipDate: daysAgo(71) + 1000 })
     expect(b.verdict).toEqual({ class: 'review', reason: 'stale', data: { days: 70 } })
@@ -298,14 +356,14 @@ describe('branch rule 14: pushed and untouched for more than the stale days', ()
   })
 })
 
-describe('branch rule 15: pushed, recent, MR data present and no closed MR', () => {
+describe('branch rule 16: pushed, recent, MR data present and no closed MR', () => {
   it('is pending (no MR opened yet)', () => {
     const b = run({}, { withMergeRequestData: true })
     expect(b.verdict).toEqual({ class: 'pending', reason: 'pushed-no-mr' })
   })
 })
 
-describe('branch rule 16: pushed and in sync', () => {
+describe('branch rule 17: pushed and in sync', () => {
   it('is keep without MR data', () => {
     const b = run({})
     expect(b.verdict).toEqual({ class: 'keep', reason: 'in-sync' })

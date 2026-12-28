@@ -175,7 +175,9 @@ describe('registerIpc', () => {
       getSnapshot: vi.fn(() => 'snapshot'),
       refreshLocal: vi.fn().mockResolvedValue(undefined),
       refreshNetwork: vi.fn().mockResolvedValue(undefined),
-      getGraph: vi.fn().mockResolvedValue('graph')
+      getGraph: vi.fn().mockResolvedValue('graph'),
+      keepAsReference: vi.fn().mockResolvedValue(undefined),
+      stopKeeping: vi.fn().mockResolvedValue(undefined)
     }
     const opener = {
       openSession: vi.fn().mockResolvedValue(undefined),
@@ -225,17 +227,50 @@ describe('registerIpc', () => {
     await call(CHANNELS.refreshNetwork, '/dev/a')
     expect(cockpit.refreshNetwork).toHaveBeenCalledWith('/dev/a')
     await call(CHANNELS.getGraph, '/dev/a')
-    expect(cockpit.getGraph).toHaveBeenCalledWith('/dev/a')
+    expect(cockpit.getGraph).toHaveBeenLastCalledWith('/dev/a', false)
+    await call(CHANNELS.getGraph, '/dev/a', true)
+    expect(cockpit.getGraph).toHaveBeenLastCalledWith('/dev/a', true)
     await call(CHANNELS.openPath, '/dev/a', 'finder')
     expect(opener.openPath).toHaveBeenCalledWith('/dev/a', 'finder')
     await call(CHANNELS.discussCommit, '/dev/a', 'abc123', 'copy')
-    expect(opener.discussCommit).toHaveBeenCalledWith('/dev/a', 'abc123', 'copy')
+    expect(opener.discussCommit).toHaveBeenLastCalledWith('/dev/a', 'abc123', 'copy', false)
+    await call(CHANNELS.discussCommit, '/dev/a', 'abc123', 'copy', true)
+    expect(opener.discussCommit).toHaveBeenLastCalledWith('/dev/a', 'abc123', 'copy', true)
     await call(CHANNELS.openDigest, '/dev/knowledge/a/x.md', 'editor')
     expect(opener.openDigest).toHaveBeenCalledWith('/dev/knowledge/a/x.md', 'editor')
     await call(CHANNELS.openDigest, '/dev/knowledge/a/x.md', 'finder')
     expect(opener.openDigest).toHaveBeenLastCalledWith('/dev/knowledge/a/x.md', 'finder')
     await call(CHANNELS.openDigestArtifact, '/dev/knowledge/a/x.md')
     expect(opener.openDigestArtifact).toHaveBeenCalledWith('/dev/knowledge/a/x.md')
+  })
+
+  it('forwards the marks of the branches, also with an empty note', async () => {
+    const { cockpit, call } = setup()
+    await call(CHANNELS.keepAsReference, '/dev/a', 'spike', 'abc123', '')
+    expect(cockpit.keepAsReference).toHaveBeenCalledWith('/dev/a', 'spike', 'abc123', '')
+    const note = 'x'.repeat(4096)
+    await call(CHANNELS.keepAsReference, '/dev/a', 'spike', 'abc123', note)
+    expect(cockpit.keepAsReference).toHaveBeenLastCalledWith('/dev/a', 'spike', 'abc123', note)
+    await call(CHANNELS.stopKeeping, '/dev/a', 'spike')
+    expect(cockpit.stopKeeping).toHaveBeenCalledWith('/dev/a', 'spike')
+  })
+
+  it('rejects bad arguments of the marks without calling the service', () => {
+    const { cockpit, call } = setup()
+    for (const args of [
+      [undefined, 'spike', 'abc123', ''],
+      ['/dev/a', '', 'abc123', ''],
+      ['/dev/a', 'spike', 7, ''],
+      ['/dev/a', 'spike', 'abc123', undefined],
+      ['/dev/a', 'spike', 'abc123', 7],
+      ['/dev/a', 'spike', 'abc123', 'x'.repeat(4097)]
+    ]) {
+      expect(() => call(CHANNELS.keepAsReference, ...args)).toThrow(TypeError)
+    }
+    expect(() => call(CHANNELS.stopKeeping, '', 'spike')).toThrow(TypeError)
+    expect(() => call(CHANNELS.stopKeeping, '/dev/a', undefined)).toThrow(TypeError)
+    expect(cockpit.keepAsReference).not.toHaveBeenCalled()
+    expect(cockpit.stopKeeping).not.toHaveBeenCalled()
   })
 
   it('forwards the settings channels, and never a path to add', async () => {
@@ -276,6 +311,7 @@ describe('registerIpc', () => {
   it('rejects bad arguments without calling the service', () => {
     const { cockpit, opener, call } = setup()
     expect(() => call(CHANNELS.getGraph, 7)).toThrow(TypeError)
+    expect(() => call(CHANNELS.getGraph, '/dev/a', 'yes')).toThrow(TypeError)
     expect(() => call(CHANNELS.openPath, '/dev/a', 'rm')).toThrow(TypeError)
     expect(() => call(CHANNELS.openSession, {})).toThrow(TypeError)
     expect(() => call(CHANNELS.openMergeRequest, undefined)).toThrow(TypeError)

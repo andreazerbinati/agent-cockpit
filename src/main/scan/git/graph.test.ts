@@ -59,6 +59,7 @@ const classify = (f: ProjectFacts): ClassifiedProject => {
     ...b,
     verdict,
     unmerged: !b.isLongLived && b.mergedInto === null,
+    reference: null,
     mergeRequest: null,
     longLivedMerges: []
   }))
@@ -143,6 +144,24 @@ describe('readProjectGraph', () => {
       expect(graph.commits.some((k) => k.parents.includes(c.hash))).toBe(true)
       expect(hashes.has(c.hash)).toBe(true)
     }
+  })
+
+  it('leaves out a branch kept as reference, and draws one whose mark no longer holds', async () => {
+    const project = classify(facts)
+    const mark = (held: boolean): ClassifiedProject => ({
+      ...project,
+      branches: project.branches.map((b) => (b.name === 'feat-ahead' ? { ...b, reference: { note: '', held } } : b))
+    })
+    const kept = await readProjectGraph(git, mark(true), 1)
+    expect(kept.tips.map((t) => t.label)).not.toContain('feat-ahead')
+    expect(kept.commits.map((c) => c.hash)).not.toContain(fixture.sha['feat-ahead'])
+    expect(kept.tips.map((t) => t.label)).toContain('feat-pushed')
+    const lapsed = await readProjectGraph(git, mark(false), 1)
+    expect(lapsed.tips.map((t) => t.label)).toContain('feat-ahead')
+    const shown = await readProjectGraph(git, mark(true), 1, { withKept: true })
+    expect(shown.commits.map((c) => c.hash)).toContain(fixture.sha['feat-ahead'])
+    // After the branches in flight, which win a commit that both are on.
+    expect(shown.tips.filter((t) => t.kind === 'branch').at(-1)?.label).toBe('feat-ahead')
   })
 
   it('does not call git log when there is no tip', async () => {

@@ -16,6 +16,7 @@ import type { SettingsActions } from './settings-actions'
 const TARGETS: readonly OpenTarget[] = ['editor', 'terminal', 'finder']
 const MAX_LIST_ENTRY_LENGTH = 255
 const MAX_APPLICATION_LENGTH = 4096
+const MAX_NOTE_ARGUMENT_LENGTH = 4096
 
 export function parseText(value: unknown, name: string): string {
   if (typeof value !== 'string' || value === '' || value.length > 4096) {
@@ -24,9 +25,22 @@ export function parseText(value: unknown, name: string): string {
   return value
 }
 
+/** The shape only: it may be empty, and the cockpit checks its length once trimmed. */
+function parseNote(value: unknown): string {
+  if (typeof value !== 'string' || value.length > MAX_NOTE_ARGUMENT_LENGTH) throw new TypeError('note must be a string')
+  return value
+}
+
 /** Absent (`undefined` or `null`) means the whole perimeter. */
 export function parseOptionalProjectId(value: unknown): string | undefined {
   return value === undefined || value === null ? undefined : parseText(value, 'projectId')
+}
+
+/** Absent (`undefined` or `null`) means that the branches kept as reference are left out. */
+export function parseWithKept(value: unknown): boolean {
+  if (value === undefined || value === null) return false
+  if (typeof value !== 'boolean') throw new TypeError('withKept must be a boolean')
+  return value
 }
 
 export function parseTarget(value: unknown): OpenTarget {
@@ -145,14 +159,32 @@ export function registerIpc({ ipcMain, cockpit, opener, settings, readSkills, is
   handle(CHANNELS.getSnapshot, () => cockpit.getSnapshot())
   handle(CHANNELS.refreshLocal, (projectId) => cockpit.refreshLocal(parseOptionalProjectId(projectId)))
   handle(CHANNELS.refreshNetwork, (projectId) => cockpit.refreshNetwork(parseOptionalProjectId(projectId)))
-  handle(CHANNELS.getGraph, (projectId) => cockpit.getGraph(parseText(projectId, 'projectId')))
+  handle(CHANNELS.getGraph, (projectId, withKept) =>
+    cockpit.getGraph(parseText(projectId, 'projectId'), parseWithKept(withKept))
+  )
+  handle(CHANNELS.keepAsReference, (projectId, branch, tip, note) =>
+    cockpit.keepAsReference(
+      parseText(projectId, 'projectId'),
+      parseText(branch, 'branch'),
+      parseText(tip, 'tip'),
+      parseNote(note)
+    )
+  )
+  handle(CHANNELS.stopKeeping, (projectId, branch) =>
+    cockpit.stopKeeping(parseText(projectId, 'projectId'), parseText(branch, 'branch'))
+  )
   handle(CHANNELS.getSkills, () => readSkills())
   handle(CHANNELS.openSession, (sessionId) => opener.openSession(parseText(sessionId, 'sessionId')))
   handle(CHANNELS.openPath, (path, target) => opener.openPath(parseText(path, 'path'), parseTarget(target)))
   handle(CHANNELS.openMergeRequest, (url) => opener.openMergeRequest(parseText(url, 'url')))
   handle(CHANNELS.openIssue, (url) => opener.openIssue(parseText(url, 'url')))
-  handle(CHANNELS.discussCommit, (projectId, hash, action) =>
-    opener.discussCommit(parseText(projectId, 'projectId'), parseText(hash, 'hash'), parseDiscussAction(action))
+  handle(CHANNELS.discussCommit, (projectId, hash, action, withKept) =>
+    opener.discussCommit(
+      parseText(projectId, 'projectId'),
+      parseText(hash, 'hash'),
+      parseDiscussAction(action),
+      parseWithKept(withKept)
+    )
   )
   handle(CHANNELS.openDigest, (path, target) =>
     opener.openDigest(parseText(path, 'path'), parseDigestTarget(target))

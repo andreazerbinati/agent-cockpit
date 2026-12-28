@@ -433,8 +433,9 @@ describe('createOpener', () => {
   })
 
   it('copies the prompt of a discussion and opens nothing', async () => {
-    const { shell, clipboard, opener } = setup()
-    await opener.discussCommit('/dev/app', 'c1', 'copy')
+    const { shell, clipboard, getGraph, opener } = setup()
+    await opener.discussCommit('/dev/app', 'c1', 'copy', true)
+    expect(getGraph).toHaveBeenLastCalledWith('/dev/app', true)
     expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith(planDiscussion(snapshot(), graph(), '/dev/app', 'c1').prompt)
     expect(shell.openExternal).not.toHaveBeenCalled()
   })

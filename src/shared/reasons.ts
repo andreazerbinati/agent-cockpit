@@ -29,6 +29,7 @@ export const REASON_CODES = [
   'mr-merged',
   'mr-merged-with-later-commits',
   'mr-merged-tip-differs',
+  'kept-as-reference',
   'upstream-gone',
   'never-pushed',
   'no-upstream-on-remote',
@@ -102,6 +103,7 @@ const TEMPLATES: Record<ReasonCode, (data: Data) => string> = {
     `MR !${num(d, 'iid')} merged, but the local branch has ${plural(num(d, 'commits'), 'commit')} made after it`,
   'mr-merged-tip-differs': (d) =>
     `MR !${num(d, 'iid')} merged, but the local tip differs from what was merged`,
+  'kept-as-reference': () => 'kept as reference',
   'upstream-gone': (d) =>
     `${closedNote(d)}remote branch deleted; ${has(d, 'noMr') ? 'no MR found; ' : ''}` +
     `${plural(num(d, 'commits'), 'commit')} only local`,

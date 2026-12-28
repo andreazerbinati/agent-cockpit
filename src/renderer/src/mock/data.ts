@@ -3,6 +3,7 @@
 import type {
   Branch,
   BranchMergeRequest,
+  BranchReference,
   Digest,
   GitOperation,
   Issue,
@@ -76,6 +77,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
     mergedInto?: string
     /** Long-lived remote branches that contain the tip; `[mergedInto]` when absent. */
     longLivedIn?: string[]
+    reference?: BranchReference
   }
   const branch = (
     name: string,
@@ -89,6 +91,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
       name,
       verdict: verdict(cls, reason, data),
       unmerged: o.unmerged ?? false,
+      reference: o.reference ?? null,
       tipDate: ago(o.tip),
       lastReflogAt: ago(o.tip),
       upstream: o.upstream ? `origin/${name}` : o.upstreamGone ? `origin/${name}` : null,
@@ -424,6 +427,13 @@ export function createMockSnapshot(now: Millis): Snapshot {
         upstream: true,
         mergedInto: 'origin/develop'
       }),
+      // Kept once, then committed to again: the mark no longer holds, its note is still there.
+      branch('spike/http3-transport', 'pending', 'never-pushed', { commits: 2 }, {
+        unmerged: true,
+        tip: 3 * DAY,
+        localOnly: 2,
+        reference: { note: 'QUIC against HTTP/2 for long streams, with the numbers from the lab', held: false }
+      }),
       longLived('develop', 2 * HOUR, true),
       longLived('main', 20 * DAY, false, ['origin/develop'])
     ],
@@ -649,7 +659,21 @@ export function createMockSnapshot(now: Millis): Snapshot {
     }),
     quiet('dune-parser', { origin: null, mergeRequestData: null, network: net(null), notes: [{ code: 'no-remote' }] }),
     quiet('ember-ui-kit', {}, `${ROOT}/libs`),
-    quiet('fathom-metrics'),
+    // A branch kept as reference: unmerged, and the project stays quiet.
+    quiet('fathom-metrics', {
+      branches: [
+        longLived('main', 12 * DAY, true),
+        branch('spike/columnar-store', 'keep', 'kept-as-reference', undefined, {
+          unmerged: true,
+          tip: 26 * DAY,
+          localOnly: 3,
+          reference: {
+            note: 'Columnar layout for the raw samples.\nTen times smaller, but too slow to append to.',
+            held: true
+          }
+        })
+      ]
+    }),
     quiet('glint-bench', { network: { state: 'idle', fetchedAt: ago(30 * HOUR), fetchError: 'Authentication failed for glab', mergeRequestsError: 'glab: 401 Unauthorized', issuesError: null } }),
     // A GitHub repository: no merge request data, and the open issues of its last network refresh.
     quiet(

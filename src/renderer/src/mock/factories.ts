@@ -26,6 +26,7 @@ import {
   DEFAULT_TERMINAL_APP,
   type SettingsView
 } from '@shared/settings'
+import { countsAsUnmerged } from '@shared/references'
 
 export const HOME = '/Users/alex'
 export const ROOT = `${HOME}/dev`
@@ -103,6 +104,7 @@ export function makeBranch(partial: Partial<Branch> & { name: string }): Branch 
     mergeRequests: [],
     verdict: verdict('keep'),
     unmerged: false,
+    reference: null,
     mergeRequest: null,
     longLivedMerges: [],
     ...partial
@@ -234,19 +236,20 @@ export function makeProject(partial: Partial<Project> & { name: string }): Proje
   }
 }
 
+/** Glossary "Active project": an open session, an extra worktree, or an unmerged branch not kept. */
+export function isActive(project: Project): boolean {
+  return project.sessionIds.length > 0 || project.worktrees.length > 0 || project.branches.some(countsAsUnmerged)
+}
+
 /**
  * A snapshot whose derived project fields are consistent: `sessionIds` come from the sessions'
- * `projectId`, `active` follows the glossary (open session, extra worktree or unmerged branch).
+ * `projectId`, `active` follows the glossary (see `isActive`).
  */
 export function makeSnapshot(partial: Partial<Snapshot> = {}): Snapshot {
   const sessions = partial.sessions ?? []
   const projects = (partial.projects ?? []).map((project) => {
     const sessionIds = sessions.filter((s) => s.projectId === project.id).map((s) => s.id)
-    const active =
-      sessionIds.length > 0 ||
-      project.worktrees.length > 0 ||
-      project.branches.some((b) => b.unmerged)
-    return { ...project, sessionIds, active }
+    return { ...project, sessionIds, active: isActive({ ...project, sessionIds }) }
   })
   return {
     generatedAt: 0,

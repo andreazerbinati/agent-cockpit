@@ -17,6 +17,7 @@ import { Section } from '../../components/Section'
 import { SessionChip } from '../../components/SessionChip'
 import { CheckIcon } from '../../components/icons'
 import { TABLE, TD, TH, TH_WRAP } from '../../components/table'
+import { hasReferenceActions, ReferenceControls, useNotePopover } from './BranchReference'
 
 const MR_STATE_LABEL: Record<MergeRequestState, string> = {
   opened: 'open',
@@ -198,6 +199,7 @@ export function BranchesSection({ project, sessions }: { project: Project; sessi
   const [shown, setShown] = useState<ReadonlySet<ItemClass>>(() => new Set(DEFAULT_SHOWN_CLASSES))
   const counts = useMemo(() => classCountsOfBranches(project.branches), [project.branches])
   const rows = useMemo(() => filterBranches(project.branches, shown), [project.branches, shown])
+  const note = useNotePopover(project.id, (name) => rows.some((b) => b.name === name && hasReferenceActions(b)))
 
   const toggle = (cls: ItemClass): void => {
     setShown((prev) => {
@@ -229,6 +231,8 @@ export function BranchesSection({ project, sessions }: { project: Project; sessi
         />
       }
     >
+      {note.refusal}
+      {note.popover}
       <div className="overflow-x-auto">
         <table className={TABLE}>
           <thead>
@@ -275,6 +279,7 @@ export function BranchesSection({ project, sessions }: { project: Project; sessi
                     )}
                     {b.isLongLived && <span className="text-xs text-muted">long-lived</span>}
                   </div>
+                  <ReferenceControls projectId={project.id} branch={b} onOpen={note.open} />
                 </td>
                 <td className={TD}>
                   <ClassBadge cls={b.verdict.class} />

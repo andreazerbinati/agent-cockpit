@@ -1,4 +1,5 @@
 import type { Branch, ClassifiedProject, Millis, ProjectFacts, Stash, Worktree } from '@shared/model'
+import { canKeepAsReference, type ReferenceMarks } from '@shared/references'
 import {
   adjustForMainCheckout,
   adjustForWorktreeThatStays,
@@ -17,13 +18,14 @@ export { DEFAULT_CLASSIFY_OPTIONS, type ClassifyOptions } from './options'
 /**
  * Gives every branch, extra worktree and stash of a project its class. Branches follow
  * `classifyBranch`, then `adjustForMainCheckout`; worktrees follow `classifyWorktree`, then a
- * branch whose worktree stays is adjusted; every stash needs a look. Pure: the same facts, time
- * and options always give the same result.
+ * branch whose worktree stays is adjusted; every stash needs a look. `marks` are the branches kept
+ * as reference. Pure: the same facts, time, options and marks always give the same result.
  */
 export function classifyProject(
   facts: ProjectFacts,
   now: Millis,
-  options?: Partial<ClassifyOptions>
+  options?: Partial<ClassifyOptions>,
+  marks?: ReferenceMarks
 ): ClassifiedProject {
   const resolved: ClassifyOptions = {
     staleDays: options?.staleDays ?? DEFAULT_CLASSIFY_OPTIONS.staleDays,
@@ -35,12 +37,23 @@ export function classifyProject(
   // Branches first: the worktree loop reads their verdicts and may change them.
   const branches: Branch[] = facts.branches.map((branch) => {
     const mergeRequests = groupMergeRequests(branch.mergeRequests)
-    let result = classifyBranch({ branch, mergeRequests, hasMergeRequestData, now, options: resolved })
+    const unmerged = isUnmergedBranch(branch)
+    const mark = marks?.get(branch.name)
+    const reference =
+      mark === undefined
+        ? null
+        : {
+            note: mark.note,
+            held: mark.tip === branch.sha && canKeepAsReference({ unmerged, mergeRequests: branch.mergeRequests })
+          }
+    const keptAsReference = reference?.held === true
+    let result = classifyBranch({ branch, mergeRequests, hasMergeRequestData, keptAsReference, now, options: resolved })
     if (branch.checkedOutInMain || branch.name === mainBranch) result = adjustForMainCheckout(result)
     return {
       ...branch,
       verdict: result,
-      unmerged: isUnmergedBranch(branch),
+      unmerged,
+      reference,
       mergeRequest: pickMergeRequest(mergeRequests),
       longLivedMerges: longLivedMerges(branch, facts.longLivedBranches)
     }

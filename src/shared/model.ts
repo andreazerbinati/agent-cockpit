@@ -225,10 +225,24 @@ export interface LongLivedMerge {
   iid?: number
 }
 
+/** What the cockpit saved about a branch the developer kept as reference (glossary "Kept as reference"). */
+export interface BranchReference {
+  /** Why the branch is worth keeping; empty without a note. */
+  note: string
+  /**
+   * True while the mark holds: the tip is the one it was given on, and the branch can be kept (see
+   * `canKeepAsReference`). When false the branch is classed as if it had no mark, and the note is
+   * only offered again when the branch is kept again.
+   */
+  held: boolean
+}
+
 export interface Branch extends BranchFacts {
   verdict: ClassVerdict
   /** Glossary "Unmerged branch": not long-lived, tip in no long-lived branch, not covered by a merged MR. */
   unmerged: boolean
+  /** Null when the branch was never kept as reference, or was and the developer stopped keeping it. */
+  reference: BranchReference | null
   /** The merge request shown for the branch: opened, else newest merged, else closed. */
   mergeRequest: MergeRequest | null
   /** One entry per long-lived remote branch of the project, in the order of `longLivedBranches`. */

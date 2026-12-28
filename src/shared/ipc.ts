@@ -9,7 +9,7 @@ export type OpenTarget = 'editor' | 'terminal' | 'finder'
 /**
  * API exposed by the preload script as `window.cockpit`.
  * The cockpit is read-only: nothing here changes a working tree, branch, stash or session. The only
- * file it writes on request is its own `settings.json`.
+ * files it writes on request are its own `settings.json` and `references.json`.
  */
 export interface CockpitApi {
   /** The current snapshot; at launch it may be the copy saved at the previous run. */
@@ -20,8 +20,11 @@ export interface CockpitApi {
   refreshLocal(projectId?: string): Promise<void>
   /** `git fetch --prune` and a read of merge requests and open issues: one project, or every project with a remote. */
   refreshNetwork(projectId?: string): Promise<void>
-  /** Commits of the unmerged branches of one project, for the lane graph. */
-  getGraph(projectId: string): Promise<ProjectGraph>
+  /**
+   * Commits of the unmerged branches of one project, for the lane graph. The branches kept as
+   * reference are left out unless `withKept` is true.
+   */
+  getGraph(projectId: string, withKept?: boolean): Promise<ProjectGraph>
   /**
    * Reads the skill folders of Claude Code, Cursor and Codex: the developer's own, the built-in ones,
    * and those of the projects of the snapshot. Each call reads the disk again; nothing is cached.
@@ -39,8 +42,9 @@ export interface CockpitApi {
    * Starts a discussion about the branch of one commit of the graph: `open` asks the Claude desktop
    * app for a new Claude Code session in the checkout of the branch, with the prompt in the composer
    * and nothing sent; `copy` puts the same prompt on the clipboard. See `shared/discussion.ts`.
+   * `withKept` is that of the graph the commit was selected in: the branch depends on it.
    */
-  discussCommit(projectId: string, hash: string, action: DiscussAction): Promise<void>
+  discussCommit(projectId: string, hash: string, action: DiscussAction, withKept?: boolean): Promise<void>
   /**
    * Opens the Markdown file of a digest of the snapshot in the editor, or shows it in the Finder.
    * `path` is the digest's `path`.
@@ -48,6 +52,16 @@ export interface CockpitApi {
   openDigest(path: string, target: DigestTarget): Promise<void>
   /** Opens the artifact of a digest of the snapshot in the browser. `path` is the digest's `path`. */
   openDigestArtifact(path: string): Promise<void>
+  /**
+   * Keeps a branch as reference (glossary "Kept as reference"), or replaces the note of one already
+   * kept. `tip` is the commit the developer saw the branch on: the call rejects when the branch has
+   * moved since, and when it cannot be kept. `note` may be empty; it is saved without the white space
+   * around it, and rejected over `MAX_REFERENCE_NOTE`. Resolves when the snapshot has the new class,
+   * or when the project could not be read again: the class then changes at the next read that succeeds.
+   */
+  keepAsReference(projectId: string, branch: string, tip: string, note: string): Promise<void>
+  /** Removes the mark of a branch together with its note. Resolves as `keepAsReference` does. */
+  stopKeeping(projectId: string, branch: string): Promise<void>
   /** The settings in effect, read from `settings.json` now. */
   getSettings(): Promise<SettingsView>
   /**
@@ -91,6 +105,8 @@ export const CHANNELS = {
   discussCommit: 'cockpit:discuss-commit',
   openDigest: 'cockpit:open-digest',
   openDigestArtifact: 'cockpit:open-digest-artifact',
+  keepAsReference: 'cockpit:keep-as-reference',
+  stopKeeping: 'cockpit:stop-keeping',
   getSettings: 'cockpit:get-settings',
   addScanFolders: 'cockpit:add-scan-folders',
   removeScanFolder: 'cockpit:remove-scan-folder',

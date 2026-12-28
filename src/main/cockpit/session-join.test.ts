@@ -153,4 +153,11 @@ describe('isActiveProject', () => {
   it('is active with an unmerged branch', () => {
     expect(isActiveProject(makeProject('/dev/a', { branches: [makeBranch('x', { unmerged: true })] }), 0)).toBe(true)
   })
+
+  it('is not made active by a branch kept as reference, only by one whose mark no longer holds', () => {
+    const withMark = (held: boolean) =>
+      makeProject('/dev/a', { branches: [makeBranch('x', { unmerged: true, reference: { note: '', held } })] })
+    expect(isActiveProject(withMark(true), 0)).toBe(false)
+    expect(isActiveProject(withMark(false), 0)).toBe(true)
+  })
 })

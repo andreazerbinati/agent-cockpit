@@ -1,4 +1,5 @@
 import type { GraphCommit, GraphTip, Millis, Project, ProjectGraph } from '@shared/model'
+import { countsAsUnmerged } from '@shared/references'
 import { fakeSha } from './factories'
 
 const HOUR = 3_600_000
@@ -17,7 +18,7 @@ const SUBJECTS = [
 ]
 
 /** An invented graph: one fork point per long-lived branch and a short chain per unmerged tip. */
-export function createMockGraph(project: Project, now: Millis): ProjectGraph {
+export function createMockGraph(project: Project, now: Millis, withKept = false): ProjectGraph {
   const longLived = project.longLivedBranches.map((name) => ({ name, sha: fakeSha(`${project.id}:${name}`) }))
   const base = longLived[0]
   const commits: GraphCommit[] = []
@@ -37,11 +38,11 @@ export function createMockGraph(project: Project, now: Millis): ProjectGraph {
     : null
 
   const authors = ['Alex Moreau', 'Priya Raman', 'Tomas Weiss']
-  const chain = (label: string, count: number, startAge: number, refs: string[]): string => {
+  const chain = (label: string, count: number, startAge: number, refs: string[], tipSha?: string): string => {
     let parent = baseCommit?.hash ?? ''
     let tip = parent
     for (let i = 0; i < count; i++) {
-      const hash = fakeSha(`${project.id}:${label}:${i}`)
+      const hash = (i === count - 1 ? tipSha : undefined) ?? fakeSha(`${project.id}:${label}:${i}`)
       const age = Math.max(HOUR, startAge - (count - i) * 3 * HOUR)
       commits.push({
         hash,
@@ -59,10 +60,13 @@ export function createMockGraph(project: Project, now: Millis): ProjectGraph {
     return tip
   }
 
-  for (const b of project.branches.filter((x) => x.unmerged)) {
+  // As the real graph: the branches kept as reference come last.
+  const inFlight = project.branches.filter(countsAsUnmerged)
+  const kept = withKept ? project.branches.filter((b) => b.unmerged && !countsAsUnmerged(b)) : []
+  for (const b of [...inFlight, ...kept]) {
     const count = Math.max(1, Math.min(6, b.ahead + (b.localOnlyCommits ?? 0) || 2))
     const refs = [b.name, ...(b.upstream && !b.upstreamGone ? [b.upstream] : [])]
-    const sha = chain(b.name, project.name === 'lumen-web' ? count * 6 : count, Math.max(HOUR, now - b.tipDate), refs)
+    const sha = chain(b.name, project.name === 'lumen-web' ? count * 6 : count, Math.max(HOUR, now - b.tipDate), refs, b.sha)
     tips.push({ label: b.name, kind: 'branch', sha, class: b.verdict.class })
   }
   for (const w of project.worktrees.filter((x) => x.branch === null && x.unmerged)) {

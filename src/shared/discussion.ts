@@ -2,7 +2,7 @@
 // checkout a new Claude Code session starts in, and the prompt it starts with. Pure: the renderer
 // uses it to say what the action will do, the main process to build what it opens.
 import { forgeOf } from './forge'
-import type { ProjectGraph } from './model'
+import type { GraphTip, ProjectGraph } from './model'
 
 /** `open` starts a new session in the Claude app; `copy` puts the prompt on the clipboard. */
 export type DiscussAction = 'open' | 'copy'
@@ -73,20 +73,16 @@ function stepsDown(parentsOf: ReadonlyMap<string, string[]>, from: string, targe
 }
 
 /**
- * The branch and the folder of the discussion about one commit of the graph.
+ * The tip a commit of the graph belongs to; null for a fork point and for a commit no tip reaches.
  *
- * The branch is the tip nearest to the commit, so a commit of the lower branch of a stack belongs
- * to that branch and not to the one built on it. At the same distance a branch wins over a detached
- * worktree, and the first tip of `graph.tips` wins among branches. The folder is where that branch
- * is checked out; a branch checked out nowhere starts in the main checkout, on another branch.
+ * It is the tip nearest to the commit, so a commit of the lower branch of a stack belongs to that
+ * branch and not to the one built on it. At the same distance a branch wins over a detached worktree,
+ * and the first tip of `graph.tips` wins among branches.
  */
-export function resolveDiscussion(project: DiscussionProject, graph: ProjectGraph, hash: string): DiscussionResolution {
-  const commit = graph.commits.find((c) => c.hash === hash)
-  if (!commit) return { ok: false, rejection: 'unknown-commit' }
-  if (commit.boundary) return { ok: false, rejection: 'fork-point' }
-
+export function tipOfCommit(graph: ProjectGraph, hash: string): GraphTip | null {
+  if (graph.commits.find((c) => c.hash === hash)?.boundary !== false) return null
   const parentsOf = new Map(graph.commits.map((c) => [c.hash, c.parents]))
-  let nearest: { tip: ProjectGraph['tips'][number]; steps: number } | null = null
+  let nearest: { tip: GraphTip; steps: number } | null = null
   for (const tip of graph.tips) {
     const steps = stepsDown(parentsOf, tip.sha, hash)
     if (steps === null) continue
@@ -95,8 +91,22 @@ export function resolveDiscussion(project: DiscussionProject, graph: ProjectGrap
       nearest !== null && steps === nearest.steps && tip.kind === 'branch' && nearest.tip.kind !== 'branch'
     if (closer || branchOverDetached) nearest = { tip, steps }
   }
-  if (nearest === null) return { ok: false, rejection: 'no-tip' }
-  const tip = nearest.tip
+  return nearest?.tip ?? null
+}
+
+/**
+ * The branch and the folder of the discussion about one commit of the graph.
+ *
+ * The branch is that of `tipOfCommit`. The folder is where that branch
+ * is checked out; a branch checked out nowhere starts in the main checkout, on another branch.
+ */
+export function resolveDiscussion(project: DiscussionProject, graph: ProjectGraph, hash: string): DiscussionResolution {
+  const commit = graph.commits.find((c) => c.hash === hash)
+  if (!commit) return { ok: false, rejection: 'unknown-commit' }
+  if (commit.boundary) return { ok: false, rejection: 'fork-point' }
+
+  const tip = tipOfCommit(graph, hash)
+  if (tip === null) return { ok: false, rejection: 'no-tip' }
 
   let target: DiscussionTarget
   if (tip.kind === 'detached-worktree') {

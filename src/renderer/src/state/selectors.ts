@@ -1,5 +1,6 @@
 // Pure functions over the snapshot: counts, sorting and filtering for the overview and the detail.
 import { forgeOf } from '@shared/forge'
+import { countsAsUnmerged } from '@shared/references'
 import type {
   Branch,
   Digest,
@@ -27,7 +28,7 @@ export interface ProjectCounts {
   extraWorktrees: number
   /** Extra worktrees with modified or untracked files. */
   dirtyWorktrees: number
-  /** Unmerged branches plus detached extra worktrees with local-only commits. */
+  /** Unmerged branches not kept as reference, plus detached extra worktrees with local-only commits. */
   unmergedBranches: number
   /** Over the branches and the extra worktrees that are on no branch (a branch worktree takes its branch's class). */
   classes: ClassCounts
@@ -194,7 +195,7 @@ export function countProject(
     (w) => w.tree !== null && w.tree.modified + w.tree.untracked > 0
   ).length
   const unmerged =
-    project.branches.filter((b) => b.unmerged).length +
+    project.branches.filter(countsAsUnmerged).length +
     project.worktrees.filter((w) => w.branch === null && w.unmerged).length
   return {
     sessions: countSessions(sessions),
@@ -230,6 +231,8 @@ export function matchesQuery(row: ProjectRow, query: string): boolean {
     project.name,
     project.path,
     ...project.branches.map((b) => b.name),
+    // The note of a mark that no longer holds is shown nowhere, so it does not match.
+    ...project.branches.map((b) => (b.reference?.held ? b.reference.note : '')),
     ...project.worktrees.flatMap((w) => [w.path, w.branch ?? '']),
     ...sessions.flatMap((s) => [s.title, s.work?.branch ?? '']),
     ...digests.flatMap((d) => [d.title, d.summary ?? '', d.branch ?? ''])

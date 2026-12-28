@@ -1,5 +1,6 @@
 import { normalize } from 'node:path'
 import type { ClassifiedProject, OpenSession, SessionWork } from '@shared/model'
+import { countsAsUnmerged } from '@shared/references'
 
 /** A folder a session can work in: the main checkout or a worktree of a project. */
 export interface Checkout {
@@ -110,11 +111,14 @@ export function workOf(
   return { branch, path: own.path, missing: own.missing, branchNow: own.missing ? null : own.branch }
 }
 
-/** Glossary "Active project": an open session, an extra worktree that is not missing, or an unmerged branch. */
+/**
+ * Glossary "Active project": an open session, an extra worktree that is not missing, or an unmerged
+ * branch that is not kept as reference.
+ */
 export function isActiveProject(project: ClassifiedProject, sessionCount: number): boolean {
   return (
     sessionCount > 0 ||
     project.worktrees.some((worktree) => !worktree.missing) ||
-    project.branches.some((branch) => branch.unmerged)
+    project.branches.some(countsAsUnmerged)
   )
 }

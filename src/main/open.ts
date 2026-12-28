@@ -210,7 +210,7 @@ export interface OpenDeps {
   clipboard: { writeText(text: string): void }
   getSnapshot(): Snapshot
   /** The lane graph of one project; rejects for an unknown project. */
-  getGraph(projectId: string): Promise<ProjectGraph>
+  getGraph(projectId: string, withKept: boolean): Promise<ProjectGraph>
   /** Path of `settings.json` in the Electron `userData` folder. */
   settingsFile: string
   /** Starts a program without a shell. Defaults to `execFile`. */
@@ -222,7 +222,7 @@ export interface Opener {
   openPath(path: string, target: OpenTarget): Promise<void>
   openMergeRequest(url: string): Promise<void>
   openIssue(url: string): Promise<void>
-  discussCommit(projectId: string, hash: string, action: DiscussAction): Promise<void>
+  discussCommit(projectId: string, hash: string, action: DiscussAction, withKept?: boolean): Promise<void>
   openDigest(path: string, target: DigestTarget): Promise<void>
   openDigestArtifact(path: string): Promise<void>
 }
@@ -266,12 +266,12 @@ export function createOpener(deps: OpenDeps): Opener {
       await deps.shell.openExternal(validateIssueUrl(deps.getSnapshot(), url))
     },
 
-    async discussCommit(projectId, hash, action) {
+    async discussCommit(projectId, hash, action, withKept = false) {
       if (action !== 'open' && action !== 'copy') throw new OpenRejectedError('Unknown action')
       if (!deps.getSnapshot().projects.some((project) => project.id === projectId)) {
         throw new OpenRejectedError('Unknown project')
       }
-      const graph = await deps.getGraph(projectId)
+      const graph = await deps.getGraph(projectId, withKept)
       // The snapshot is read again: it may have changed while the graph was being read.
       const discussion = planDiscussion(deps.getSnapshot(), graph, projectId, hash)
       if (action === 'copy') deps.clipboard.writeText(discussion.prompt)

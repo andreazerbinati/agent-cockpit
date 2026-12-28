@@ -62,6 +62,25 @@ The file can also be edited by hand. It is read again at each read of the projec
 
 A value the app cannot use is ignored, and the settings page says which kind.
 
+## Branches kept as reference
+
+A spike branch is never merged but can be worth keeping. "Keep as reference" gives an unmerged branch the class Keep, with an optional note on why it is kept. It is on the branch of the commit selected in the lane graph, and on each branch of the branch table. The branch leaves the lane graph, where "Show in the graph" brings it back to look at, no longer counts among the unmerged ones and does not make its project active; the filter of the overview finds it by its note. A branch with an open merge request cannot be kept as reference.
+
+The mark holds for the commit the branch was on. When the branch moves it is classed as if it had no mark, and its note is offered again the next time it is kept. "Stop keeping", in the branch table with the Keep filter on and on a kept branch shown in the graph, removes the mark and the note.
+
+The marks are in `references.json`, next to `settings.json` and readable by the owner only. Nothing is written to the repository. Another tool that classes branches can read the file to follow the same marks, and must not write it:
+
+```json
+{
+  "version": 1,
+  "references": [
+    { "project": "/Users/me/dev/app", "branch": "spike/lanes", "tip": "<full commit hash>", "note": "Canvas or SVG" }
+  ]
+}
+```
+
+`project` is the absolute path of the main checkout. An entry counts only while `tip` is the commit the branch is on, and the branch is unmerged and has no open merge request: it stays in the file when that changes. Entries of branches and projects that no longer exist stay in the file.
+
 ## Checks
 
 ```sh
@@ -87,7 +106,7 @@ The host of the `origin` remote of a project decides which of the two reads it: 
 
 The issues it reads are those of the repositories on github.com that the account `gh` is signed in to can push to. For each of them it asks GitHub for the repository, to learn that, and then for its open issues; apart from the listing of pull requests, it sends nothing else.
 
-It never changes a working tree, branch, stash, session or skill. The only file it writes on request is its own `settings.json`, when a setting is changed on the settings page.
+It never changes a working tree, branch, stash, session or skill. The only files it writes on request are its own: `settings.json`, when a setting is changed on the settings page, and `references.json`, when a branch is kept as reference or no longer kept.
 
 From a commit selected in the lane graph, "Discuss in Claude" asks the Claude desktop app for a new Claude Code session about the branch of that commit, in the checkout of the branch and with a prompt ready to send. The cockpit only opens the link; what the session then does is outside it.
 
@@ -156,6 +175,7 @@ Not shown: the skills built into Claude Code itself, which are not files; the co
 - `src/main/digests`: digest reader.
 - `src/main/skills`: skill reader.
 - `src/main/cockpit`: builds the snapshot.
+- `src/main/references.ts`: reads and writes `references.json`.
 - `src/main/settings.ts`: reads and writes `settings.json`; `src/main/settings-actions.ts`: what the settings page can ask for.
 - `src/main/ipc.ts`, `src/main/open.ts`.
 - `src/renderer`: views and the lane graph.

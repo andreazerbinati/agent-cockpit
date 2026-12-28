@@ -19,7 +19,7 @@ A folder the developer chose on the settings page: the cockpit looks for git rep
 _Avoid_: root folder, watched folder, source
 
 **Active project**:
-A project that has at least one open session, one extra worktree, or one unmerged branch.
+A project that has at least one open session, one extra worktree, or one unmerged branch that is not kept as reference.
 _Avoid_: busy project, dirty project
 
 ### Sessions
@@ -111,8 +111,12 @@ Nothing would be lost by cleaning it: a branch, or a clean worktree, whose commi
 Probably finished, but something does not add up.
 
 **Keep**:
-Nothing to clean and nothing to check: a long-lived branch, a branch in sync with its remote, a branch just created, or a worktree that is locked or that the Claude app manages. A worktree the Claude app manages is Keep even when it has uncommitted changes. What would be Safe to clean is Keep too while it is still in use: a worktree used in the last few days, a branch checked out in a worktree that stays, or a branch without commits of its own checked out in the main checkout.
+Nothing to clean and nothing to check: a long-lived branch, a branch in sync with its remote, a branch just created, a branch kept as reference, or a worktree that is locked or that the Claude app manages. A worktree the Claude app manages is Keep even when it has uncommitted changes. What would be Safe to clean is Keep too while it is still in use: a worktree used in the last few days, a branch checked out in a worktree that stays, or a branch without commits of its own checked out in the main checkout.
 _Avoid_: ignored, unclassified
+
+**Kept as reference**:
+An unmerged branch the developer chose to keep for what it explored, such as a spike, with an optional note that says why. It is Keep, does not count among the unmerged branches, does not make its project active and is drawn in the lane graph only when the developer asks to see it. The mark holds for the tip it was given on: when the branch moves, gets an open merge request or is merged, its class is the one it would have without the mark. The note of a mark that no longer holds is offered again when the branch is kept again. The mark is the cockpit's own: the repository does not know about it.
+_Avoid_: pinned, archived, snoozed
 
 **Branch rules**:
 The rules that give a branch its class, in this order; the first that matches wins.
@@ -120,13 +124,14 @@ The rules that give a branch its class, in this order; the first that matches wi
 2. A branch with an open merge request is Pending.
 3. A branch whose tip is in a long-lived branch is Safe to clean. One exception: without a merged merge request and without an upstream, a branch that moved in the recent days (3 by default) has just been created, and is Keep.
 4. A branch whose tip a merged merge request covers is Safe to clean.
-5. A branch with a merged merge request that does not cover its tip Needs a look.
-6. A branch whose upstream was deleted on the remote Needs a look.
-7. A branch without an upstream is Pending when it has commits that are on no remote, and Needs a look otherwise.
-8. A branch with commits not pushed is Pending.
-9. A branch whose tip is older than the stale days (more than 60 whole days by default) Needs a look.
-10. When the merge requests have been read and the branch has no open, merged or closed one, it is Pending.
-11. Any other branch is Keep.
+5. A branch kept as reference is Keep.
+6. A branch with a merged merge request that does not cover its tip Needs a look.
+7. A branch whose upstream was deleted on the remote Needs a look.
+8. A branch without an upstream is Pending when it has commits that are on no remote, and Needs a look otherwise.
+9. A branch with commits not pushed is Pending.
+10. A branch whose tip is older than the stale days (more than 60 whole days by default) Needs a look.
+11. When the merge requests have been read and the branch has no open, merged or closed one, it is Pending.
+12. Any other branch is Keep.
 
 **Worktree rules**:
 The rules that give an extra worktree its class, in this order; the first that matches wins.

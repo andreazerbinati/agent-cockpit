@@ -89,6 +89,30 @@ describe('counts', () => {
   })
 })
 
+describe('branches kept as reference', () => {
+  /** charlie, whose only unmerged branch has the given mark. */
+  function charlie(reference: { note: string; held: boolean }): Project {
+    const project = projectOf(P.charlie)
+    return { ...project, branches: project.branches.map((b) => ({ ...b, reference })) }
+  }
+  const rowOf = (project: Project) => ({
+    project,
+    sessions: [],
+    digests: [],
+    counts: countProject(project, [], [])
+  })
+
+  it('does not count a branch whose mark holds among the unmerged ones', () => {
+    expect(countProject(charlie({ note: '', held: true }), [], []).unmergedBranches).toBe(0)
+    expect(countProject(charlie({ note: '', held: false }), [], []).unmergedBranches).toBe(1)
+  })
+
+  it('finds a project by the note of a kept branch, not by one that no longer holds', () => {
+    expect(matchesQuery(rowOf(charlie({ note: 'Arrow layout', held: true })), 'arrow')).toBe(true)
+    expect(matchesQuery(rowOf(charlie({ note: 'Arrow layout', held: false })), 'arrow')).toBe(false)
+  })
+})
+
 describe('overview', () => {
   it('splits active and quiet projects and keeps sessions outside projects apart', () => {
     const overview = buildOverview(snapshot)

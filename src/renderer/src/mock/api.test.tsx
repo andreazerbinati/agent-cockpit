@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Snapshot } from '@shared/model'
+import type { Branch, Project, Snapshot } from '@shared/model'
+import { MAX_REFERENCE_NOTE } from '@shared/references'
 import { MAX_SCAN_DEPTH, MAX_SCAN_EXCLUDE } from '@shared/settings'
 import { createMockApi } from './api'
 import { createMockSnapshot } from './data'
@@ -143,6 +144,84 @@ describe('mock api', () => {
     expect(graph.tips.map((t) => t.label)).toContain('feat/rate-limits')
     const failed = snapshot.projects.find((p) => p.local.state === 'failed')!
     await expect(api.getGraph(failed.id)).rejects.toThrow()
+
+    const withHeld = snapshot.projects.find((p) => p.branches.some((b) => b.reference?.held))!
+    const held = withHeld.branches.find((b) => b.reference?.held)!
+    expect((await api.getGraph(withHeld.id)).tips.map((t) => t.label)).not.toContain(held.name)
+    expect((await api.getGraph(withHeld.id, true)).tips.at(-1)).toMatchObject({ label: held.name, sha: held.sha })
+  })
+})
+
+describe('mock references', () => {
+  const projectNamed = (snapshot: Snapshot, name: string): Project => snapshot.projects.find((p) => p.name === name)!
+  const branchNamed = (project: Project, name: string): Branch => project.branches.find((b) => b.name === name)!
+
+  async function start() {
+    const api = createMockApi({ initialReadMs: null })
+    let latest = await api.getSnapshot()
+    api.onSnapshot((s) => (latest = s))
+    return { api, project: (name: string) => projectNamed(latest, name) }
+  }
+
+  it('has a branch kept with a note and one whose mark no longer holds', () => {
+    const { projects } = createMockSnapshot(Date.now())
+    const held = projectNamed({ projects } as Snapshot, 'fathom-metrics')
+    const kept = branchNamed(held, 'spike/columnar-store')
+    expect(kept.reference?.held).toBe(true)
+    expect(kept.reference?.note).not.toBe('')
+    expect(kept.verdict).toEqual({ class: 'keep', reason: 'kept-as-reference' })
+    expect(held.active).toBe(false)
+    const lapsed = branchNamed(projectNamed({ projects } as Snapshot, 'atlas-sdk'), 'spike/http3-transport')
+    expect(lapsed.reference?.held).toBe(false)
+    expect(lapsed.reference?.note).not.toBe('')
+    expect(lapsed.verdict.class).toBe('pending')
+  })
+
+  it('keeps a branch, replaces its note, and brings back the verdict it had', async () => {
+    const { api, project } = await start()
+    const quill = project('quill-docs')
+    const name = 'docs/rewrite-intro'
+    const before = branchNamed(quill, name)
+
+    await api.keepAsReference(quill.id, name, before.sha, '  Tone of voice  ')
+    expect(branchNamed(project('quill-docs'), name)).toMatchObject({
+      verdict: { class: 'keep', reason: 'kept-as-reference' },
+      reference: { note: 'Tone of voice', held: true }
+    })
+    await api.keepAsReference(quill.id, name, before.sha, '')
+    expect(branchNamed(project('quill-docs'), name).reference).toEqual({ note: '', held: true })
+
+    await api.stopKeeping(quill.id, name)
+    expect(branchNamed(project('quill-docs'), name)).toEqual(before)
+  })
+
+  it('brings back a pending verdict for the branch that starts kept, and the project becomes active', async () => {
+    const { api, project } = await start()
+    const fathom = project('fathom-metrics')
+    await api.stopKeeping(fathom.id, 'spike/columnar-store')
+    const branch = branchNamed(project('fathom-metrics'), 'spike/columnar-store')
+    expect(branch.reference).toBeNull()
+    expect(branch.verdict).toMatchObject({ class: 'pending', reason: 'never-pushed' })
+    expect(project('fathom-metrics').active).toBe(true)
+
+    await api.keepAsReference(fathom.id, branch.name, branch.sha, '')
+    expect(project('fathom-metrics').active).toBe(false)
+  })
+
+  it('rejects an unknown project or branch, a moved tip and a branch that cannot be kept', async () => {
+    const { api, project } = await start()
+    const harbor = project('harbor-api')
+    const spike = branchNamed(harbor, 'spike/grpc-gateway')
+    await expect(api.keepAsReference('nowhere', spike.name, spike.sha, '')).rejects.toThrow()
+    await expect(api.keepAsReference(harbor.id, 'nothing', spike.sha, '')).rejects.toThrow()
+    await expect(api.keepAsReference(harbor.id, spike.name, 'f'.repeat(40), '')).rejects.toThrow()
+    const reviewed = branchNamed(harbor, 'feat/audit-log')
+    await expect(api.keepAsReference(harbor.id, reviewed.name, reviewed.sha, '')).rejects.toThrow()
+    const long = 'x'.repeat(MAX_REFERENCE_NOTE + 1)
+    await expect(api.keepAsReference(harbor.id, spike.name, spike.sha, long)).rejects.toThrow()
+    await expect(api.stopKeeping('nowhere', spike.name)).rejects.toThrow()
+    await expect(api.stopKeeping(harbor.id, 'nothing')).rejects.toThrow()
+    expect(project('harbor-api')).toEqual(harbor)
   })
 })
 
