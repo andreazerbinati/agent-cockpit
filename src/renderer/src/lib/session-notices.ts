@@ -14,6 +14,44 @@ const CODE_TEXT: Record<string, (count: number) => string> = {
 export const STORE_MISSING_TOOLTIP =
   "The Claude desktop app's session store was not found: only sessions with a running process are shown"
 
+const CLOUD_LABEL = {
+  absent: 'Cloud sessions not known',
+  unreadable: 'Cloud sessions not readable'
+}
+
+const CLOUD_TOOLTIP = {
+  absent:
+    'The Claude desktop app holds no list of cloud sessions. It gets one while it is open and signed in',
+  unreadable:
+    'The Claude desktop app holds its list of cloud sessions in a format the cockpit does not know, which can happen after an update of the app'
+}
+
+export interface CloudNotice {
+  icon: 'info' | 'warning'
+  label: string
+  tooltip: string
+}
+
+/** What to say when the list of cloud sessions is missing, not readable or cut; null when it was read in full. */
+export function cloudNotice({ storeFound, cloud }: SessionsReadInfo): CloudNotice | null {
+  if (cloud.state === 'read') {
+    return cloud.partial
+      ? {
+          icon: 'info',
+          label: 'Only the latest cloud sessions',
+          tooltip: 'The Claude desktop app holds only the first part of the list of cloud sessions: older ones are not shown'
+        }
+      : null
+  }
+  // Without the app's store the app is not there at all, which has its own notice.
+  if (cloud.state === 'absent' && !storeFound) return null
+  return {
+    icon: cloud.state === 'unreadable' ? 'warning' : 'info',
+    label: CLOUD_LABEL[cloud.state],
+    tooltip: CLOUD_TOOLTIP[cloud.state]
+  }
+}
+
 export function skippedRecordsLabel(warnings: readonly string[]): string {
   return `${plural(warnings.length, 'session record')} skipped`
 }
@@ -28,7 +66,8 @@ export function skippedRecordsDetail(warnings: readonly string[]): string {
 }
 
 /** Why the list of open sessions may be incomplete; null when the read was complete. */
-export function incompleteSessionsReason({ storeFound, warnings }: SessionsReadInfo): string | null {
+export function incompleteSessionsReason(read: SessionsReadInfo): string | null {
+  const { storeFound, warnings } = read
   const reasons: string[] = []
   if (!storeFound) {
     reasons.push('The Claude session store was not found, so only sessions with a running process are shown.')
@@ -38,5 +77,7 @@ export function incompleteSessionsReason({ storeFound, warnings }: SessionsReadI
       `${skippedRecordsLabel(warnings)}, so a session ${storeFound ? 'may be missing' : 'with a running process may be missing too'}.`
     )
   }
+  const cloud = cloudNotice(read)
+  if (cloud !== null) reasons.push(`${cloud.label}, so a cloud session may be missing.`)
   return reasons.length === 0 ? null : reasons.join(' ')
 }

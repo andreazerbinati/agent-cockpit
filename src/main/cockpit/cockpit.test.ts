@@ -818,7 +818,8 @@ describe('sessions', () => {
       ],
       readAt: 1,
       storeFound: true,
-      warnings: []
+      warnings: [],
+      cloud: { state: 'read', readAt: 1, partial: false }
     }
     await cockpit.start()
 
@@ -831,7 +832,29 @@ describe('sessions', () => {
     const app = snapshot.projects.find((p) => p.path === '/dev/app')!
     expect(app.sessionIds).toEqual(['local_1', 'local_2'])
     expect(app.active).toBe(true)
-    expect(snapshot.sessionsRead).toEqual({ readAt: 1, storeFound: true, warnings: [] })
+    expect(snapshot.sessionsRead).toEqual({ readAt: 1, storeFound: true, warnings: [], cloud: { state: 'read', readAt: 1, partial: false } })
+  })
+
+  it('joins a cloud session to the clone of its repository and marks the project active', async () => {
+    const { h, cockpit } = build()
+    h.world.paths = ['/dev/app']
+    h.world.projects.set('/dev/app', makeProject('/dev/app', { origin: 'git@github.com:acme/app.git' }))
+    const cloud = { source: 'cloud' as const, cwd: null }
+    h.world.sessions = {
+      ...h.world.sessions,
+      sessions: [
+        makeSession('session_1', '', { ...cloud, repository: 'github.com/acme/app' }),
+        makeSession('session_2', '', { ...cloud, repository: 'github.com/acme/other' })
+      ]
+    }
+    await cockpit.start()
+
+    const snapshot = cockpit.getSnapshot()
+    expect(snapshot.sessions.map((s) => [s.id, s.projectId, s.checkoutPath])).toEqual([
+      ['session_1', '/dev/app', null],
+      ['session_2', null, null]
+    ])
+    expect(snapshot.projects[0]).toMatchObject({ active: true, sessionIds: ['session_1'] })
   })
 
   it('marks an idle project inactive', async () => {
@@ -844,7 +867,7 @@ describe('sessions', () => {
   it('reads every five seconds and emits only when something changed', async () => {
     const { h, cockpit } = build()
     h.world.paths = ['/dev/a']
-    h.world.sessions = { sessions: [makeSession('local_1', '/dev/a')], readAt: 1, storeFound: true, warnings: [] }
+    h.world.sessions = { sessions: [makeSession('local_1', '/dev/a')], readAt: 1, storeFound: true, warnings: [], cloud: { state: 'read', readAt: 1, partial: false } }
     await cockpit.start()
     await vi.advanceTimersByTimeAsync(1000)
     const before = h.emitted.length
@@ -859,7 +882,8 @@ describe('sessions', () => {
       sessions: [makeSession('local_1', '/dev/a', { state: 'running', stateDetail: 'busy' })],
       readAt: 3,
       storeFound: true,
-      warnings: []
+      warnings: [],
+      cloud: { state: 'read', readAt: 1, partial: false }
     }
     await vi.advanceTimersByTimeAsync(5000)
     expect(h.emitted.length).toBeGreaterThan(before)
@@ -870,7 +894,7 @@ describe('sessions', () => {
   it('keeps the previous sessions when a read fails', async () => {
     const { h, cockpit } = build()
     h.world.paths = ['/dev/a']
-    h.world.sessions = { sessions: [makeSession('local_1', '/dev/a')], readAt: 1, storeFound: true, warnings: [] }
+    h.world.sessions = { sessions: [makeSession('local_1', '/dev/a')], readAt: 1, storeFound: true, warnings: [], cloud: { state: 'read', readAt: 1, partial: false } }
     await cockpit.start()
     h.world.failSessions = true
     await vi.advanceTimersByTimeAsync(5000)
@@ -1321,7 +1345,7 @@ describe('saved copy', () => {
   it('saves the projects without sessions, debounced, and flushes on stop', async () => {
     const { h, cockpit } = build()
     h.world.paths = ['/dev/a']
-    h.world.sessions = { sessions: [makeSession('local_1', '/dev/a')], readAt: 1, storeFound: true, warnings: [] }
+    h.world.sessions = { sessions: [makeSession('local_1', '/dev/a')], readAt: 1, storeFound: true, warnings: [], cloud: { state: 'read', readAt: 1, partial: false } }
     await cockpit.start()
     expect(h.calls.snapshotSaves).toHaveLength(0)
 

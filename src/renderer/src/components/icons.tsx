@@ -34,6 +34,11 @@ export const RefreshIcon = (p: IconProps) => (
     <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" />
   </Icon>
 )
+export const CloudIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4.5 12.5a3 3 0 0 1-.4-5.97 4 4 0 0 1 7.7.07 2.95 2.95 0 0 1-.3 5.9z" />
+  </Icon>
+)
 export const CloudDownIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M4.5 11.5a3 3 0 0 1-.4-5.97A4 4 0 0 1 11.8 5.6a2.95 2.95 0 0 1-.3 5.9M8 7v6m-2-2 2 2 2-2" />

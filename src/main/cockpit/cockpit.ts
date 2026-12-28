@@ -29,7 +29,16 @@ import type { IssuesRead } from '../scan/network/issues'
 import type { MergeRequestRead } from '../scan/network/merge-requests'
 import { chooseAgeRef, placeDigest } from './digest-join'
 import type { SnoozeStore } from '../snoozes'
-import { checkoutsOf, isActiveProject, isInside, placeSession, workOf, type Checkout } from './session-join'
+import {
+  checkoutsOf,
+  isActiveProject,
+  isCloudSessionId,
+  isInside,
+  placeCloudSession,
+  placeSession,
+  workOf,
+  type Checkout
+} from './session-join'
 import type { SnapshotStore } from './snapshot-store'
 
 export const LOCAL_CONCURRENCY = 6
@@ -284,7 +293,12 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   /** Whether each scanned folder existed at the last discovery that included it. */
   const foldersFound = new Map<string, boolean>()
   let rawSessions: OpenSession[] = []
-  let sessionsInfo: Snapshot['sessionsRead'] = { readAt: null, storeFound: true, warnings: [] }
+  let sessionsInfo: Snapshot['sessionsRead'] = {
+    readAt: null,
+    storeFound: true,
+    warnings: [],
+    cloud: { state: 'read', readAt: null, partial: false }
+  }
   let sessionsSignature: string | null = null
   /** By session id, as `snoozes.json` holds them. One that no longer holds is dropped at the next read of the sessions. */
   let snoozes = new Map<string, Snooze>()
@@ -395,12 +409,14 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   function buildSnapshot(): Snapshot {
     const checkouts = allCheckouts()
     const now = deps.now()
+    const classified = [...entries.values()].map((entry) => entry.data).sort((a, b) => a.path.localeCompare(b.path))
 
     const sessions: SessionView[] = []
     const idsByProject = new Map<string, string[]>()
     const awakeByProject = new Map<string, number>()
     for (const session of rawSessions) {
-      const placement = placeSession(session, checkouts)
+      const placement =
+        session.source === 'cloud' ? placeCloudSession(session, classified) : placeSession(session, checkouts)
       const snooze = heldSnooze(session, now)
       sessions.push({ ...session, ...placement, work: workOf(session, placement, checkouts), snooze })
       if (placement.projectId !== null) {
@@ -928,10 +944,11 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     try {
       const read = await deps.sessionReader.read()
       if (stopped) return
-      rawSessions = read.sessions
-      sessionsInfo = { readAt: read.readAt, storeFound: read.storeFound, warnings: read.warnings }
+      const { sessions, readAt, storeFound, warnings, cloud } = read
+      sessionsInfo = { readAt, storeFound, warnings, cloud }
+      rawSessions = sessions
       const snoozesChanged = dropEndedSnoozes(read)
-      const signature = JSON.stringify([read.sessions, read.storeFound, read.warnings])
+      const signature = JSON.stringify([sessions, storeFound, warnings, cloud])
       if (signature !== sessionsSignature || snoozesChanged) {
         sessionsSignature = signature
         requestEmit()
@@ -959,10 +976,12 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   function dropEndedSnoozes(read: SessionsRead): boolean {
     const now = deps.now()
     const complete = read.storeFound && read.warnings.length === 0
+    const cloudComplete = read.cloud.state === 'read' && !read.cloud.partial
     const open = new Map(read.sessions.map((session) => [session.id, session]))
     const ended = [...snoozes.keys()].filter((id) => {
       const session = open.get(id)
-      return session === undefined ? complete : heldSnooze(session, now) === null
+      if (session === undefined) return complete && (cloudComplete || !isCloudSessionId(id))
+      return heldSnooze(session, now) === null
     })
     if (ended.length === 0) return false
     for (const id of ended) snoozes.delete(id)

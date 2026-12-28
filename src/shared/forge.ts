@@ -44,3 +44,9 @@ export function forgeOf(originUrl: string | null): Forge | null {
   if (host === 'github.com') return 'github'
   return host.includes('gitlab') ? 'gitlab' : null
 }
+
+/** The repository behind a remote URL as `host/path`, the same for its ssh and https forms; null for anything else. */
+export function repositoryOf(originUrl: string): string | null {
+  const origin = parseOrigin(originUrl)
+  return origin === null ? null : `${origin.host}/${origin.projectPath}`
+}

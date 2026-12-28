@@ -321,21 +321,28 @@ export interface SessionPlace {
 
 /** An open session as the session reader returns it. Never log `title`. */
 export interface OpenSession {
-  /** Desktop id (`local_<uuid>`), or `cli_<uuid>` for a session with no desktop record. */
+  /**
+   * Desktop id (`local_<uuid>`), `session_<id>` for a cloud session, or `cli_<uuid>` for a session
+   * with no desktop record.
+   */
   id: string
   cliSessionId: string | null
-  source: 'desktop' | 'cli'
+  /** `cloud` is the glossary's "Cloud session". */
+  source: 'desktop' | 'cli' | 'cloud'
   title: string
-  cwd: string
+  /** The folder it works in; null for a cloud session, which works in no folder of this computer. */
+  cwd: string | null
   /** Worktree the session entered, when the store says so. */
   worktreePath: string | null
-  /** Branch of that worktree, when the store says so. */
+  /** Cloud sessions only: the repository it works on, e.g. `github.com/owner/name`. */
+  repository: string | null
+  /** Branch of `worktreePath`, when the store says so; for a cloud session, the one it works on. */
   branch: string | null
   /** Null when the session has no transcript, or one that does not say. */
   lastPlace: SessionPlace | null
   state: SessionState
   stateDetail: SessionStateDetail
-  /** A process is running for the session. */
+  /** A process is running for the session; for a cloud session, its machine is connected. */
   live: boolean
   lastActivityAt: Millis
   mergeRequests: SessionMergeRequest[]
@@ -346,6 +353,19 @@ export interface OpenSession {
   subagents: Subagent[]
 }
 
+/** How the last read of the list of cloud sessions went. */
+export interface CloudRead {
+  /**
+   * `absent`: the Claude app holds no list, so whether there are cloud sessions is not known.
+   * `unreadable`: it holds one the cockpit cannot read; the sessions are those of the last good read.
+   */
+  state: 'read' | 'absent' | 'unreadable'
+  /** When the Claude app got the list from claude.ai; null when no list was read. */
+  readAt: Millis | null
+  /** True when the app holds only the first part of a longer list. */
+  partial: boolean
+}
+
 export interface SessionsRead {
   sessions: OpenSession[]
   readAt: Millis
@@ -353,6 +373,7 @@ export interface SessionsRead {
   storeFound: boolean
   /** Stable codes for format problems, e.g. `unknown-record-shape`. Never conversation text. */
   warnings: string[]
+  cloud: CloudRead
 }
 
 /** Glossary "Last branch": the branch and the folder of its project a session last worked in. */
@@ -374,12 +395,12 @@ export interface Snooze {
   until: Millis | null
 }
 
-/** A session joined to the project and checkout its working directory is in. */
+/** A session joined to its project: by its working directory, or by its repository for a cloud session. */
 export interface SessionView extends OpenSession {
   projectId: string | null
-  /** Path of the worktree or main checkout that contains `cwd`. */
+  /** Path of the worktree or main checkout that contains `cwd`; null for a cloud session. */
   checkoutPath: string | null
-  /** Null when the session is in no project. */
+  /** Null when the session is in no project, and for a cloud session. */
   work: SessionWork | null
   /** Set only while the snooze holds; null for a session that was never snoozed or is back. */
   snooze: Snooze | null
@@ -456,7 +477,7 @@ export interface Project extends ClassifiedProject {
   id: string
   /** Glossary "Active project". */
   active: boolean
-  /** Ids of the open sessions whose working directory is inside the project. */
+  /** Ids of the open sessions of the project, cloud sessions included. */
   sessionIds: string[]
   /** The open issues the last network refresh read; null when none read them, or the project has none to show. */
   issues: IssueData | null
@@ -504,7 +525,7 @@ export interface Snapshot {
     nextAt: Millis | null
   }
   tools: { git: string | null; glab: string | null; gh: string | null }
-  sessionsRead: { readAt: Millis | null; storeFound: boolean; warnings: string[] }
+  sessionsRead: { readAt: Millis | null; storeFound: boolean; warnings: string[]; cloud: CloudRead }
   /** Every digest of the knowledge folder, newest `updatedAt` first. Not saved between runs. */
   digests: Digest[]
   digestsRead: {

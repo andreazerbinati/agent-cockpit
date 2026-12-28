@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { logFile, storedValue, storeKey } from './cloud/testing'
 import { createSessionReader } from './index'
 
 let home: string
@@ -230,10 +231,37 @@ describe('session reader', () => {
     const empty = await mkdtemp(join(tmpdir(), 'cockpit-empty-'))
     try {
       const result = await createSessionReader({ home: empty, now: () => 5 }).read()
-      expect(result).toEqual({ sessions: [], readAt: 5, storeFound: false, warnings: [] })
+      expect(result).toEqual({
+        sessions: [],
+        readAt: 5,
+        storeFound: false,
+        warnings: [],
+        cloud: { state: 'absent', readAt: null, partial: false }
+      })
     } finally {
       await rm(empty, { recursive: true, force: true })
     }
+  })
+
+  it('adds the cloud sessions of the cache of the app', async () => {
+    await record('local_a', { lastActivityAt: 5 })
+    const dir = join(home, 'Library/Application Support/Claude/IndexedDB/https_claude.ai_0.indexeddb.leveldb')
+    await mkdir(dir, { recursive: true })
+    const page = { data: [{ id: 'session_1', title: 'Cloud', updated_at: '1970-01-01T00:00:00.009Z' }, {}], has_more: false }
+    const query = {
+      queryKey: ['sessions_api_list_sessions', {}],
+      state: { dataUpdatedAt: 7, data: { pages: [page] } }
+    }
+    const value = storedValue({ clientState: { queries: [query] } })
+    const log = logFile([{ sequence: 1, writes: [{ key: storeKey('react-query-cache'), value }] }])
+    await writeFile(join(dir, '000001.log'), log)
+    const result = await createSessionReader({ home }).read()
+    expect(result.sessions.map((s) => [s.id, s.source])).toEqual([
+      ['session_1', 'cloud'],
+      ['local_a', 'desktop']
+    ])
+    expect(result.cloud).toEqual({ state: 'read', readAt: 7, partial: false })
+    expect(result.warnings).toEqual(['unknown-record-shape'])
   })
 
   it('sorts by last activity, newest first', async () => {

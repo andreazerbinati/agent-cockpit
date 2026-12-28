@@ -64,7 +64,10 @@ export interface Overview {
   /** Active projects, plus any project with a problem even when it is not active. */
   active: ProjectRow[]
   quiet: ProjectRow[]
-  /** Sessions whose working directory is in no project, without the snoozed ones. */
+  /**
+   * Sessions that belong to no project, by their working directory or, for a cloud session, by their
+   * repository; without the snoozed ones.
+   */
   outside: SessionView[]
   outsideSnoozed: SessionView[]
   /** Digests that name no project of the list. */
@@ -241,6 +244,11 @@ export function sortRows(rows: readonly ProjectRow[]): ProjectRow[] {
   )
 }
 
+/** The branch of a cloud session, which has no `work`; empty for any other session. */
+function cloudBranch(session: SessionView): string {
+  return session.source === 'cloud' ? (session.branch ?? '') : ''
+}
+
 /** Every term of the query (split on spaces) must appear in the project's searchable text. */
 export function matchesQuery(row: ProjectRow, query: string): boolean {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
@@ -253,7 +261,7 @@ export function matchesQuery(row: ProjectRow, query: string): boolean {
     // The note of a mark that no longer holds is shown nowhere, so it does not match.
     ...project.branches.map((b) => (b.reference?.held ? b.reference.note : '')),
     ...project.worktrees.flatMap((w) => [w.path, w.branch ?? '']),
-    ...[...sessions, ...snoozed].flatMap((s) => [s.title, s.work?.branch ?? '']),
+    ...[...sessions, ...snoozed].flatMap((s) => [s.title, s.work?.branch ?? cloudBranch(s)]),
     ...digests.flatMap((d) => [d.title, d.summary ?? '', d.branch ?? ''])
   ]
     .join('\n')
@@ -292,7 +300,8 @@ export function buildOverview(snapshot: Snapshot, query = ''): Overview {
   const outsideDigests = digestGroups.get(null) ?? []
   const needle = query.trim().toLowerCase()
   const outside = splitSnoozed(
-    (groups.get(null) ?? []).filter((s) => `${s.title}\n${s.cwd}`.toLowerCase().includes(needle))
+    (groups.get(null) ?? []).filter((s) =>
+      `${s.title}\n${s.cwd ?? s.repository ?? ''}\n${cloudBranch(s)}`.toLowerCase().includes(needle))
   )
   return {
     active: sorted.filter(isListedActive),
@@ -356,4 +365,15 @@ export function sessionsInCheckout(
   checkoutPath: string
 ): SessionView[] {
   return sessions.filter((s) => s.checkoutPath === checkoutPath)
+}
+
+/** Cloud sessions of the project that work on the branch: on its own name, or on the one it has on the remote. */
+export function cloudSessionsOnBranch(
+  sessions: readonly SessionView[],
+  branch: Pick<Branch, 'name' | 'upstream'>
+): SessionView[] {
+  return sessions.filter(
+    (s) =>
+      s.source === 'cloud' && s.branch !== null && (s.branch === branch.name || `origin/${s.branch}` === branch.upstream)
+  )
 }

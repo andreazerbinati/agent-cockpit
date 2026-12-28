@@ -78,6 +78,13 @@ function snapshot(): Snapshot {
         work: null,
         snooze: null
       },
+      {
+        ...makeSession('session_01AbCdEf', '', { source: 'cloud', cwd: null, repository: 'github.com/g/app' }),
+        projectId: '/dev/app',
+        checkoutPath: null,
+        work: null,
+        snooze: null
+      },
       { ...makeSession(`cli_${UUID}`, '/dev/app', { source: 'cli' }), projectId: '/dev/app', checkoutPath: '/dev/app', work: null, snooze: null }
     ],
     generatedAt: 0,
@@ -86,7 +93,7 @@ function snapshot(): Snapshot {
     perimeter: { folders: [{ path: '/dev', found: true, projectCount: 1 }], maxDepth: 5, fromSettings: true },
     autoFetch: { minutes: 0, nextAt: null },
     tools: { git: '/usr/bin/git', glab: null, gh: null },
-    sessionsRead: { readAt: 0, storeFound: true, warnings: [] },
+    sessionsRead: { readAt: 0, storeFound: true, warnings: [], cloud: { state: 'read', readAt: 1, partial: false } },
     digests: [
       { ...makeDigest(DIGEST, { artifactUrl: ARTIFACT }), projectId: '/dev/app', age: null },
       { ...makeDigest(DIGEST_PLAIN), projectId: null, age: null },
@@ -99,6 +106,12 @@ function snapshot(): Snapshot {
 describe('sessionUrl', () => {
   it('builds the claude URL of a desktop session in the snapshot', () => {
     expect(sessionUrl(snapshot(), `local_${UUID}`)).toBe(`claude://claude.ai/epitaxy/local_${UUID}`)
+  })
+
+  it('builds the claude.ai address of a cloud session in the snapshot', () => {
+    expect(sessionUrl(snapshot(), 'session_01AbCdEf')).toBe('https://claude.ai/code/session_01AbCdEf')
+    expect(() => sessionUrl(snapshot(), 'session_01Other')).toThrow('Unknown session')
+    expect(() => sessionUrl(snapshot(), 'session_01AbCdEf/../x')).toThrow(OpenRejectedError)
   })
 
   it('rejects CLI sessions, unknown ids and malformed ids', () => {

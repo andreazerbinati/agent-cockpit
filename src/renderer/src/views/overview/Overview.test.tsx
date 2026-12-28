@@ -5,6 +5,7 @@ import type { PerimeterFolder, Project, Snapshot } from '@shared/model'
 import { makeSnapshot } from '../../mock/factories'
 import { testSnapshot, P } from '../../test/fixtures'
 import { createFakeApi, type FakeApi } from '../../test/fakeApi'
+import { makeSession } from '../../mock/factories'
 import { renderWithApi } from '../../test/render'
 import { Overview, type OverviewUi } from './Overview'
 
@@ -82,7 +83,7 @@ describe('Overview', () => {
     await setup({
       ...testSnapshot(),
       sessions: [],
-      sessionsRead: { readAt: 0, storeFound: true, warnings: ['unknown-record-shape'] }
+      sessionsRead: { readAt: 0, storeFound: true, warnings: ['unknown-record-shape'], cloud: { state: 'read', readAt: 0, partial: false } }
     })
     expect(screen.getByText('No session found waiting for you').title).toBe(
       '1 session record skipped, so a session may be missing.'
@@ -296,7 +297,7 @@ describe('Overview', () => {
     await setup({
       ...snapshot,
       fromDisk: true,
-      sessionsRead: { readAt: snapshot.generatedAt, storeFound: false, warnings: [] }
+      sessionsRead: { readAt: snapshot.generatedAt, storeFound: false, warnings: [], cloud: { state: 'read', readAt: 0, partial: false } }
     })
     expect(screen.getByText(/^Local state read /)).toBeTruthy()
     expect(screen.getByText('Merge requests read 5 h ago')).toBeTruthy()
@@ -320,8 +321,47 @@ describe('Overview', () => {
     expect(screen.getByText('Automatic fetch every 15 minutes')).toBeTruthy()
   })
 
+  it('lists the cloud sessions outside projects with their repository, and opens them on claude.ai', async () => {
+    const snapshot = testSnapshot()
+    const cloud = makeSession({
+      id: 'session_01x',
+      source: 'cloud',
+      title: 'Cloud work',
+      cwd: null,
+      repository: 'github.com/acme/other'
+    })
+    const fake = await setup({ ...snapshot, sessions: [...snapshot.sessions, cloud] })
+    const section = screen.getByRole('region', { name: 'Sessions outside projects' })
+    const row = within(section).getByText('Cloud work').closest('li')!
+    expect(within(row).getByText('github.com/acme/other')).toBeTruthy()
+    expect(within(row).getByRole('img', { name: 'Cloud session' })).toBeTruthy()
+    fireEvent.click(within(row).getByRole('button', { name: 'Open on claude.ai: Cloud work' }))
+    expect(fake.api.openSession).toHaveBeenCalledWith('session_01x')
+  })
+
+  it.each([
+    ['unreadable', true, 'Cloud sessions not readable'],
+    ['absent', true, 'Cloud sessions not known'],
+    ['absent', false, null],
+    ['read', true, null]
+  ] as const)('says when the cloud sessions are %s (store found: %s)', async (state, storeFound, notice) => {
+    await setup({
+      ...testSnapshot(),
+      sessionsRead: { readAt: 0, storeFound, warnings: [], cloud: { state, readAt: null, partial: false } }
+    })
+    expect(screen.queryByText(/^Cloud sessions/)?.textContent ?? null).toBe(notice)
+  })
+
+  it('shows the age of the list of cloud sessions', async () => {
+    const snapshot = testSnapshot()
+    const cloud = { state: 'read' as const, readAt: snapshot.generatedAt - 7 * 60_000, partial: true }
+    await setup({ ...snapshot, sessionsRead: { ...snapshot.sessionsRead, cloud } })
+    expect(screen.getByText(/^Cloud sessions as of .* ago$/)).toBeTruthy()
+    expect(screen.getByText('Only the latest cloud sessions')).toBeTruthy()
+  })
+
   it('says what a missing session store leaves out', async () => {
-    await setup({ ...testSnapshot(), sessionsRead: { readAt: 0, storeFound: false, warnings: [] } })
+    await setup({ ...testSnapshot(), sessionsRead: { readAt: 0, storeFound: false, warnings: [], cloud: { state: 'read', readAt: 0, partial: false } } })
     expect(screen.getByText('Claude session store not found').getAttribute('title')).toContain(
       'only sessions with a running process are shown'
     )
@@ -329,7 +369,7 @@ describe('Overview', () => {
 
   it('counts the skipped session records and says why, one line per kind', async () => {
     const warnings = ['unknown-record-shape', 'unreadable-record', 'unknown-record-shape', 'new-code']
-    await setup({ ...testSnapshot(), sessionsRead: { readAt: 0, storeFound: true, warnings } })
+    await setup({ ...testSnapshot(), sessionsRead: { readAt: 0, storeFound: true, warnings, cloud: { state: 'read', readAt: 0, partial: false } } })
     const lines = screen.getByText('4 session records skipped').getAttribute('title')?.split('\n')
     expect(lines).toEqual([
       '2 records in a format the cockpit does not know, which can happen after an update of the Claude app or of Claude Code',
@@ -341,7 +381,7 @@ describe('Overview', () => {
   it('counts skipped records also when the store is missing', async () => {
     await setup({
       ...testSnapshot(),
-      sessionsRead: { readAt: 0, storeFound: false, warnings: ['unreadable-record'] }
+      sessionsRead: { readAt: 0, storeFound: false, warnings: ['unreadable-record'], cloud: { state: 'read', readAt: 0, partial: false } }
     })
     expect(screen.getByText('Claude session store not found')).toBeTruthy()
     expect(screen.getByText('1 session record skipped')).toBeTruthy()
@@ -354,7 +394,7 @@ describe('Overview', () => {
       ...snapshot,
       projects,
       sessions: [],
-      sessionsRead: { readAt: 0, storeFound: false, warnings: [] }
+      sessionsRead: { readAt: 0, storeFound: false, warnings: [], cloud: { state: 'read', readAt: 0, partial: false } }
     })
     expect(screen.getByText(/no open session was found\. The Claude session store was not found/)).toBeTruthy()
     expect(screen.getByText('no open session found and nothing unmerged')).toBeTruthy()

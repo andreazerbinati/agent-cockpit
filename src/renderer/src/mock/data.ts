@@ -207,6 +207,27 @@ export function createMockSnapshot(now: Millis): Snapshot {
     })
   }
 
+  const cloudSession = (
+    id: string,
+    title: string,
+    projectPath: string | null,
+    state: SessionState,
+    o: { detail?: SessionStateDetail; repository: string; branch: string; activity: number }
+  ): SessionView =>
+    makeSession({
+      id: `session_${fakeSha(id).slice(0, 24)}`,
+      source: 'cloud',
+      title,
+      cwd: null,
+      repository: o.repository,
+      branch: o.branch,
+      state,
+      stateDetail: o.detail ?? null,
+      live: state === 'running',
+      lastActivityAt: ago(o.activity),
+      projectId: projectPath
+    })
+
   const mrData = (readAgo: number, partial = false): Project['mergeRequestData'] => ({
     readAt: ago(readAgo),
     partial
@@ -823,6 +844,18 @@ export function createMockSnapshot(now: Millis): Snapshot {
       activity: 5 * DAY,
       live: false,
       snooze: { at: ago(2 * DAY), until: snoozeEnd('tomorrow', now) }
+    }),
+    cloudSession('y1', 'Move the webhooks to the new queue', harbor, 'waiting', {
+      detail: 'review-ready',
+      repository: 'gitlab.example.com/acme/harbor-api',
+      branch: 'claude/brave-kepler-x2p9ab',
+      activity: 35 * MIN
+    }),
+    cloudSession('y2', 'Draft the migration guide', null, 'running', {
+      detail: 'busy',
+      repository: 'github.com/acme/not-cloned-here',
+      branch: 'claude/quiet-noether-m4t7cd',
+      activity: 2 * MIN
     })
   ]
 
@@ -931,7 +964,12 @@ export function createMockSnapshot(now: Millis): Snapshot {
     sessions,
     digests,
     generatedAt: now,
-    sessionsRead: { readAt: ago(40_000), storeFound: true, warnings: [] },
+    sessionsRead: {
+      readAt: ago(40_000),
+      storeFound: true,
+      warnings: [],
+      cloud: { state: 'read', readAt: ago(4 * MIN), partial: false }
+    },
     digestsRead: { readAt: ago(40_000), root: knowledge, folderFound: true, warnings: [] }
   })
 }
