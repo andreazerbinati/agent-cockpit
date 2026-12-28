@@ -72,10 +72,10 @@ export function SubagentRows({ session, project, now }: { session: SessionView; 
                 <div className="text-xs text-muted">Checkout of the session</div>
               ) : (
                 <>
-                  <div className="font-mono text-xs text-fg">{relativeTo(subagent.worktreePath, project.path)}</div>
                   {subagent.worktreeBranch && (
-                    <div className="font-mono text-xs text-muted">{subagent.worktreeBranch}</div>
+                    <div className="font-mono text-xs text-fg">{subagent.worktreeBranch}</div>
                   )}
+                  <div className="font-mono text-xs text-muted">{relativeTo(subagent.worktreePath, project.path)}</div>
                 </>
               )}
             </td>

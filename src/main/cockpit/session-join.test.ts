@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkoutsOf, isActiveProject, isInside, placeSession } from './session-join'
+import { checkoutsOf, isActiveProject, isInside, placeSession, workOf } from './session-join'
 import { makeBranch, makeProject, makeWorktree } from './testing'
 
 describe('isInside', () => {
@@ -70,6 +70,64 @@ describe('placeSession', () => {
       projectId: null,
       checkoutPath: null
     })
+  })
+})
+
+describe('workOf', () => {
+  const app = makeProject('/dev/app', {
+    worktrees: [
+      makeWorktree('/dev/app/.claude/worktrees/feat', { branch: 'feat' }),
+      makeWorktree('/dev/app-gone', { branch: 'gone', missing: true })
+    ]
+  })
+  app.mainCheckout.branch = 'main'
+  const checkouts = [...checkoutsOf(app), ...checkoutsOf(makeProject('/dev/other'))]
+  const work = (lastPlace: { cwd: string; branch: string | null } | null, cwd = '/dev/app', branch: string | null = null) =>
+    workOf({ branch, lastPlace }, placeSession({ cwd, worktreePath: null }, checkouts), checkouts)
+
+  it('takes the branch of the transcript in the checkout of the session, with the one there now', () => {
+    expect(work({ cwd: '/dev/app/src', branch: 'fix/a' })).toEqual({
+      branch: 'fix/a',
+      path: '/dev/app',
+      missing: false,
+      branchNow: 'main'
+    })
+  })
+
+  it('takes the branch git has in another worktree: the transcript names the one of the session', () => {
+    expect(work({ cwd: '/dev/app/.claude/worktrees/feat/src', branch: 'fix/a' })).toEqual({
+      branch: 'feat',
+      path: '/dev/app/.claude/worktrees/feat',
+      missing: false,
+      branchNow: 'feat'
+    })
+  })
+
+  it('names a removed worktree of Claude Code instead of the checkout around it', () => {
+    expect(work({ cwd: '/dev/app/.claude/worktrees/old/src', branch: 'old' })).toEqual({
+      branch: 'old',
+      path: '/dev/app/.claude/worktrees/old',
+      missing: true,
+      branchNow: null
+    })
+  })
+
+  it('marks a worktree git still lists but whose folder is gone', () => {
+    expect(work({ cwd: '/dev/app-gone', branch: 'x' })).toMatchObject({ branch: 'gone', missing: true, branchNow: null })
+  })
+
+  it('stays in the checkout of the session when the shell went to another project or outside', () => {
+    expect(work({ cwd: '/dev/other', branch: 'fix/a' })).toMatchObject({ branch: 'fix/a', path: '/dev/app' })
+    expect(work({ cwd: '/tmp', branch: 'fix/a' })).toMatchObject({ branch: 'fix/a', path: '/dev/app' })
+  })
+
+  it('falls back to the branch of the record without a transcript', () => {
+    expect(work(null, '/dev/app', 'rec')).toMatchObject({ branch: 'rec', path: '/dev/app' })
+    expect(work(null)).toMatchObject({ branch: null, path: '/dev/app' })
+  })
+
+  it('is null outside every project', () => {
+    expect(work({ cwd: '/dev/app', branch: 'main' }, '/tmp')).toBeNull()
   })
 })
 

@@ -32,6 +32,10 @@ _Avoid_: live session, active session
 What an open session is doing now: running, waiting for the developer, or idle.
 _Avoid_: session status
 
+**Last branch**:
+The branch an open session last worked on, with the folder it was in: the main checkout or a worktree. It is history: the folder may be on another branch now, and a session that resumes there works on that one.
+_Avoid_: current branch (that is the branch a checkout is on now), session branch
+
 **Subagent**:
 A separate conversation with the model that an open session, or another subagent, starts inside the session's process to do one task and report back. It has no chat of its own in the Claude desktop app: it is shown in the chat of its session. The cockpit shows only the subagents that are running now.
 _Avoid_: agent (an agent is a coding tool), child session (a session that another session started is itself an open session), task

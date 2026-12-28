@@ -1,10 +1,13 @@
 import { normalize } from 'node:path'
-import type { ClassifiedProject, OpenSession } from '@shared/model'
+import type { ClassifiedProject, OpenSession, SessionWork } from '@shared/model'
 
 /** A folder a session can work in: the main checkout or a worktree of a project. */
 export interface Checkout {
   projectId: string
   path: string
+  /** The branch checked out there; null when there is none. */
+  branch: string | null
+  missing: boolean
 }
 
 export interface SessionPlacement {
@@ -28,8 +31,18 @@ export function isInside(path: string, folder: string): boolean {
 /** The main checkout and every worktree of a project, as the join sees them. */
 export function checkoutsOf(project: ClassifiedProject): Checkout[] {
   return [
-    { projectId: project.path, path: project.mainCheckout.path },
-    ...project.worktrees.map((worktree) => ({ projectId: project.path, path: worktree.path }))
+    {
+      projectId: project.path,
+      path: project.mainCheckout.path,
+      branch: project.mainCheckout.branch,
+      missing: false
+    },
+    ...project.worktrees.map((worktree) => ({
+      projectId: project.path,
+      path: worktree.path,
+      branch: worktree.branch,
+      missing: worktree.missing
+    }))
   ]
 }
 
@@ -57,6 +70,44 @@ export function placeSession(
   return match === null
     ? { projectId: null, checkoutPath: null }
     : { projectId: match.projectId, checkoutPath: match.path }
+}
+
+/** Where Claude Code creates the worktrees of a checkout, below it. */
+const CLAUDE_WORKTREE = /^\/\.claude\/worktrees\/[^/]+/
+
+/** The worktree of Claude Code that `path` was in, when `checkout` is only the one around it. */
+function removedWorktree(path: string, checkout: Checkout): string | null {
+  const parent = clean(checkout.path)
+  const below = CLAUDE_WORKTREE.exec(clean(path).slice(parent.length))
+  return below === null ? null : parent + below[0]
+}
+
+/**
+ * Glossary "Last branch" of a session placed by `placeSession`. The transcript names the branch of
+ * the folder the session works in, also while its shell is in another worktree: for a worktree
+ * other than the session's own checkout, the branch is the one git has there.
+ */
+export function workOf(
+  session: Pick<OpenSession, 'branch' | 'lastPlace'>,
+  placement: SessionPlacement,
+  checkouts: readonly Checkout[]
+): SessionWork | null {
+  const own = checkouts.find((checkout) => checkout.path === placement.checkoutPath)
+  if (own === undefined) return null
+  const { lastPlace } = session
+  const branch = lastPlace === null ? session.branch : lastPlace.branch
+
+  // A shell that went to another project does not take the session there.
+  const last = lastPlace === null ? null : bestMatch(lastPlace.cwd, checkouts)
+  if (lastPlace !== null && last !== null && last.projectId === own.projectId) {
+    const removed = removedWorktree(lastPlace.cwd, last)
+    if (removed !== null) return { branch, path: removed, missing: true, branchNow: null }
+    if (last !== own) {
+      const branchNow = last.missing ? null : last.branch
+      return { branch: last.branch, path: last.path, missing: last.missing, branchNow }
+    }
+  }
+  return { branch, path: own.path, missing: own.missing, branchNow: own.missing ? null : own.branch }
 }
 
 /** Glossary "Active project": an open session, an extra worktree that is not missing, or an unmerged branch. */

@@ -23,7 +23,7 @@ import { mapLimit } from '../scan/git/concurrency'
 import type { IssuesRead } from '../scan/network/issues'
 import type { MergeRequestRead } from '../scan/network/merge-requests'
 import { chooseAgeRef, placeDigest } from './digest-join'
-import { checkoutsOf, isActiveProject, isInside, placeSession, type Checkout } from './session-join'
+import { checkoutsOf, isActiveProject, isInside, placeSession, workOf, type Checkout } from './session-join'
 import type { SnapshotStore } from './snapshot-store'
 
 export const LOCAL_CONCURRENCY = 6
@@ -352,7 +352,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     const idsByProject = new Map<string, string[]>()
     for (const session of rawSessions) {
       const placement = placeSession(session, checkouts)
-      sessions.push({ ...session, ...placement })
+      sessions.push({ ...session, ...placement, work: workOf(session, placement, checkouts) })
       if (placement.projectId !== null) {
         const ids = idsByProject.get(placement.projectId) ?? []
         ids.push(session.id)

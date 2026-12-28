@@ -1,5 +1,5 @@
 import { Fragment } from 'react'
-import type { Project, SessionView } from '@shared/model'
+import type { Project, SessionView, SessionWork } from '@shared/model'
 import { useCockpit, useSnapshot, fireAndForget } from '../../state/cockpit'
 import { useNow } from '../../state/useNow'
 import { formatAgo, formatDateTime, relativeTo } from '../../lib/format'
@@ -10,10 +10,30 @@ import { SessionMark, SESSION_DETAIL_LABEL, SESSION_STATE_LABEL } from '../../co
 import { TABLE, TD, TH } from '../../components/table'
 import { SubagentRows } from './SubagentRows'
 
-function checkoutLabel(session: SessionView, project: Project): string {
-  if (session.checkoutPath === null) return 'Not in a known checkout'
-  const rel = relativeTo(session.checkoutPath, project.path)
-  return rel === '.' ? 'Main checkout' : rel
+/** The branch a session last worked on, and the folder it did it in. */
+function WorkCell({ work, project }: { work: SessionWork; project: Project }) {
+  const rel = relativeTo(work.path, project.path)
+  const elsewhere = !work.missing && work.branch !== null && work.branchNow !== work.branch
+  return (
+    <>
+      {work.branch === null ? (
+        <div className="text-faint" title="The branch is not known, or none was checked out">
+          –
+        </div>
+      ) : (
+        <div className="font-mono text-xs break-words text-fg">{work.branch}</div>
+      )}
+      <div className="text-xs text-muted">
+        {rel === '.' ? 'Main checkout' : <span className="font-mono break-words">{rel}</span>}
+        {work.missing && ', removed'}
+        {elsewhere && (
+          <span title={work.branchNow === null ? 'No branch is checked out there now' : `Now on ${work.branchNow}`}>
+            , now on {work.branchNow === null ? 'no branch' : 'another branch'}
+          </span>
+        )}
+      </div>
+    </>
+  )
 }
 
 export function SessionsSection({ project, sessions }: { project: Project; sessions: SessionView[] }) {
@@ -35,7 +55,7 @@ export function SessionsSection({ project, sessions }: { project: Project; sessi
             <tr>
               <th className={TH}>State</th>
               <th className={TH}>Session</th>
-              <th className={TH}>Checkout</th>
+              <th className={TH}>Last branch</th>
               <th className={TH}>Last activity</th>
               <th className={TH}>Merge requests</th>
               <th className={TH}>
@@ -65,10 +85,7 @@ export function SessionsSection({ project, sessions }: { project: Project; sessi
                       {s.live ? ', process running' : ''}
                     </div>
                   </td>
-                  <td className={TD}>
-                    <div className="font-mono text-xs text-fg">{checkoutLabel(s, project)}</div>
-                    {s.branch && <div className="font-mono text-xs text-muted">{s.branch}</div>}
-                  </td>
+                  <td className={`${TD} max-w-[320px]`}>{s.work && <WorkCell work={s.work} project={project} />}</td>
                   <td className={`${TD} whitespace-nowrap text-muted`} title={formatDateTime(s.lastActivityAt)}>
                     {formatAgo(s.lastActivityAt, now)}
                   </td>

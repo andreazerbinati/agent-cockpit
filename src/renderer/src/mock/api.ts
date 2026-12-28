@@ -91,7 +91,7 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
       ...base,
       projects,
       sessions: base.sessions.map((s) =>
-        s.projectId === null || ids.has(s.projectId) ? s : { ...s, projectId: null, checkoutPath: null }
+        s.projectId === null || ids.has(s.projectId) ? s : { ...s, projectId: null, checkoutPath: null, work: null }
       ),
       digests: digests.map((d) =>
         d.projectId === null || ids.has(d.projectId) ? d : { ...d, projectId: null, age: null }

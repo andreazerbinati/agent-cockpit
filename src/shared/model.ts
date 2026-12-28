@@ -292,6 +292,17 @@ export interface Subagent {
   lastActivityAt: Millis
 }
 
+/** Where a session last was, as the last entry of its transcript that says so records it. */
+export interface SessionPlace {
+  /** The folder its shell was in. */
+  cwd: string
+  /**
+   * The branch Claude Code recorded: that of the folder the session works in, which is not the one
+   * of `cwd` when the shell only moved to another worktree. Null for a detached HEAD.
+   */
+  branch: string | null
+}
+
 /** An open session as the session reader returns it. Never log `title`. */
 export interface OpenSession {
   /** Desktop id (`local_<uuid>`), or `cli_<uuid>` for a session with no desktop record. */
@@ -302,7 +313,10 @@ export interface OpenSession {
   cwd: string
   /** Worktree the session entered, when the store says so. */
   worktreePath: string | null
+  /** Branch of that worktree, when the store says so. */
   branch: string | null
+  /** Null when the session has no transcript, or one that does not say. */
+  lastPlace: SessionPlace | null
   state: SessionState
   stateDetail: SessionStateDetail
   /** A process is running for the session. */
@@ -325,11 +339,25 @@ export interface SessionsRead {
   warnings: string[]
 }
 
+/** Glossary "Last branch": the branch and the folder of its project a session last worked in. */
+export interface SessionWork {
+  /** Null when it is not known, or the folder had no branch checked out. */
+  branch: string | null
+  /** The main checkout, or a worktree, also one that was removed. */
+  path: string
+  /** The folder is a worktree that no longer exists. */
+  missing: boolean
+  /** The branch checked out in the folder now; null when there is none, or the folder is missing. */
+  branchNow: string | null
+}
+
 /** A session joined to the project and checkout its working directory is in. */
 export interface SessionView extends OpenSession {
   projectId: string | null
   /** Path of the worktree or main checkout that contains `cwd`. */
   checkoutPath: string | null
+  /** Null when the session is in no project. */
+  work: SessionWork | null
 }
 
 // ---------------------------------------------------------------------------

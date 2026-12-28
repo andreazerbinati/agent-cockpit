@@ -92,6 +92,7 @@ export function makeSession(id: string, cwd: string, overrides: Partial<OpenSess
     cwd,
     worktreePath: null,
     branch: null,
+    lastPlace: null,
     state: 'idle',
     stateDetail: null,
     live: false,

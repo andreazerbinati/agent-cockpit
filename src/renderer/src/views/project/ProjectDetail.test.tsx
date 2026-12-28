@@ -229,17 +229,47 @@ describe('ProjectDetail header', () => {
 })
 
 describe('ProjectDetail sessions', () => {
-  it('shows state, detail, checkout, merge requests and opens the session in Claude', async () => {
+  it('shows state, detail, last branch, merge requests and opens the session in Claude', async () => {
     const { fake } = setup()
     const region = await screen.findByRole('region', { name: 'Open sessions' })
     const waiting = within(region).getByText('Wire up the search page').closest('tr')!
     expect(within(waiting).getByText('Waiting for you')).toBeTruthy()
     expect(within(waiting).getByText('Waiting for your answer')).toBeTruthy()
+    expect(within(waiting).getByText('feat/search')).toBeTruthy()
     expect(within(waiting).getByText('.worktrees/search')).toBeTruthy()
+    expect(waiting.textContent).not.toContain('now on')
     fireEvent.click(within(waiting).getByRole('button', { name: /Open merge request 12/ }))
     expect(fake.api.openMergeRequest).toHaveBeenCalledWith('https://gitlab.example.com/acme/alpha/-/merge_requests/12')
     fireEvent.click(within(waiting).getByRole('button', { name: 'Open in Claude: Wire up the search page' }))
     expect(fake.api.openSession).toHaveBeenCalledWith('local_a1')
+  })
+
+  it('says when the checkout of the last branch is now on another one', async () => {
+    setup()
+    const region = await screen.findByRole('region', { name: 'Open sessions' })
+    const row = within(region).getByText('Profile the index build').closest('tr')!
+    expect(within(row).getByText('perf/index')).toBeTruthy()
+    expect(row.textContent).toContain('Main checkout, now on another branch')
+    expect(within(row).getByTitle('Now on main')).toBeTruthy()
+  })
+
+  it('says when the worktree of the last branch was removed, and when no branch is known', async () => {
+    const snapshot = testSnapshot()
+    const work = {
+      local_a1: { branch: 'old', path: `${P.alpha}/.claude/worktrees/old`, missing: true, branchNow: null },
+      local_a2: { branch: null, path: P.alpha, missing: false, branchNow: 'main' }
+    }
+    const fake = createFakeApi({
+      ...snapshot,
+      sessions: snapshot.sessions.map((s) => ({ ...s, work: work[s.id as keyof typeof work] ?? s.work }))
+    })
+    renderWithApi(<ProjectDetail projectId={P.alpha} onBack={() => undefined} />, fake)
+    const region = await screen.findByRole('region', { name: 'Open sessions' })
+    const removed = within(region).getByText('Wire up the search page').closest('tr')!
+    expect(removed.textContent).toContain('.claude/worktrees/old, removed')
+    const unknown = within(region).getByText('Profile the index build').closest('tr')!
+    expect(within(unknown).getByTitle('The branch is not known, or none was checked out')).toBeTruthy()
+    expect(unknown.textContent).not.toContain('now on')
   })
 
   it('lists the waiting session before the running one', async () => {

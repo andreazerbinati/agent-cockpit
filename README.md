@@ -76,7 +76,8 @@ It reads:
 
 - local git repositories, with read-only git commands;
 - the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`;
-- for each session with a running process, the meta files of its subagents in `~/.claude/projects/` and the creation and last-write times of their transcripts; a transcript is never opened;
+- for each open session, the end of its transcript in `~/.claude/projects/`, to find the folder and the branch it last worked in: only those two values are kept, never the conversation;
+- for each session with a running process, the meta files of its subagents in `~/.claude/projects/` and the creation and last-write times of their transcripts, which are never opened;
 - the front matter of the Markdown files in the knowledge folder (the digests); the rest of each file is never read;
 - when the skill inspector is opened or refreshed, the skill folders of the three agents, and the skill uses in `~/.claude.json` (see below).
 
@@ -96,16 +97,18 @@ Opening the artifact of a digest opens a `https://claude.ai` link in the browser
 
 ## The Claude app's session records
 
-Open sessions come from two places:
+Open sessions come from two places, and their last branch from a third:
 
 - the desktop app's store, `~/Library/Application Support/Claude/claude-code-sessions/<account>/<organization>/`: one `local_<id>.json` record per session, and a `deleted_<id>` file for a deleted one;
-- the pid files of Claude Code, `~/.claude/sessions/<pid>.json`.
+- the pid files of Claude Code, `~/.claude/sessions/<pid>.json`;
+- the transcripts of Claude Code, `~/.claude/projects/<folder>/<cliSessionId>.jsonl`.
 
 | Fields | Used for |
 | --- | --- |
 | Record: `sessionId` | Identifying the session, opening it in the Claude app and joining it to its pid file |
-| Record: `cliSessionId` | Joining it to its pid file when that one does not name the record |
-| Record: `title`, `branch` | The name and the branch shown, and matched by the filter |
+| Record: `cliSessionId` | Finding its transcript, and joining it to its pid file when that one does not name the record |
+| Record: `title` | The name shown, and matched by the filter |
+| Record: `branch` | The last branch, when the transcript is missing or does not say |
 | Record: `cwd`, `worktreePath` | The project and the checkout it belongs to |
 | Record: `isArchived` | Leaving out archived sessions |
 | Record: `postTurnSummary.status_category` | Waiting: blocked or ready for review |
@@ -113,12 +116,17 @@ Open sessions come from two places:
 | Pid file: `pid`, `status` | Whether the process runs, and whether it is running or waiting |
 | Pid file: `sessionId`, `hostSessionId` | Joining it to its record |
 | Pid file: `cwd`, `name`, `updatedAt`, `startedAt` | A session that has a running process and no record |
+| Transcript: `cwd`, `gitBranch`, `isSidechain` | The last branch and its folder, from the last entry that is not of a subagent |
 
-Both formats are internal to the Claude app and to Claude Code. Anthropic does not document them, and any update can change them.
+The transcript names the branch of the folder the session works in, even while its shell is in another worktree. So, for a worktree other than the checkout of the session, the last branch shown is the one git has there now; for a worktree that was removed, it is the one in the transcript, which may be that of the session's checkout. At most the last 4 MB of a transcript are read; when they do not say, or the transcript is missing, the branch comes from the record, and is a dash when the record has none.
+
+These formats are internal to the Claude app and to Claude Code. Anthropic does not document them, and any update can change them.
 
 When the store is missing, the top bar says so, and only sessions with a running process are shown. A record without `sessionId` or `cwd`, a pid file without `sessionId`, and a pid file without `cwd` whose session has no record are skipped, and so is a file that is not valid JSON: the top bar says how many were skipped and why. In both cases an empty list of sessions says that it may be incomplete. Any other change gives no warning: when another field changes, what depends on it is missing or wrong; when the names of the files or the folder levels change, the sessions are missing.
 
 Checked on 2026-12-22 with the Claude app 19.39161.7 and Claude Code 2.1.341: the reader read 182 records and 3 pid files with no warning.
+
+Transcripts checked on 2026-12-28 with the Claude app 20.3155.2 and Claude Code 2.1.358: the reader found the last folder and branch of all 54 open sessions.
 
 ## Skill inspector
 

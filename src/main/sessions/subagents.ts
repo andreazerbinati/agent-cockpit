@@ -6,11 +6,10 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Millis, Subagent } from '@shared/model'
 import { isObject, listDir, loadCached, num, pruneCache, str, type FileCache, type Parsed } from './files'
+import { ID_PATTERN, type TranscriptLocator } from './transcripts'
 
 export const UNKNOWN_SUBAGENT_SHAPE = 'unknown-subagent-shape'
 
-/** Session and agent ids become file names: letters, digits, `_` and `-` only. */
-const ID_PATTERN = /^[\w-]+$/
 const META_FILE = /^agent-([\w-]+)\.meta\.json$/
 
 /** Only the fields the reader uses are kept from a meta file. */
@@ -37,13 +36,8 @@ export interface SubagentRequest {
 export interface SubagentReader {
   /** The running subagents of one process, each after the one that started it, else oldest first. */
   read(request: SubagentRequest, warnings: string[]): Promise<Subagent[]>
-  /** Forgets what was cached for files and sessions not read since the previous call. */
+  /** Forgets what was cached for files not read since the previous call. */
   endRead(): void
-}
-
-/** The name Claude Code gives the folder that holds the transcripts of a working directory. */
-export function transcriptFolderName(cwd: string): string {
-  return cwd.replace(/[^a-zA-Z0-9]/g, '-')
 }
 
 function parseMeta(text: string): Parsed<MetaSlim> | null {
@@ -72,15 +66,6 @@ function parseMeta(text: string): Parsed<MetaSlim> | null {
   }
 }
 
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path)
-    return true
-  } catch {
-    return false
-  }
-}
-
 /** Each subagent after the one that started it; siblings, and those whose starter is not running, oldest first. */
 export function orderSubagents(subagents: readonly Subagent[]): Subagent[] {
   const byAge = [...subagents].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))
@@ -104,45 +89,20 @@ export function orderSubagents(subagents: readonly Subagent[]): Subagent[] {
   return ordered
 }
 
-export function createSubagentReader(home: string): SubagentReader {
-  const projectsRoot = join(home, '.claude', 'projects')
+export function createSubagentReader(locator: TranscriptLocator): SubagentReader {
   const metaCache: FileCache<MetaSlim | null> = new Map()
-  /** Transcript folder of each session, once found. */
-  const located = new Map<string, string>()
   let seenMetaPaths = new Set<string>()
-  let seenSessions = new Set<string>()
-
-  function holdsSession(folder: string, cliSessionId: string): Promise<boolean> {
-    return exists(join(projectsRoot, folder, `${cliSessionId}.jsonl`))
-  }
-
-  /** The folder that holds the transcript of a session: the one named after a working directory, else any. */
-  async function locate(cliSessionId: string, cwds: readonly string[]): Promise<string | null> {
-    const known = located.get(cliSessionId)
-    if (known !== undefined) return known
-    const candidates = [...new Set(cwds.map(transcriptFolderName))]
-    for (const folder of candidates) {
-      if (await holdsSession(folder, cliSessionId)) return folder
-    }
-    for (const folder of (await listDir(projectsRoot)) ?? []) {
-      if (!candidates.includes(folder) && (await holdsSession(folder, cliSessionId))) return folder
-    }
-    return null
-  }
 
   async function read(request: SubagentRequest, warnings: string[]): Promise<Subagent[]> {
     const { cliSessionId, cwds, processStartedAt } = request
-    if (!ID_PATTERN.test(cliSessionId)) return []
-    seenSessions.add(cliSessionId)
-    const folder = await locate(cliSessionId, cwds)
+    const folder = await locator.locate(cliSessionId, cwds)
     if (folder === null) return []
-    located.set(cliSessionId, folder)
 
-    const dir = join(projectsRoot, folder, cliSessionId, 'subagents')
+    const dir = join(folder, cliSessionId, 'subagents')
     const files = await listDir(dir)
     if (files === null) {
       // No subagent yet, or the transcript moved: look for it again when it is gone.
-      if (!(await holdsSession(folder, cliSessionId))) located.delete(cliSessionId)
+      await locator.recheck(cliSessionId)
       return []
     }
 
@@ -190,9 +150,7 @@ export function createSubagentReader(home: string): SubagentReader {
 
   function endRead(): void {
     pruneCache(metaCache, seenMetaPaths)
-    for (const cliSessionId of located.keys()) if (!seenSessions.has(cliSessionId)) located.delete(cliSessionId)
     seenMetaPaths = new Set()
-    seenSessions = new Set()
   }
 
   return { read, endRead }

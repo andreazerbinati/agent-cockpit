@@ -231,7 +231,7 @@ export function matchesQuery(row: ProjectRow, query: string): boolean {
     project.path,
     ...project.branches.map((b) => b.name),
     ...project.worktrees.flatMap((w) => [w.path, w.branch ?? '']),
-    ...sessions.flatMap((s) => [s.title, s.branch ?? '']),
+    ...sessions.flatMap((s) => [s.title, s.work?.branch ?? '']),
     ...digests.flatMap((d) => [d.title, d.summary ?? '', d.branch ?? ''])
   ]
     .join('\n')

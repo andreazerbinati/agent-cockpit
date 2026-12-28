@@ -22,6 +22,7 @@ import {
   type Parsed
 } from './files'
 import { createSubagentReader } from './subagents'
+import { createPlaceReader, createTranscriptLocator } from './transcripts'
 
 export interface SessionReaderOptions {
   home?: string
@@ -160,7 +161,9 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
 
   const recordCache: FileCache<RecordSlim> = new Map()
   const pidCache: FileCache<PidSlim> = new Map()
-  const subagentReader = createSubagentReader(home)
+  const locator = createTranscriptLocator(home)
+  const subagentReader = createSubagentReader(locator)
+  const placeReader = createPlaceReader(locator)
 
   /** The subagents running in a live process; none when reading them fails. */
   async function subagentsOf(pid: PidSlim, cwds: (string | null)[], warnings: string[]): Promise<Subagent[]> {
@@ -244,14 +247,20 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
         byHost.get(record.sessionId) ??
         (record.cliSessionId !== null ? byCli.get(record.cliSessionId) : undefined) ??
         null
+      const cliSessionId = record.cliSessionId ?? pid?.sessionId ?? null
+      const cwds = [record.cwd, record.originCwd, record.worktreePath].filter((cwd): cwd is string => cwd !== null)
       sessions.push({
         id: record.sessionId,
-        cliSessionId: record.cliSessionId ?? pid?.sessionId ?? null,
+        cliSessionId,
         source: 'desktop',
         title: record.title,
         cwd: record.cwd,
         worktreePath: record.worktreePath,
         branch: record.branch,
+        lastPlace:
+          cliSessionId === null
+            ? null
+            : await placeReader.read({ cliSessionId, cwds, activity: record.lastActivityAt }),
         ...deriveState(pid, record.statusCategory),
         live: pid !== null,
         lastActivityAt: record.lastActivityAt,
@@ -276,6 +285,7 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
         cwd: pid.cwd,
         worktreePath: null,
         branch: null,
+        lastPlace: await placeReader.read({ cliSessionId: pid.sessionId, cwds: [pid.cwd], activity: pid.startedAt }),
         ...deriveState(pid, null),
         live: true,
         lastActivityAt: pid.startedAt,
@@ -284,6 +294,8 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
       })
     }
     subagentReader.endRead()
+    placeReader.endRead()
+    locator.endRead()
 
     sessions.sort((a, b) => b.lastActivityAt - a.lastActivityAt)
     return { sessions, readAt: now(), storeFound, warnings }

@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Subagent } from '@shared/model'
 import { createSessionReader } from './index'
-import { createSubagentReader, orderSubagents, transcriptFolderName } from './subagents'
+import { createSubagentReader, orderSubagents } from './subagents'
+import { createTranscriptLocator, transcriptFolderName } from './transcripts'
 
 const CWD = '/work/my.project'
 const SESSION = 'cli-uuid-10'
@@ -49,7 +50,7 @@ async function agent(
 
 function read(overrides: { cwds?: string[]; processStartedAt?: number | null; session?: string } = {}) {
   const warnings: string[] = []
-  const reader = createSubagentReader(home)
+  const reader = createSubagentReader(createTranscriptLocator(home))
   const request = {
     cliSessionId: overrides.session ?? SESSION,
     cwds: overrides.cwds ?? [CWD],
@@ -72,12 +73,6 @@ function subagent(id: string, startedAt: number, parentId: string | null = null)
     lastActivityAt: startedAt
   }
 }
-
-describe('transcriptFolderName', () => {
-  it('replaces everything but letters and digits with a dash', () => {
-    expect(transcriptFolderName('/Users/alex/dev/00 - new/my.project_x')).toBe('-Users-alex-dev-00---new-my-project-x')
-  })
-})
 
 describe('orderSubagents', () => {
   it('puts each subagent after the one that started it, siblings oldest first', () => {
@@ -209,7 +204,7 @@ describe('subagent reader', () => {
   it('sees a subagent finish between two reads', async () => {
     const dir = await transcript()
     await agent(dir, 'aaa')
-    const reader = createSubagentReader(home)
+    const reader = createSubagentReader(createTranscriptLocator(home))
     const request = { cliSessionId: SESSION, cwds: [CWD], processStartedAt: null }
     expect(await reader.read(request, [])).toHaveLength(1)
     reader.endRead()

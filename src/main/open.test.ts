@@ -74,9 +74,10 @@ function snapshot(): Snapshot {
           mergeRequests: [{ url: 'https://gitlab.example.com/g/app/-/merge_requests/9', number: 9 }]
         }),
         projectId: '/dev/app',
-        checkoutPath: '/dev/app'
+        checkoutPath: '/dev/app',
+        work: null
       },
-      { ...makeSession(`cli_${UUID}`, '/dev/app', { source: 'cli' }), projectId: '/dev/app', checkoutPath: '/dev/app' }
+      { ...makeSession(`cli_${UUID}`, '/dev/app', { source: 'cli' }), projectId: '/dev/app', checkoutPath: '/dev/app', work: null }
     ],
     generatedAt: 0,
     reading: false,

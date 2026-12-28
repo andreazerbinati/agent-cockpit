@@ -180,6 +180,24 @@ describe('session reader', () => {
     ])
   })
 
+  it('reads the last folder and branch from the transcript, and none of its text', async () => {
+    await record('local_a')
+    await record('local_none')
+    await pidFile(11)
+    const lines = (branch: string) =>
+      `${JSON.stringify({ message: 'must-not-leak', cwd: '/work/project/src', gitBranch: branch })}\n`
+    const dir = join(home, '.claude', 'projects', '-work-project')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'cli-of-local_a.jsonl'), lines('main') + lines('feat/x'))
+    await writeFile(join(dir, 'cli-uuid-11.jsonl'), lines('feat/cli'))
+    const result = await createSessionReader({ home, isAlive: alive([11]) }).read()
+    const placeOf = (id: string) => result.sessions.find((s) => s.id === id)?.lastPlace
+    expect(placeOf('local_a')).toEqual({ cwd: '/work/project/src', branch: 'feat/x' })
+    expect(placeOf('cli_cli-uuid-11')).toEqual({ cwd: '/work/project/src', branch: 'feat/cli' })
+    expect(placeOf('local_none')).toBeNull()
+    expect(JSON.stringify(result)).not.toContain('must-not-leak')
+  })
+
   it('skips corrupt and malformed records with a warning code', async () => {
     await record('local_ok')
     await writeFile(join(storeDir, 'local_bad.json'), '{not json')

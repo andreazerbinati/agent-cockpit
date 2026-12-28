@@ -162,6 +162,7 @@ export function makeSession(partial: Partial<SessionView> & { id: string }): Ses
     cwd: ROOT,
     worktreePath: null,
     branch: null,
+    lastPlace: null,
     state: 'idle',
     stateDetail: null,
     live: false,
@@ -170,6 +171,7 @@ export function makeSession(partial: Partial<SessionView> & { id: string }): Ses
     subagents: [],
     projectId: null,
     checkoutPath: null,
+    work: null,
     ...partial
   }
 }

@@ -176,9 +176,11 @@ export function createMockSnapshot(now: Millis): Snapshot {
       mrs?: SessionView['mergeRequests']
       cwd?: string
       subagents?: SessionView['subagents']
+      work?: Partial<NonNullable<SessionView['work']>>
     }
   ): SessionView => {
     const checkout = o.checkout ?? projectPath
+    const branch = o.branch ?? null
     return makeSession({
       id: o.cli ? `cli_${id}` : `local_${id}`,
       cliSessionId: fakeSha(id).slice(0, 12),
@@ -186,7 +188,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
       title,
       cwd: o.cwd ?? checkout ?? ROOT,
       worktreePath: o.checkout && o.checkout !== projectPath ? o.checkout : null,
-      branch: o.branch ?? null,
+      branch,
       state,
       stateDetail: o.detail ?? null,
       live: o.live ?? state !== 'idle',
@@ -194,7 +196,8 @@ export function createMockSnapshot(now: Millis): Snapshot {
       mergeRequests: o.mrs ?? [],
       subagents: o.subagents ?? [],
       projectId: projectPath,
-      checkoutPath: checkout ?? null
+      checkoutPath: checkout ?? null,
+      work: checkout === null ? null : { branch, path: checkout, missing: false, branchNow: branch, ...o.work }
     })
   }
 
@@ -737,7 +740,11 @@ export function createMockSnapshot(now: Millis): Snapshot {
         })
       ]
     }),
-    session('b2', 'Explore Storybook upgrade', lumen, 'idle', { branch: 'main', activity: 2 * DAY, live: false }),
+    session('b2', 'Explore Storybook upgrade', lumen, 'idle', {
+      activity: 2 * DAY,
+      live: false,
+      work: { branch: 'chore/storybook-upgrade', branchNow: 'main' }
+    }),
     session('c1', 'Streaming client: which transport do we expose?', atlas, 'waiting', {
       detail: 'awaiting-input',
       branch: 'develop',
@@ -751,7 +758,11 @@ export function createMockSnapshot(now: Millis): Snapshot {
       branch: 'feat/jwt-rotation',
       activity: 6_000
     }),
-    session('g2', 'Sketch the admin API for key listing', pylon, 'idle', { branch: 'main', activity: 20 * HOUR, live: false }),
+    session('g2', 'Sketch the admin API for key listing', pylon, 'idle', {
+      activity: 20 * HOUR,
+      live: false,
+      work: { branch: 'spike/admin-api', path: `${pylon}/.claude/worktrees/admin-api`, missing: true, branchNow: null }
+    }),
     session('h1', 'Sync conflict strategy for offline edits', tern, 'waiting', {
       detail: 'awaiting-input',
       branch: 'feat/offline-sync',
