@@ -17,7 +17,9 @@ import type {
   Snapshot
 } from '@shared/model'
 import { forgeOf } from '@shared/forge'
+import { canKeepAsReference, MAX_REFERENCE_NOTE, type ReferenceMarks } from '@shared/references'
 import { DEFAULT_SCAN_DEPTH, type BranchRules } from '@shared/settings'
+import type { ReferenceStore } from '../references'
 import type { PerimeterDiscovery } from '../scan/git'
 import { mapLimit } from '../scan/git/concurrency'
 import type { IssuesRead } from '../scan/network/issues'
@@ -62,7 +64,7 @@ export interface GitReaders {
     now: Millis,
     longLived: Pick<BranchRules, 'longLivedNames' | 'longLivedPrefixes'>
   ): Promise<ProjectFacts>
-  readGraph(project: ClassifiedProject, now: Millis): Promise<ProjectGraph>
+  readGraph(project: ClassifiedProject, now: Millis, withKept: boolean): Promise<ProjectGraph>
   /** The only writing call: `git fetch --prune`. Called by the network refresh and nowhere else. */
   fetchPrune(projectPath: string): Promise<{ code: number; stderr: string }>
   /** Commits reachable from `to` and not from `from`; null when git fails, e.g. `from` is not in the repository. Never throws. */
@@ -112,11 +114,17 @@ export interface CockpitDeps {
   git: GitReaders | null
   glab: GlabReader | null
   gh: GhReader | null
-  classify(facts: ProjectFacts, now: Millis, thresholds: Pick<BranchRules, 'staleDays' | 'recentDays'>): ClassifiedProject
+  classify(
+    facts: ProjectFacts,
+    now: Millis,
+    thresholds: Pick<BranchRules, 'staleDays' | 'recentDays'>,
+    marks: ReferenceMarks
+  ): ClassifiedProject
   sessionReader: { read(): Promise<SessionsRead> }
   /** `root` is the absolute path of the knowledge folder. */
   digestReader: { read(root: string): Promise<DigestsRead> }
   mergeRequestStore: MergeRequestStorage
+  referenceStore: ReferenceStore
   snapshotStore: SnapshotStore
   now(): Millis
   timers: Timers
@@ -142,7 +150,12 @@ export interface Cockpit {
   applySettings(): Promise<void>
   /** Fetch, merge request read and issue read of one project (rejects for an unknown id) or of every project with an origin. */
   refreshNetwork(projectId?: string): Promise<void>
-  getGraph(projectId: string): Promise<ProjectGraph>
+  /** As `CockpitApi.getGraph`. */
+  getGraph(projectId: string, withKept?: boolean): Promise<ProjectGraph>
+  /** As `CockpitApi.keepAsReference`; the rules of what can be kept are checked against the snapshot. */
+  keepAsReference(projectId: string, branch: string, tip: string, note: string): Promise<void>
+  /** As `CockpitApi.stopKeeping`; rejects for an unknown project. */
+  stopKeeping(projectId: string, branch: string): Promise<void>
   onWindowFocus(): void
 }
 
@@ -271,7 +284,8 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   let nextPerimeterRead: Promise<void> | null = null
   let sessionsBusy = false
   let digestsBusy = false
-  const graphCache = new Map<string, { readAt: Millis; promise: Promise<ProjectGraph> }>()
+  /** The last graph asked for each project; `withKept` says which of its two graphs it is. */
+  const graphCache = new Map<string, { readAt: Millis; withKept: boolean; promise: Promise<ProjectGraph> }>()
 
   let sessionTimer: TimerHandle | null = null
   let digestTimer: TimerHandle | null = null
@@ -457,6 +471,15 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     }
   }
 
+  /** The branches kept as reference; none when they cannot be loaded. */
+  async function loadMarks(path: string): Promise<ReferenceMarks> {
+    try {
+      return await deps.referenceStore.load(path)
+    } catch {
+      return new Map()
+    }
+  }
+
   /**
    * `knownOnly`: the read refreshes a project that exists, it never adds one. A perimeter read that
    * dropped the project while this one ran wins.
@@ -476,7 +499,9 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       const saved = await loadSavedMergeRequests(path)
       const now = deps.now()
       const facts = await git.readFacts(path, saved, now, branches)
-      const data = deps.classify(facts, now, branches)
+      // Loaded after the facts, so that a mark saved while git ran is followed.
+      const marks = await loadMarks(path)
+      const data = deps.classify(facts, now, branches, marks)
       const failure = facts.notes.find((note) => note.code === 'read-failed')
       const current = entries.get(path)
       // A read that fails never replaces the data of a read that succeeded.
@@ -520,6 +545,17 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     const task = doReadOne(path, announce, knownOnly).finally(() => localInflight.delete(path))
     localInflight.set(path, task)
     return task
+  }
+
+  /**
+   * A read of one project after a change to what its classes come from. One that runs already may
+   * have loaded the data of before, so it is waited for and the project is read again.
+   */
+  async function readAfterChange(path: string): Promise<void> {
+    await localInflight.get(path)?.catch(() => undefined)
+    // A perimeter read may have dropped the project meanwhile: it must not come back.
+    if (!entries.has(path)) return
+    await readOne(path, true, true)
   }
 
   /**
@@ -697,10 +733,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     }
 
     // A read of this project that started earlier may have used the old merge request data.
-    await localInflight.get(path)?.catch(() => undefined)
-    // A perimeter read may have dropped the project meanwhile: it must not come back.
-    if (!entries.has(path)) return
-    await readOne(path, true, true)
+    await readAfterChange(path)
     setNetwork(path, { state: 'idle' })
     scheduleSave()
   }
@@ -725,6 +758,42 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     }
     const ids = [...entries.values()].filter((entry) => entry.data.origin !== null).map((entry) => entry.data.path)
     await mapLimit(ids, NETWORK_CONCURRENCY, (id) => networkOne(id))
+  }
+
+  // ---------------------------------------------------------------------------
+  // Branches kept as reference
+  // ---------------------------------------------------------------------------
+
+  /** Throws, with a sentence the interface can show, unless the branch is on `tip` and can be kept. */
+  function requireKeepable(projectId: string, branch: string, tip: string): void {
+    const found = entries.get(projectId)?.data.branches.find((candidate) => candidate.name === branch)
+    if (found === undefined) throw new Error(`Unknown branch: ${branch}`)
+    // The developer decided on the commit they saw.
+    if (found.sha !== tip) throw new Error(`${branch} has moved since: look at it again before keeping it`)
+    if (!canKeepAsReference(found)) {
+      throw new Error(`${branch} cannot be kept as reference: it must be unmerged, without an open merge request`)
+    }
+  }
+
+  async function keepAsReference(projectId: string, branch: string, tip: string, note: string): Promise<void> {
+    requireProject(projectId)
+    requireKeepable(projectId, branch, tip)
+    const trimmed = note.trim()
+    if (trimmed.length > MAX_REFERENCE_NOTE) {
+      throw new Error(`The note can be at most ${MAX_REFERENCE_NOTE} characters long`)
+    }
+    await deps.referenceStore.set(projectId, branch, { tip, note: trimmed })
+    await readAfterChange(projectId)
+    // The snapshot of before may have been minutes old: what git says now can make the mark not hold.
+    // After a failed read nothing new is known, and the project shows its own error.
+    const entry = entries.get(projectId)
+    if (entry !== undefined && entry.local.state !== 'failed') requireKeepable(projectId, branch, tip)
+  }
+
+  async function stopKeeping(projectId: string, branch: string): Promise<void> {
+    requireProject(projectId)
+    await deps.referenceStore.remove(projectId, branch)
+    await readAfterChange(projectId)
   }
 
   // ---------------------------------------------------------------------------
@@ -848,13 +917,13 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   // Graph
   // ---------------------------------------------------------------------------
 
-  function getGraph(projectId: string): Promise<ProjectGraph> {
+  function getGraph(projectId: string, withKept = false): Promise<ProjectGraph> {
     const entry = entries.get(projectId)
     if (git === null || !entry) return Promise.reject(new Error(`Unknown project: ${projectId}`))
     const cached = graphCache.get(projectId)
-    if (cached && cached.readAt === entry.data.readAt) return cached.promise
-    const promise = git.readGraph(entry.data, deps.now())
-    graphCache.set(projectId, { readAt: entry.data.readAt, promise })
+    if (cached && cached.readAt === entry.data.readAt && cached.withKept === withKept) return cached.promise
+    const promise = git.readGraph(entry.data, deps.now(), withKept)
+    graphCache.set(projectId, { readAt: entry.data.readAt, withKept, promise })
     promise.catch(() => {
       if (graphCache.get(projectId)?.promise === promise) graphCache.delete(projectId)
     })
@@ -928,5 +997,16 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     }
   }
 
-  return { start, stop, getSnapshot: buildSnapshot, refreshLocal, applySettings, refreshNetwork, getGraph, onWindowFocus }
+  return {
+    start,
+    stop,
+    getSnapshot: buildSnapshot,
+    refreshLocal,
+    applySettings,
+    refreshNetwork,
+    getGraph,
+    keepAsReference,
+    stopKeeping,
+    onWindowFocus
+  }
 }

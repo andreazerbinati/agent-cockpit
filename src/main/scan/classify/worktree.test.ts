@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { branch, classifyWith, daysAgo, mergeRequest, tree, worktree } from './factories'
+import type { TreeState } from '@shared/model'
 
 describe('worktree rule 1: missing', () => {
   it('is safe', () => {
@@ -163,6 +164,41 @@ describe('worktree rule 6: on a branch', () => {
       [branch({ ahead: 1 })]
     )
     expect(p.worktrees[0]?.verdict.class).toBe('pending')
+  })
+})
+
+describe('worktree rule 6: on a branch kept as reference', () => {
+  const marks = new Map([['feat-x', { tip: 'a'.repeat(40), note: '' }]])
+  const on = (treeState: Partial<TreeState>) =>
+    classifyWith(
+      [worktree({ branch: 'feat-x', detached: false, tree: tree(treeState) })],
+      [branch({ ahead: 2 })],
+      undefined,
+      marks
+    )
+
+  it('takes the class of the branch when it is clean', () => {
+    const p = on({})
+    expect(p.worktrees[0]?.verdict).toEqual({
+      class: 'keep',
+      reason: 'clean-branch',
+      data: { branchReason: 'kept-as-reference' }
+    })
+    expect(p.worktrees[0]?.unmerged).toBe(true)
+  })
+
+  it('needs a look when it is clean and idle longer than the stale days', () => {
+    expect(on({ activityAt: daysAgo(80) }).worktrees[0]?.verdict).toEqual({
+      class: 'review',
+      reason: 'clean-idle-branch',
+      data: { branchReason: 'kept-as-reference', idleDays: 80 }
+    })
+  })
+
+  it('stays pending with uncommitted work', () => {
+    const p = on({ modified: 1 })
+    expect(p.worktrees[0]?.verdict.class).toBe('pending')
+    expect(p.branches[0]?.verdict.reason).toBe('kept-as-reference')
   })
 })
 

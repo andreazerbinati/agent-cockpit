@@ -50,12 +50,18 @@ describe('snapshot store', () => {
     const loaded = await store.load()
     expect(loaded?.map((p) => p.path)).toEqual(['/dev/a', '/dev/b'])
     expect(await readdir(join(dir, 'nested'))).toEqual(['snapshot.json'])
-    expect(JSON.parse(await readFile(file, 'utf8')).version).toBe(2)
+    expect(JSON.parse(await readFile(file, 'utf8')).version).toBe(3)
   })
 
   it('ignores a corrupt file', async () => {
     const file = join(dir, 'snapshot.json')
-    await writeFile(file, '{"version": 2, "projects": [')
+    await writeFile(file, '{"version": 3, "projects": [')
+    expect(await createSnapshotStore(file).load()).toBeNull()
+  })
+
+  it('ignores a copy saved before the branches had a reference', async () => {
+    const file = join(dir, 'snapshot.json')
+    await writeFile(file, JSON.stringify({ version: 2, projects: [savedProject('/dev/a')] }))
     expect(await createSnapshotStore(file).load()).toBeNull()
   })
 
@@ -67,7 +73,7 @@ describe('snapshot store', () => {
 
   it('ignores a file whose projects have the wrong shape', async () => {
     const file = join(dir, 'snapshot.json')
-    await writeFile(file, JSON.stringify({ version: 2, projects: [{ id: 'x' }] }))
+    await writeFile(file, JSON.stringify({ version: 3, projects: [{ id: 'x' }] }))
     expect(await createSnapshotStore(file).load()).toBeNull()
   })
 })

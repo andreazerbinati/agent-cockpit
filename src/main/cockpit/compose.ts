@@ -9,6 +9,7 @@ import {
   readPullRequests
 } from '../scan/network'
 import { createDigestReader } from '../digests'
+import { createReferenceStore } from '../references'
 import { createSessionReader } from '../sessions'
 import type { Snapshot } from '@shared/model'
 import {
@@ -30,7 +31,7 @@ export interface DefaultCockpitOptions {
   ghPath: string | null
   /** The settings of the perimeter, read from the settings file at each call. Never rejects. */
   settings: { load(): Promise<PerimeterSettings> }
-  /** Where `merge-requests/` and `snapshot.json` live. */
+  /** Where `merge-requests/`, `references.json` and `snapshot.json` live. */
   storeDirectory: string
   emit(snapshot: Snapshot): void
 }
@@ -44,7 +45,7 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
       path: options.gitPath,
       discover: (folders, scanOptions) => discoverPerimeter(folders, scanOptions),
       readFacts: (path, mergeRequests, now, longLived) => readProjectFacts(runner, path, mergeRequests, now, longLived),
-      readGraph: (project, now) => readProjectGraph(runner, project, now),
+      readGraph: (project, now, withKept) => readProjectGraph(runner, project, now, { withKept }),
       fetchPrune: (path) => runner.fetchPrune(path),
       countCommits: (path, from, to) => countCommitsBetween(runner, path, from, to)
     }
@@ -74,10 +75,11 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
     git,
     glab,
     gh,
-    classify: (facts, now, thresholds) => classifyProject(facts, now, thresholds),
+    classify: (facts, now, thresholds, marks) => classifyProject(facts, now, thresholds, marks),
     sessionReader: createSessionReader(),
     digestReader: createDigestReader(),
     mergeRequestStore: createMergeRequestStore(join(options.storeDirectory, 'merge-requests')),
+    referenceStore: createReferenceStore(join(options.storeDirectory, 'references.json')),
     snapshotStore: createSnapshotStore(join(options.storeDirectory, 'snapshot.json')),
     now: () => Date.now(),
     timers: systemTimers,

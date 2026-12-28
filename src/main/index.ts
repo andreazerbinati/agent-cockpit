@@ -69,7 +69,7 @@ async function main(): Promise<void> {
     shell,
     clipboard,
     getSnapshot: () => cockpit.getSnapshot(),
-    getGraph: (projectId) => cockpit.getGraph(projectId),
+    getGraph: (projectId, withKept) => cockpit.getGraph(projectId, withKept),
     settingsFile: settingsStore.file
   })
 

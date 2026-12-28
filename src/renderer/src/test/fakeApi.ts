@@ -32,7 +32,7 @@ export function createFakeApi(
     }),
     refreshLocal: vi.fn(() => Promise.resolve()),
     refreshNetwork: vi.fn(() => Promise.resolve()),
-    getGraph: vi.fn((projectId: string) =>
+    getGraph: vi.fn<CockpitApi['getGraph']>((projectId) =>
       Promise.resolve(
         graph ?? { projectId, commits: [], tips: [], longLived: [], truncated: false, readAt: 0 }
       )
@@ -45,6 +45,8 @@ export function createFakeApi(
     discussCommit: vi.fn(() => Promise.resolve()),
     openDigest: vi.fn(() => Promise.resolve()),
     openDigestArtifact: vi.fn(() => Promise.resolve()),
+    keepAsReference: vi.fn(() => Promise.resolve()),
+    stopKeeping: vi.fn(() => Promise.resolve()),
     getSettings: vi.fn(() => Promise.resolve(settings)),
     addScanFolders: vi.fn(() => Promise.resolve(settings)),
     removeScanFolder: vi.fn(() => Promise.resolve(settings)),

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Project } from '@shared/model'
+import type { Branch, Project } from '@shared/model'
+import { MAX_REFERENCE_NOTE } from '@shared/references'
+import { classifyProject } from '../scan/classify'
 import { DIGEST_INTERVAL_MS, createCockpit, systemTimers, type Cockpit } from './cockpit'
 import {
   countKey,
@@ -1156,6 +1158,9 @@ describe('graph', () => {
     const second = await cockpit.getGraph('/dev/a')
     expect(second).toBe(first)
     expect(h.calls.readGraph).toEqual(['/dev/a'])
+    await cockpit.getGraph('/dev/a', true)
+    expect(h.calls.readGraph).toEqual(['/dev/a', '/dev/a with kept'])
+    h.calls.readGraph.length = 1
 
     await vi.advanceTimersByTimeAsync(1000)
     await cockpit.refreshLocal('/dev/a')
@@ -1931,5 +1936,207 @@ describe('issues', () => {
       mergeRequestsError: null,
       issuesError: null
     })
+  })
+})
+
+describe('branches kept as reference', () => {
+  const TIP = 'a'.repeat(40)
+
+  /** One project with one branch never pushed, classed by the real rules. */
+  function withSpike(overrides: Partial<Branch> = {}): { h: Harness; cockpit: Cockpit } {
+    const { h, cockpit } = build()
+    h.deps.classify = (facts, now, thresholds, marks) => classifyProject(facts, now, thresholds, marks)
+    h.world.paths = ['/dev/a']
+    const spike = makeBranch('spike', { sha: TIP, localOnlyCommits: 2, ...overrides })
+    h.world.projects.set('/dev/a', makeProject('/dev/a', { branches: [spike] }))
+    return { h, cockpit }
+  }
+
+  const project = (cockpit: Cockpit) => cockpit.getSnapshot().projects[0]!
+  const spikeOf = (cockpit: Cockpit) => project(cockpit).branches[0]!
+  const marked = (h: Harness, note = '') => h.world.references.set('/dev/a', new Map([['spike', { tip: TIP, note }]]))
+
+  it('classes the branches with the marks of their project', async () => {
+    const { h, cockpit } = withSpike()
+    marked(h, 'Canvas or SVG')
+    await cockpit.start()
+    expect(spikeOf(cockpit).verdict.reason).toBe('kept-as-reference')
+    expect(spikeOf(cockpit).reference).toEqual({ note: 'Canvas or SVG', held: true })
+    expect(project(cockpit).active).toBe(false)
+  })
+
+  it('loads the marks after the facts, so one saved while git ran is followed', async () => {
+    const { h, cockpit } = withSpike()
+    const gate = deferred()
+    h.world.gates.set('/dev/a', gate)
+    const started = cockpit.start()
+    await settle()
+    marked(h)
+    gate.release()
+    await started
+    expect(spikeOf(cockpit).verdict.reason).toBe('kept-as-reference')
+  })
+
+  it('counts a store that throws as no marks', async () => {
+    const { h, cockpit } = withSpike()
+    marked(h)
+    h.world.failReferences = true
+    await cockpit.start()
+    expect(project(cockpit).local).toEqual({ state: 'idle', error: null })
+    expect(spikeOf(cockpit).verdict.reason).toBe('never-pushed')
+    expect(spikeOf(cockpit).reference).toBeNull()
+  })
+
+  it('saves the trimmed note and resolves with the new class in the snapshot', async () => {
+    const { h, cockpit } = withSpike()
+    await cockpit.start()
+    expect(project(cockpit).active).toBe(true)
+
+    await cockpit.keepAsReference('/dev/a', 'spike', TIP, '  Canvas or SVG\n')
+    expect(h.world.references.get('/dev/a')?.get('spike')).toEqual({ tip: TIP, note: 'Canvas or SVG' })
+    expect(spikeOf(cockpit).verdict).toEqual({ class: 'keep', reason: 'kept-as-reference' })
+    expect(spikeOf(cockpit).reference).toEqual({ note: 'Canvas or SVG', held: true })
+    expect(project(cockpit).active).toBe(false)
+  })
+
+  it('removes the mark and resolves with the class of before in the snapshot', async () => {
+    const { h, cockpit } = withSpike()
+    marked(h)
+    await cockpit.start()
+
+    await cockpit.stopKeeping('/dev/a', 'spike')
+    expect(h.world.references.get('/dev/a')?.size).toBe(0)
+    expect(spikeOf(cockpit).verdict.reason).toBe('never-pushed')
+    expect(spikeOf(cockpit).reference).toBeNull()
+  })
+
+  it.each([
+    ['keeping', 'kept-as-reference'],
+    ['stopping', 'never-pushed']
+  ])('reads again after a running read that loaded the marks before, when %s', async (change, reason) => {
+    const { h, cockpit } = withSpike()
+    if (change === 'stopping') marked(h)
+    await cockpit.start()
+    const gate = deferred()
+    h.world.referenceGates.set('/dev/a', gate)
+    const running = cockpit.refreshLocal('/dev/a')
+    await settle()
+
+    let resolved = false
+    const changed = (
+      change === 'keeping'
+        ? cockpit.keepAsReference('/dev/a', 'spike', TIP, '')
+        : cockpit.stopKeeping('/dev/a', 'spike')
+    ).then(() => {
+      resolved = true
+    })
+    await settle()
+    expect(resolved).toBe(false)
+
+    gate.release()
+    await Promise.all([running, changed])
+    expect(spikeOf(cockpit).verdict.reason).toBe(reason)
+  })
+
+  it('does not bring back a project that left the perimeter while the mark was saved', async () => {
+    const { h, cockpit } = withSpike()
+    await cockpit.start()
+    const gate = deferred()
+    h.world.gates.set('/dev/a', gate)
+    const running = cockpit.refreshLocal('/dev/a')
+    await settle()
+    const kept = cockpit.keepAsReference('/dev/a', 'spike', TIP, '')
+    h.world.paths = []
+    await cockpit.refreshLocal()
+    gate.release()
+    await Promise.all([running, kept])
+    expect(cockpit.getSnapshot().projects).toEqual([])
+  })
+
+  it.each([
+    ['an unknown project', '/dev/gone', 'spike', TIP, '', /Unknown project/, {}],
+    ['an unknown branch', '/dev/a', 'gone', TIP, '', /Unknown branch/, {}],
+    ['a tip the branch is no longer on', '/dev/a', 'spike', 'b'.repeat(40), '', /has moved/, {}],
+    ['a branch that is not unmerged', '/dev/a', 'spike', TIP, '', /cannot be kept/, { mergedInto: 'origin/main' }],
+    ['a note that is too long', '/dev/a', 'spike', TIP, 'x'.repeat(MAX_REFERENCE_NOTE + 1), /at most 500/, {}]
+  ])('rejects keeping %s and saves nothing', async (_name, id, branch, tip, note, message, overrides) => {
+    const { h, cockpit } = withSpike(overrides)
+    await cockpit.start()
+    await expect(cockpit.keepAsReference(id, branch, tip, note)).rejects.toThrow(message)
+    expect(h.world.references.size).toBe(0)
+  })
+
+  it('rejects keeping a branch that moved after the last read, and offers its note again', async () => {
+    const { h, cockpit } = withSpike()
+    await cockpit.start()
+    const moved = makeBranch('spike', { sha: 'b'.repeat(40), localOnlyCommits: 3 })
+    h.world.projects.set('/dev/a', makeProject('/dev/a', { branches: [moved] }))
+    await expect(cockpit.keepAsReference('/dev/a', 'spike', TIP, 'why')).rejects.toThrow(/has moved/)
+    expect(spikeOf(cockpit).verdict.reason).toBe('never-pushed')
+    expect(spikeOf(cockpit).reference).toEqual({ note: 'why', held: false })
+  })
+
+  it('resolves with the mark saved when the project cannot be read again', async () => {
+    const { h, cockpit } = withSpike()
+    await cockpit.start()
+    const failing = { ...makeProject('/dev/a'), notes: [{ code: 'read-failed', detail: 'boom' }] }
+    const readable = h.world.projects.get('/dev/a')!
+    h.world.projects.set('/dev/a', failing)
+    await cockpit.keepAsReference('/dev/a', 'spike', TIP, '')
+    expect(project(cockpit).local.state).toBe('failed')
+    h.world.projects.set('/dev/a', readable)
+    await cockpit.refreshLocal('/dev/a')
+    expect(spikeOf(cockpit).verdict.reason).toBe('kept-as-reference')
+  })
+
+  it('rejects keeping a branch with an open merge request', async () => {
+    const { h, cockpit } = withSpike({
+      mergeRequests: [
+        {
+          iid: 1,
+          state: 'opened',
+          title: 'A change',
+          sourceBranch: 'spike',
+          targetBranch: 'main',
+          sha: TIP,
+          squashCommitSha: null,
+          draft: false,
+          hasConflicts: false,
+          mergeStatus: null,
+          mergedAt: null,
+          updatedAt: null,
+          webUrl: 'https://gitlab.example.com/g/p/-/merge_requests/1',
+          tipCovered: null,
+          commitsAfter: null,
+          squashIn: null
+        }
+      ]
+    })
+    await cockpit.start()
+    await expect(cockpit.keepAsReference('/dev/a', 'spike', TIP, '')).rejects.toThrow(/cannot be kept/)
+    expect(h.world.references.size).toBe(0)
+  })
+
+  it('takes a note that is within the limit once trimmed', async () => {
+    const { cockpit } = withSpike()
+    await cockpit.start()
+    const note = 'x'.repeat(MAX_REFERENCE_NOTE)
+    await cockpit.keepAsReference('/dev/a', 'spike', TIP, `  ${note}  `)
+    expect(spikeOf(cockpit).reference?.note).toBe(note)
+  })
+
+  it('rejects when the mark cannot be saved', async () => {
+    const { h, cockpit } = withSpike()
+    await cockpit.start()
+    h.world.failReferences = true
+    await expect(cockpit.keepAsReference('/dev/a', 'spike', TIP, '')).rejects.toThrow(/cannot be read/)
+    await expect(cockpit.stopKeeping('/dev/a', 'spike')).rejects.toThrow(/cannot be read/)
+  })
+
+  it('rejects stopping for an unknown project only', async () => {
+    const { cockpit } = withSpike()
+    await cockpit.start()
+    await expect(cockpit.stopKeeping('/dev/gone', 'spike')).rejects.toThrow(/Unknown project/)
+    await expect(cockpit.stopKeeping('/dev/a', 'gone')).resolves.toBeUndefined()
   })
 })

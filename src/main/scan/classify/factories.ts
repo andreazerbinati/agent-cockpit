@@ -10,6 +10,7 @@ import type {
   TreeState,
   WorktreeFacts
 } from '@shared/model'
+import type { ReferenceMarks } from '@shared/references'
 import { classifyProject, type ClassifyOptions } from './index'
 
 export const DAY = 86_400_000
@@ -120,7 +121,8 @@ export function facts(overrides: Partial<ProjectFacts> = {}): ProjectFacts {
 export function classifyBranchOf(
   branchFacts: Partial<BranchFacts>,
   project: Partial<ProjectFacts> & { withMergeRequestData?: boolean } = {},
-  options?: Partial<ClassifyOptions>
+  options?: Partial<ClassifyOptions>,
+  marks?: ReferenceMarks
 ): Branch {
   const { withMergeRequestData, ...rest } = project
   const result = classifyProject(
@@ -130,7 +132,8 @@ export function classifyBranchOf(
       ...rest
     }),
     NOW,
-    options
+    options,
+    marks
   )
   const first = result.branches[0]
   if (!first) throw new Error('no branch in the result')
@@ -141,7 +144,8 @@ export function classifyBranchOf(
 export function classifyWith(
   worktrees: WorktreeFacts[],
   branches: BranchFacts[] = [],
-  options?: Partial<ClassifyOptions>
+  options?: Partial<ClassifyOptions>,
+  marks?: ReferenceMarks
 ): ClassifiedProject {
-  return classifyProject(facts({ worktrees, branches }), NOW, options)
+  return classifyProject(facts({ worktrees, branches }), NOW, options, marks)
 }

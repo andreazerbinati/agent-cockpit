@@ -14,6 +14,7 @@ import type {
   Snapshot,
   Worktree
 } from '@shared/model'
+import type { ReferenceMark } from '@shared/references'
 import type { IssuesRead } from '../scan/network/issues'
 import { systemTimers, type CockpitDeps, type PerimeterSettings } from './cockpit'
 import { isInside } from './session-join'
@@ -37,6 +38,7 @@ export function makeBranch(name: string, overrides: Partial<Branch> = {}): Branc
     mergeRequests: [],
     verdict: { class: 'keep', reason: 'long-lived' },
     unmerged: false,
+    reference: null,
     mergeRequest: null,
     longLivedMerges: [],
     ...overrides
@@ -168,6 +170,12 @@ export interface World {
   sessions: SessionsRead
   savedProjects: Project[] | null
   stored: Map<string, MergeRequestData>
+  /** The branches kept as reference: by project path, then by branch name. */
+  references: Map<string, Map<string, ReferenceMark>>
+  /** The load of the marks of a path waits for its gate, and gives the marks of when it was asked. */
+  referenceGates: Map<string, Deferred>
+  /** The load of the marks throws, and a change rejects. */
+  failReferences: boolean
   /** `fetchPrune` result per path; defaults to success. */
   fetchResults: Map<string, { code: number; stderr: string }>
   mergeRequestResult: { data: MergeRequestData | null; error: string | null }
@@ -245,6 +253,9 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     sessions: { sessions: [], readAt: 1, storeFound: true, warnings: [] },
     savedProjects: null,
     stored: new Map(),
+    references: new Map(),
+    referenceGates: new Map(),
+    failReferences: false,
     fetchResults: new Map(),
     mergeRequestResult: { data: makeMergeRequestData(), error: null },
     pullRequestResult: { data: makeMergeRequestData(), error: null },
@@ -316,8 +327,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
               const project = world.projects.get(path) ?? makeProject(path)
               return { ...project, readAt: now }
             },
-            readGraph: (project, now): Promise<ProjectGraph> => {
-              calls.readGraph.push(project.path)
+            readGraph: (project, now, withKept): Promise<ProjectGraph> => {
+              calls.readGraph.push(withKept ? `${project.path} with kept` : project.path)
               return Promise.resolve({
                 projectId: project.path,
                 commits: [],
@@ -388,6 +399,24 @@ export function createHarness(options: HarnessOptions = {}): Harness {
       save: (path, data) => {
         calls.mergeRequestSaves.push(path)
         world.stored.set(path, data)
+        return Promise.resolve()
+      }
+    },
+    referenceStore: {
+      load: async (path) => {
+        if (world.failReferences) throw new Error('no marks')
+        const marks = new Map(world.references.get(path))
+        await world.referenceGates.get(path)?.promise
+        return marks
+      },
+      set: (path, branch, mark) => {
+        if (world.failReferences) return Promise.reject(new Error('references.json cannot be read'))
+        world.references.set(path, new Map(world.references.get(path)).set(branch, mark))
+        return Promise.resolve()
+      },
+      remove: (path, branch) => {
+        if (world.failReferences) return Promise.reject(new Error('references.json cannot be read'))
+        world.references.get(path)?.delete(branch)
         return Promise.resolve()
       }
     },

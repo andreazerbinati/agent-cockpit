@@ -15,7 +15,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open project alpha' }))
 
     expect(await screen.findByRole('heading', { level: 1, name: 'alpha' })).toBeTruthy()
-    expect(fake.api.getGraph).toHaveBeenCalledWith(P.alpha)
+    expect(fake.api.getGraph).toHaveBeenCalledWith(P.alpha, false)
 
     fireEvent.click(screen.getByRole('button', { name: /Projects/ }))
     const back = await screen.findByRole('textbox', { name: 'Filter projects' })

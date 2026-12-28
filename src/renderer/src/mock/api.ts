@@ -1,6 +1,7 @@
 import { DISCUSSION_REJECTION_TEXT, discussionPrompt, resolveDiscussion } from '@shared/discussion'
 import type { CockpitApi, OpenTarget } from '@shared/ipc'
-import type { Millis, Project, ProjectGraph, Snapshot } from '@shared/model'
+import type { Branch, ClassVerdict, Millis, Project, ProjectGraph, Snapshot } from '@shared/model'
+import { canKeepAsReference, MAX_REFERENCE_NOTE } from '@shared/references'
 import {
   isValidAppName,
   isValidBranchName,
@@ -15,7 +16,7 @@ import {
 import type { SkillsRead } from '@shared/skills'
 import { createMockSnapshot } from './data'
 import { MOCK_ACTION_EVENT } from './events'
-import { HOME, isInside, makeSettings } from './factories'
+import { HOME, isActive, isInside, makeSettings, verdict } from './factories'
 import { createMockGraph } from './graph'
 import { createMockSkills } from './skills'
 
@@ -139,6 +140,29 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
     })
   }
 
+  /** The verdict each branch kept here had before, by project and branch. */
+  const unmarked = new Map<string, ClassVerdict>()
+
+  function findBranch(projectId: string, name: string): Branch {
+    const project = current.projects.find((p) => p.id === projectId)
+    if (!project) throw new Error(`Unknown project ${projectId}`)
+    const branch = project.branches.find((b) => b.name === name)
+    if (!branch) throw new Error(`Unknown branch ${name}`)
+    return branch
+  }
+
+  function replaceBranch(projectId: string, next: Branch): void {
+    patchProjects([projectId], (p) => {
+      // The project is read again, so the lane graph is too.
+      const project = {
+        ...p,
+        readAt: clock(),
+        branches: p.branches.map((b) => (b.name === next.name ? next : b))
+      }
+      return { ...project, active: isActive(project) }
+    })
+  }
+
   if (options.initialReadMs !== null) {
     // The first read ends, then the project that was still being read and the one being fetched settle.
     setTimeout(() => {
@@ -227,12 +251,12 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
     async refreshNetwork(projectId) {
       await readNetwork(idsOf(projectId))
     },
-    async getGraph(projectId): Promise<ProjectGraph> {
+    async getGraph(projectId, withKept): Promise<ProjectGraph> {
       await sleep(step)
       const project = current.projects.find((p) => p.id === projectId)
       if (!project) throw new Error(`Unknown project ${projectId}`)
       if (project.local.state === 'failed') throw new Error('git log failed: fatal: bad object HEAD')
-      return createMockGraph(project, clock())
+      return createMockGraph(project, clock(), withKept)
     },
     async getSkills(): Promise<SkillsRead> {
       await sleep(step)
@@ -257,10 +281,10 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
       const digest = current.digests.find((d) => d.path === path)
       announce(`Would open the artifact ${digest?.artifactUrl ?? `of ${path}`} in the browser`)
     },
-    async discussCommit(projectId, hash, action) {
+    async discussCommit(projectId, hash, action, withKept) {
       const project = current.projects.find((p) => p.id === projectId)
       if (!project) throw new Error(`Unknown project ${projectId}`)
-      const resolution = resolveDiscussion(project, createMockGraph(project, clock()), hash)
+      const resolution = resolveDiscussion(project, createMockGraph(project, clock(), withKept), hash)
       if (!resolution.ok) throw new Error(DISCUSSION_REJECTION_TEXT[resolution.rejection])
       const { target } = resolution
       const about = target.branch ?? 'the detached HEAD'
@@ -269,6 +293,31 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
       } else {
         announce(`Would open a new Claude Code session in ${target.folder} about ${about}`)
       }
+    },
+    async keepAsReference(projectId, name, tip, note) {
+      const branch = findBranch(projectId, name)
+      if (branch.sha !== tip) throw new Error('The branch has moved since it was shown')
+      if (!canKeepAsReference(branch)) throw new Error('This branch cannot be kept as reference')
+      const text = note.trim()
+      if (text.length > MAX_REFERENCE_NOTE) throw new Error('The note is too long')
+      if (!branch.reference?.held) unmarked.set(`${projectId}\n${name}`, branch.verdict)
+      replaceBranch(projectId, {
+        ...branch,
+        verdict: verdict('keep', 'kept-as-reference'),
+        reference: { note: text, held: true }
+      })
+    },
+    async stopKeeping(projectId, name) {
+      const branch = findBranch(projectId, name)
+      // A branch that starts the mock already kept was never pushed: see `data.ts`.
+      const before =
+        unmarked.get(`${projectId}\n${name}`) ??
+        verdict('pending', 'never-pushed', { commits: branch.localOnlyCommits ?? 0 })
+      replaceBranch(projectId, {
+        ...branch,
+        verdict: branch.reference?.held ? before : branch.verdict,
+        reference: null
+      })
     },
     async getSettings() {
       await sleep(0)

@@ -694,7 +694,7 @@ describe('ProjectGraphPanel', () => {
     const { fake } = setup(P.alpha, graph)
     expect(await screen.findByText('Add the search index')).toBeTruthy()
     expect(screen.getAllByText('feat/search').length).toBeGreaterThan(0)
-    expect(fake.api.getGraph).toHaveBeenCalledWith(P.alpha)
+    expect(fake.api.getGraph).toHaveBeenCalledWith(P.alpha, false)
   })
 
   it('shows a loading state, then the empty state', async () => {

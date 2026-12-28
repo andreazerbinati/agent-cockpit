@@ -1,4 +1,5 @@
 import type { ClassifiedProject, GraphCommit, GraphTip, Millis, ProjectGraph } from '@shared/model'
+import { countsAsUnmerged } from '@shared/references'
 import { mapLimit } from './concurrency'
 import type { GitReader } from './runner'
 
@@ -104,17 +105,21 @@ async function markLongLivedIn(git: GitReader, repo: string, commits: GraphCommi
 /**
  * The commits of the unmerged branches and detached worktrees of a project: everything reachable
  * from their tips and from no long-lived remote branch, plus the fork points on those branches.
+ * A branch kept as reference is left out unless `withKept`; without it, its commits are in only when
+ * another tip reaches them.
  */
 export async function readProjectGraph(
   git: GitReader,
   project: ClassifiedProject,
   now: Millis,
-  options: { maxCommits?: number } = {}
+  options: { maxCommits?: number; withKept?: boolean } = {}
 ): Promise<ProjectGraph> {
   const maxCommits = options.maxCommits ?? DEFAULT_MAX_COMMITS
   const tips: GraphTip[] = [
     ...project.branches
-      .filter((b) => b.unmerged)
+      .filter((b) => (options.withKept ? b.unmerged : countsAsUnmerged(b)))
+      // The branches kept as reference last: a commit two branches are on belongs to the one in flight.
+      .sort((a, b) => Number(countsAsUnmerged(b)) - Number(countsAsUnmerged(a)))
       .map((b): GraphTip => ({ label: b.name, kind: 'branch', sha: b.sha, class: b.verdict.class })),
     ...project.worktrees.flatMap((w): GraphTip[] =>
       w.unmerged && w.detached && w.sha !== null

@@ -3,8 +3,8 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Project } from '@shared/model'
 
-/** 2: every branch has `longLivedIn` and `longLivedMerges`. */
-const SNAPSHOT_VERSION = 2
+/** 2: every branch has `longLivedIn` and `longLivedMerges`. 3: every branch has `reference`. */
+const SNAPSHOT_VERSION = 3
 /** Readable by the owner only: the file holds paths, branch names and remotes. */
 const FILE_MODE = 0o600
 

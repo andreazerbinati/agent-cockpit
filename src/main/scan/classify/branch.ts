@@ -8,6 +8,8 @@ export interface BranchInput {
   mergeRequests: BranchMergeRequests
   /** `facts.mergeRequestData !== null`. Without that data an empty list does not mean there is no MR. */
   hasMergeRequestData: boolean
+  /** True while the mark of a branch kept as reference holds. */
+  keptAsReference: boolean
   now: Millis
   options: ClassifyOptions
 }
@@ -18,7 +20,7 @@ function isoDate(timestamp: Millis | null): string | undefined {
 
 /** The class of one branch before any adjustment: the first matching rule wins. */
 export function classifyBranch(input: BranchInput): ClassVerdict {
-  const { branch: b, mergeRequests: mrs, hasMergeRequestData, now, options } = input
+  const { branch: b, mergeRequests: mrs, hasMergeRequestData, keptAsReference, now, options } = input
   const { opened, merged, closed } = mrs
   const localOnly = b.localOnlyCommits ?? 0
 
@@ -61,7 +63,11 @@ export function classifyBranch(input: BranchInput): ClassVerdict {
     }
   }
 
-  // 9: an MR was merged, but none of the merged ones is known to cover the tip
+  // 9: the developer keeps it for what it explored. After the merged checks: merged work needs no
+  // mark, and whether the mark holds is decided by the caller
+  if (keptAsReference) return verdict('keep', 'kept-as-reference')
+
+  // 10: an MR was merged, but none of the merged ones is known to cover the tip
   if (newestMerged) {
     return newestMerged.commitsAfter !== null
       ? verdict('review', 'mr-merged-with-later-commits', {
@@ -74,12 +80,12 @@ export function classifyBranch(input: BranchInput): ClassVerdict {
   const closedIid = closed[0]?.iid
   const noMr = hasMergeRequestData && closed.length === 0 ? 1 : undefined
 
-  // 10: the remote branch was deleted
+  // 11: the remote branch was deleted
   if (b.upstreamGone) {
     return verdict('review', 'upstream-gone', { commits: localOnly, closedIid, noMr })
   }
 
-  // 11, 12: no upstream. Commits on no remote would be lost with the branch; a count that could
+  // 12, 13: no upstream. Commits on no remote would be lost with the branch; a count that could
   // not be read is taken as 0
   if (!b.upstream) {
     return localOnly > 0
@@ -87,17 +93,17 @@ export function classifyBranch(input: BranchInput): ClassVerdict {
       : verdict('review', 'no-upstream-on-remote', { closedIid })
   }
 
-  // 13: commits not pushed
+  // 14: commits not pushed
   if (b.ahead > 0) return verdict('pending', 'unpushed', { commits: b.ahead, closedIid })
 
-  // 14: pushed and untouched
+  // 15: pushed and untouched
   const days = ageDays(b.tipDate, now)
   if (days > options.staleDays) return verdict('review', 'stale', { days, closedIid, noMr })
 
-  // 15: pushed, no MR opened yet
+  // 16: pushed, no MR opened yet
   if (noMr !== undefined) return verdict('pending', 'pushed-no-mr')
 
-  // 16
+  // 17
   return verdict('keep', 'in-sync', { closedIid })
 }
 
