@@ -1,6 +1,6 @@
 # Agent Cockpit
 
-A read-only view of where agentic development work is in flight across the developer's local git repositories: which sessions are open, which worktrees exist, and which branches hold work that has not been merged.
+A view of where agentic development work is in flight across the developer's local git repositories: which sessions are open, which worktrees exist, and which branches hold work that has not been merged. Local branches can be deleted from it; nothing else in a repository is changed, apart from the fetch of a network refresh.
 
 ## Language
 
@@ -120,6 +120,10 @@ _Avoid_: ignored, unclassified
 **Kept as reference**:
 An unmerged branch the developer chose to keep for what it explored, such as a spike, with an optional note that says why. It is Keep, does not count among the unmerged branches, does not make its project active and is drawn in the lane graph only when the developer asks to see it. The mark holds for the tip it was given on: when the branch moves, gets an open merge request or is merged, its class is the one it would have without the mark. The note of a mark that no longer holds is offered again when the branch is kept again. The mark is the cockpit's own: the repository does not know about it.
 _Avoid_: pinned, archived, snoozed
+
+**Lost commits**:
+The commits that deleting a branch would leave without any branch, tag, stash or worktree that holds them. A branch whose work is in a long-lived branch or in a merged merge request loses none, also after a squash merge.
+_Avoid_: local-only commits, which another local branch may hold too
 
 **Branch rules**:
 The rules that give a branch its class, in this order; the first that matches wins.

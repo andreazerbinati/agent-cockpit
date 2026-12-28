@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { canDelete, type BranchAtTip, type BranchDeletion } from '@shared/deletion'
 import type { Branch, ItemClass, LongLivedMerge, MergeRequestState, Project, SessionView } from '@shared/model'
 import { CLASS_LABEL, describeReason } from '@shared/reasons'
 import { useCockpit, fireAndForget } from '../../state/cockpit'
@@ -17,6 +18,7 @@ import { Section } from '../../components/Section'
 import { SessionChip } from '../../components/SessionChip'
 import { CheckIcon } from '../../components/icons'
 import { TABLE, TD, TH, TH_WRAP } from '../../components/table'
+import { DeletedBranches, DeleteDialog, SelectionBar } from './BranchDeletion'
 import { hasReferenceActions, ReferenceControls, useNotePopover } from './BranchReference'
 
 const MR_STATE_LABEL: Record<MergeRequestState, string> = {
@@ -194,12 +196,98 @@ function Ahead({ branch }: { branch: Branch }) {
   )
 }
 
+/** The selection mode of the table: the branches picked for deletion. */
+interface Selection {
+  names: ReadonlySet<string>
+  /** The class filter of before the mode, which leaving it brings back. */
+  shownBefore: ReadonlySet<ItemClass>
+}
+
+const NO_REFUSALS: ReadonlyMap<string, string> = new Map()
+
 export function BranchesSection({ project, sessions }: { project: Project; sessions: SessionView[] }) {
   const now = useNow()
   const [shown, setShown] = useState<ReadonlySet<ItemClass>>(() => new Set(DEFAULT_SHOWN_CLASSES))
   const counts = useMemo(() => classCountsOfBranches(project.branches), [project.branches])
   const rows = useMemo(() => filterBranches(project.branches, shown), [project.branches, shown])
   const note = useNotePopover(project.id, (name) => rows.some((b) => b.name === name && hasReferenceActions(b)))
+
+  const [selection, setSelection] = useState<Selection | null>(null)
+  /** The branches the open dialog asks about. */
+  const [confirming, setConfirming] = useState<Branch[] | null>(null)
+  const [deleted, setDeleted] = useState<BranchAtTip[]>([])
+  /** Why the last deletion left a branch, by name. */
+  const [refusals, setRefusals] = useState(NO_REFUSALS)
+  const selecting = selection !== null
+  const selectable = rows.filter(canDelete)
+  const safe = selectable.filter((b) => b.verdict.class === 'safe')
+
+  // Only what is on the page stays selected, whether the filter or a new snapshot hid the rest.
+  if (selection !== null) {
+    const names = new Set(selectable.filter((b) => selection.names.has(b.name)).map((b) => b.name))
+    if (names.size < selection.names.size) setSelection({ ...selection, names })
+  }
+
+  // A refused branch may have changed class, or be gone: its row cannot say why it was not deleted.
+  const refusedOffPage = [...refusals].filter(([name]) => !rows.some((b) => b.name === name))
+
+  const bar = useRef<HTMLDivElement>(null)
+  const selectButton = useRef<HTMLButtonElement>(null)
+  const wasSelecting = useRef(false)
+  useEffect(() => {
+    // Each of the two goes away with the change that brings the other.
+    if (selecting) bar.current?.focus()
+    else if (wasSelecting.current) selectButton.current?.focus()
+    wasSelecting.current = selecting
+  }, [selecting])
+
+  const startSelecting = (): void => {
+    setSelection({ names: new Set(), shownBefore: shown })
+    // The filter hides them by default, and they are the ones there is most reason to delete.
+    setShown(new Set([...shown, 'safe']))
+  }
+
+  const stopSelecting = (): void => {
+    if (selection === null) return
+    setShown(selection.shownBefore)
+    setSelection(null)
+    setRefusals(NO_REFUSALS)
+  }
+
+  const onEscape = useEffectEvent((event: KeyboardEvent): void => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return
+    event.preventDefault()
+    stopSelecting()
+  })
+  useEffect(() => {
+    if (!selecting) return
+    // Before the listener of the view, on the window, which would go back to the overview.
+    const listener = (event: KeyboardEvent): void => onEscape(event)
+    document.addEventListener('keydown', listener)
+    return () => document.removeEventListener('keydown', listener)
+  }, [selecting])
+
+  const select = (names: Iterable<string>): void => {
+    if (selection !== null) setSelection({ ...selection, names: new Set(names) })
+  }
+
+  const toggleSelected = (name: string): void => {
+    const names = new Set(selection?.names)
+    if (!names.delete(name)) names.add(name)
+    select(names)
+  }
+
+  const onDeleted = (deletions: BranchDeletion[]): void => {
+    setConfirming(null)
+    setDeleted((before) => [...before, ...deletions.filter((d) => d.refusal === null)])
+    const refused = deletions.flatMap((d) => (d.refusal === null ? [] : [[d.branch, d.refusal] as const]))
+    if (refused.length === 0) {
+      stopSelecting()
+      return
+    }
+    setRefusals(new Map(refused))
+    select(refused.map(([name]) => name))
+  }
 
   const toggle = (cls: ItemClass): void => {
     setShown((prev) => {
@@ -221,7 +309,7 @@ export function BranchesSection({ project, sessions }: { project: Project; sessi
     <Section
       title="Branches"
       count={rows.length === total ? total : `${rows.length} of ${total}`}
-      aside={
+      beside={
         <ClassFilter
           shown={shown}
           counts={counts}
@@ -230,13 +318,50 @@ export function BranchesSection({ project, sessions }: { project: Project; sessi
           onShowAll={showAll}
         />
       }
+      aside={
+        !selecting &&
+        project.branches.some(canDelete) && (
+          <Button ref={selectButton} title="Select local branches to delete" onClick={startSelecting}>
+            Select
+          </Button>
+        )
+      }
     >
       {note.refusal}
       {note.popover}
+      <DeletedBranches deleted={deleted} onDismiss={() => setDeleted([])} />
+      {refusedOffPage.map(([name, refusal]) => (
+        <p key={name} role="alert" className="m-0 mb-2 text-sm text-danger">
+          <span className="font-mono text-xs">{name}</span> was not deleted: {refusal}
+        </p>
+      ))}
+      {selection !== null && (
+        <SelectionBar
+          ref={bar}
+          selected={selection.names.size}
+          safe={safe.length}
+          onSelectSafe={() => select([...selection.names, ...safe.map((b) => b.name)])}
+          onDelete={() => setConfirming(selectable.filter((b) => selection.names.has(b.name)))}
+          onCancel={stopSelecting}
+        />
+      )}
+      {confirming !== null && (
+        <DeleteDialog
+          projectId={project.id}
+          branches={confirming}
+          onClose={() => setConfirming(null)}
+          onDeleted={onDeleted}
+        />
+      )}
       <div className="overflow-x-auto">
         <table className={TABLE}>
           <thead>
             <tr>
+              {selecting && (
+                <th className={TH}>
+                  <span className="sr-only">Selected</span>
+                </th>
+              )}
               <th className={TH}>Branch</th>
               <th className={TH}>Branch class</th>
               <th className={TH}>Reason</th>
@@ -259,13 +384,26 @@ export function BranchesSection({ project, sessions }: { project: Project; sessi
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={10} className={`${TD} text-muted`}>
+                <td colSpan={selecting ? 11 : 10} className={`${TD} text-muted`}>
                   {emptyRowText(project, shown, counts)}
                 </td>
               </tr>
             )}
             {rows.map((b) => (
               <tr key={b.name}>
+                {selection !== null && (
+                  <td className={`${TD} w-7`}>
+                    {canDelete(b) && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${b.name}`}
+                        checked={selection.names.has(b.name)}
+                        onChange={() => toggleSelected(b.name)}
+                        className="m-0 mt-0.5 block size-4 accent-accent"
+                      />
+                    )}
+                  </td>
+                )}
                 <td className={`${TD} whitespace-nowrap`}>
                   <div className="flex flex-wrap items-center gap-x-1.5">
                     <span className="font-mono text-xs text-fg">{b.name}</span>
@@ -280,6 +418,11 @@ export function BranchesSection({ project, sessions }: { project: Project; sessi
                     {b.isLongLived && <span className="text-xs text-muted">long-lived</span>}
                   </div>
                   <ReferenceControls projectId={project.id} branch={b} onOpen={note.open} />
+                  {refusals.has(b.name) && (
+                    <p role="alert" className="m-0 mt-0.5 w-[140px] whitespace-normal break-words text-danger">
+                      Not deleted: {refusals.get(b.name)}
+                    </p>
+                  )}
                 </td>
                 <td className={TD}>
                   <ClassBadge cls={b.verdict.class} />

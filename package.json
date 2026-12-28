@@ -2,7 +2,7 @@
   "name": "agent-cockpit",
   "version": "0.1.0",
   "private": true,
-  "description": "Read-only desktop app showing local git repositories with their Claude Code sessions, worktrees and branches",
+  "description": "Desktop app showing local git repositories with their Claude Code sessions, worktrees and branches",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "bash scripts/with-app-bundle.sh electron-vite dev",

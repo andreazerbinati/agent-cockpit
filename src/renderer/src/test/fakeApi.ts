@@ -47,6 +47,12 @@ export function createFakeApi(
     openDigestArtifact: vi.fn(() => Promise.resolve()),
     keepAsReference: vi.fn(() => Promise.resolve()),
     stopKeeping: vi.fn(() => Promise.resolve()),
+    countLostCommits: vi.fn<CockpitApi['countLostCommits']>((_projectId, branches) =>
+      Promise.resolve(branches.map(({ branch }) => ({ branch, commits: 0 })))
+    ),
+    deleteBranches: vi.fn<CockpitApi['deleteBranches']>((_projectId, branches) =>
+      Promise.resolve(branches.map((target) => ({ ...target, refusal: null })))
+    ),
     getSettings: vi.fn(() => Promise.resolve(settings)),
     addScanFolders: vi.fn(() => Promise.resolve(settings)),
     removeScanFolder: vi.fn(() => Promise.resolve(settings)),

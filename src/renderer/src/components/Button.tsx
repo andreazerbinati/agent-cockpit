@@ -1,11 +1,12 @@
 import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from 'react'
 
-type Variant = 'default' | 'primary' | 'ghost'
+type Variant = 'default' | 'primary' | 'ghost' | 'danger'
 
 const VARIANT: Record<Variant, string> = {
   default: 'border-line-strong bg-raised text-fg hover:bg-hover',
   primary: 'border-accent/50 bg-accent/15 text-accent hover:bg-accent/25',
-  ghost: 'border-transparent bg-transparent text-muted hover:bg-hover hover:text-fg'
+  ghost: 'border-transparent bg-transparent text-muted hover:bg-hover hover:text-fg',
+  danger: 'border-danger/50 bg-transparent text-danger hover:bg-danger/12'
 }
 
 interface ButtonProps extends ComponentProps<'button'> {

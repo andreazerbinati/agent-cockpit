@@ -2,5 +2,6 @@ export { createGit, findTool, ALLOWED_SUBCOMMANDS, ALLOWED_VERBS, TOOL_FOLDERS, 
 export type { Git, GitReader, GitResult, CreateGitOptions, ReadOptions } from './runner'
 export { discoverPerimeter, discoverProjects } from './discover'
 export type { DiscoverOptions, PerimeterDiscovery } from './discover'
+export { countLostCommits, deleteBranchAt } from './delete-branch'
 export { countCommitsBetween, readProjectFacts } from './facts'
 export { readProjectGraph } from './graph'

@@ -190,6 +190,10 @@ export interface World {
   /** The digest read waits for the gate of its folder, when there is one. */
   digestGates: Map<string, Deferred>
   failDigests: boolean
+  /** Why `deleteBranch` refuses, by branch name; any other branch is deleted from its project. */
+  refusals: Map<string, string>
+  /** `countLostCommits` result by tip; defaults to 0. */
+  lost: Map<string, number | null>
   /** `countCommits` result per `<projectPath> <commit> <ref>`; defaults to `defaultCount`. */
   counts: Map<string, number | null>
   defaultCount: number | null
@@ -215,6 +219,10 @@ export interface Harness {
     classifyThresholds: { staleDays: number; recentDays: number }[]
     readGraph: string[]
     fetchPrune: string[]
+    /** One entry per call: `<projectPath> <branch> <tip>`. */
+    deleteBranch: string[]
+    /** One entry per call: `<projectPath> <tip> <deleted branches, comma separated>`. */
+    countLostCommits: string[]
     readMergeRequests: string[]
     readPullRequests: string[]
     readIssues: string[]
@@ -269,6 +277,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     digestsByRoot: new Map(),
     digestGates: new Map(),
     failDigests: false,
+    refusals: new Map(),
+    lost: new Map(),
     counts: new Map(),
     defaultCount: 0,
     countGates: new Map()
@@ -283,6 +293,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     classifyThresholds: [],
     readGraph: [],
     fetchPrune: [],
+    deleteBranch: [],
+    countLostCommits: [],
     readMergeRequests: [],
     readPullRequests: [],
     readIssues: [],
@@ -345,6 +357,21 @@ export function createHarness(options: HarnessOptions = {}): Harness {
             fetchPrune: (path) => {
               calls.fetchPrune.push(path)
               return Promise.resolve(world.fetchResults.get(path) ?? { code: 0, stderr: '' })
+            },
+            deleteBranch: (path, branch, tip) => {
+              calls.deleteBranch.push(`${path} ${branch} ${tip}`)
+              const refusal = world.refusals.get(branch)
+              if (refusal !== undefined) return Promise.resolve(refusal)
+              const project = world.projects.get(path)
+              if (project) {
+                const branches = project.branches.filter((b) => b.name !== branch)
+                world.projects.set(path, { ...project, branches })
+              }
+              return Promise.resolve(null)
+            },
+            countLostCommits: (path, tip, deleted) => {
+              calls.countLostCommits.push(`${path} ${tip} ${deleted.join(',')}`)
+              return Promise.resolve(world.lost.has(tip) ? (world.lost.get(tip) ?? null) : 0)
             },
             countCommits: async (path, from, to) => {
               const key = countKey(path, from, to)

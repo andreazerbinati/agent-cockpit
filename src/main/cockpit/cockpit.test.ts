@@ -2286,3 +2286,92 @@ describe('branches kept as reference', () => {
     await expect(cockpit.stopKeeping('/dev/a', 'gone')).resolves.toBeUndefined()
   })
 })
+
+describe('deleting branches', () => {
+  const at = (branch: string) => ({ branch, tip: `sha-${branch}` })
+
+  async function started(...branches: Branch[]): Promise<{ h: Harness; cockpit: Cockpit; names: () => string[] }> {
+    const { h, cockpit } = build()
+    h.world.paths = ['/dev/a']
+    h.world.projects.set('/dev/a', makeProject('/dev/a', { branches }))
+    await cockpit.start()
+    return { h, cockpit, names: () => cockpit.getSnapshot().projects[0]!.branches.map((b) => b.name) }
+  }
+
+  it('deletes the branches in their order and resolves when the snapshot is without them', async () => {
+    const { h, cockpit, names } = await started(makeBranch('a'), makeBranch('b'), makeBranch('c'))
+    expect(await cockpit.deleteBranches('/dev/a', [at('c'), at('a')])).toEqual([
+      { ...at('c'), refusal: null },
+      { ...at('a'), refusal: null }
+    ])
+    expect(h.calls.deleteBranch).toEqual(['/dev/a c sha-c', '/dev/a a sha-a'])
+    expect(names()).toEqual(['b'])
+  })
+
+  it('goes on after a refusal of git, and gives its reason', async () => {
+    const { h, cockpit, names } = await started(makeBranch('a'), makeBranch('b'))
+    h.world.refusals.set('a', "cannot delete branch 'a' used by worktree at '/dev/wt'")
+    const deletions = await cockpit.deleteBranches('/dev/a', [at('a'), at('b')])
+    expect(deletions.map((d) => d.refusal)).toEqual(["cannot delete branch 'a' used by worktree at '/dev/wt'", null])
+    expect(names()).toEqual(['a'])
+  })
+
+  it('never asks git to delete a long-lived branch, also one that became so after the last read', async () => {
+    const { h, cockpit, names } = await started(makeBranch('main', { isLongLived: true }), makeBranch('trunk'))
+    h.world.projects.set(
+      '/dev/a',
+      makeProject('/dev/a', {
+        branches: [makeBranch('main', { isLongLived: true }), makeBranch('trunk', { isLongLived: true })]
+      })
+    )
+    const deletions = await cockpit.deleteBranches('/dev/a', [at('main'), at('trunk')])
+    expect(deletions.map((d) => d.refusal)).toEqual([
+      'long-lived branches are never deleted',
+      'long-lived branches are never deleted'
+    ])
+    expect(h.calls.deleteBranch).toEqual([])
+    expect(names()).toEqual(['main', 'trunk'])
+  })
+
+  it('refuses a branch that is not in the project, and one git throws for', async () => {
+    const { h, cockpit } = await started(makeBranch('a'))
+    h.deps.git!.deleteBranch = () => Promise.reject(new Error('boom'))
+    const deletions = await cockpit.deleteBranches('/dev/a', [at('gone'), at('a')])
+    expect(deletions.map((d) => d.refusal)).toEqual(['the branch is not in this project', 'boom'])
+  })
+
+  it('counts the lost commits as if all the branches were deleted, and none for merged work', async () => {
+    const { h, cockpit } = await started(
+      makeBranch('a', { unmerged: true }),
+      makeBranch('b', { unmerged: true }),
+      makeBranch('squashed', { unmerged: false, localOnlyCommits: 4 })
+    )
+    h.world.lost.set('sha-a', 2).set('sha-b', null).set('sha-squashed', 4)
+    expect(await cockpit.countLostCommits('/dev/a', [at('a'), at('b'), at('squashed')])).toEqual([
+      { branch: 'a', commits: 2 },
+      { branch: 'b', commits: null },
+      { branch: 'squashed', commits: 0 }
+    ])
+    expect(h.calls.countLostCommits).toEqual(['/dev/a sha-a a,b,squashed', '/dev/a sha-b a,b,squashed'])
+  })
+
+  it('does not count for a branch that is gone or on another commit', async () => {
+    const { h, cockpit } = await started(makeBranch('a', { unmerged: true }))
+    expect(await cockpit.countLostCommits('/dev/a', [{ branch: 'a', tip: 'other' }, at('gone')])).toEqual([
+      { branch: 'a', commits: null },
+      { branch: 'gone', commits: null }
+    ])
+    expect(h.calls.countLostCommits).toEqual([])
+  })
+
+  it('rejects for an unknown project and without git', async () => {
+    const { h, cockpit } = await started(makeBranch('a'))
+    await expect(cockpit.deleteBranches('/dev/gone', [at('a')])).rejects.toThrow(/Unknown project/)
+    await expect(cockpit.countLostCommits('/dev/gone', [at('a')])).rejects.toThrow(/Unknown project/)
+    expect(h.calls.deleteBranch).toEqual([])
+    await cockpit.stop()
+    const without = build({ git: false })
+    await without.cockpit.start()
+    await expect(without.cockpit.deleteBranches('/dev/a', [at('a')])).rejects.toThrow()
+  })
+})

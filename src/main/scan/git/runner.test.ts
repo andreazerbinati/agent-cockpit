@@ -46,6 +46,7 @@ describe('assertReadAllowed', () => {
     ['rev-list', '--count', `^${SHA}`, 'refs/heads/main'],
     ['rev-list', '--count', 'refs/heads/main', '--not', SHA],
     ['rev-list', '--count', 'refs/remotes/origin/main', '--not', SHA],
+    ['rev-list', '--count', SHA, '--not', '--exclude=refs/heads/a', '--exclude=refs/heads/b/c', '--all'],
     // merge-base
     ['merge-base', '--is-ancestor', SHA, SHA2],
     ['merge-base', '--is-ancestor', 'abcd', 'HEAD'],
@@ -109,6 +110,11 @@ describe('assertReadAllowed', () => {
     // --output
     ['log', '--output=/tmp/out'],
     ['rev-list', '--output', '/tmp/out', 'HEAD'],
+    // --exclude
+    ['rev-list', '--count', SHA, '--not', '--exclude=refs/heads/*', '--all'],
+    ['rev-list', '--count', SHA, '--not', '--exclude=a', '--all'],
+    ['rev-list', '--count', SHA, '--not', '--exclude=', '--all'],
+    ['log', '--exclude=refs/heads/a', 'HEAD'],
     ['for-each-ref', '--output=x', 'refs/heads'],
     // log
     ['log', '-p', '--ext-diff'],
@@ -276,7 +282,7 @@ describe('createGit', () => {
     expect(failed.code).not.toBe(0)
   })
 
-  it('puts the hardening options before the subcommand of a read and of a fetch', async () => {
+  it('puts the hardening options before the subcommand of a read, of a fetch and of a deletion', async () => {
     const script = join(dir, 'args-git')
     const out = join(dir, 'args.txt')
     writeFileSync(script, `#!/bin/sh\nprintf '%s\\n' "$@" > '${out}'\n`)
@@ -289,6 +295,9 @@ describe('createGit', () => {
 
     await git.fetchPrune(dir)
     expect(readFileSync(out, 'utf8').trimEnd().split('\n')).toEqual([...expectedHead, ...FETCH_PRUNE_ARGS])
+
+    await git.deleteBranch(dir, 'feat/a')
+    expect(readFileSync(out, 'utf8').trimEnd().split('\n')).toEqual([...expectedHead, 'branch', '-D', '--', 'feat/a'])
     expect(HARDENING_OPTIONS).toContain('core.fsmonitor=false')
     expect(HARDENING_OPTIONS).toContain('core.hooksPath=/dev/null')
   })

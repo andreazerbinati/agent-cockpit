@@ -24,6 +24,8 @@ const api: CockpitApi = {
   keepAsReference: (projectId, branch, tip, note) =>
     ipcRenderer.invoke(CHANNELS.keepAsReference, projectId, branch, tip, note),
   stopKeeping: (projectId, branch) => ipcRenderer.invoke(CHANNELS.stopKeeping, projectId, branch),
+  countLostCommits: (projectId, branches) => ipcRenderer.invoke(CHANNELS.countLostCommits, projectId, branches),
+  deleteBranches: (projectId, branches) => ipcRenderer.invoke(CHANNELS.deleteBranches, projectId, branches),
   getSettings: () => ipcRenderer.invoke(CHANNELS.getSettings),
   addScanFolders: () => ipcRenderer.invoke(CHANNELS.addScanFolders),
   removeScanFolder: (path) => ipcRenderer.invoke(CHANNELS.removeScanFolder, path),

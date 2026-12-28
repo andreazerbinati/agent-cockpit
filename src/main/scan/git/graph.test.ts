@@ -86,7 +86,8 @@ describe('readProjectGraph', () => {
         calls.push([...args])
         return real.read(repo, args, options)
       },
-      fetchPrune: (repo) => real.fetchPrune(repo)
+      fetchPrune: (repo) => real.fetchPrune(repo),
+      deleteBranch: (repo, name) => real.deleteBranch(repo, name)
     }
     facts = await readProjectFacts(git, fixture.project, null, 1)
   })

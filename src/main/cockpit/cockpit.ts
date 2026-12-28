@@ -16,6 +16,7 @@ import type {
   SessionsRead,
   Snapshot
 } from '@shared/model'
+import { canDelete, type BranchAtTip, type BranchDeletion, type LostCommits } from '@shared/deletion'
 import { forgeOf } from '@shared/forge'
 import { canKeepAsReference, MAX_REFERENCE_NOTE, type ReferenceMarks } from '@shared/references'
 import { DEFAULT_AUTO_FETCH_MINUTES, DEFAULT_SCAN_DEPTH, type AutoFetchMinutes, type BranchRules } from '@shared/settings'
@@ -67,10 +68,17 @@ export interface GitReaders {
     longLived: Pick<BranchRules, 'longLivedNames' | 'longLivedPrefixes'>
   ): Promise<ProjectFacts>
   readGraph(project: ClassifiedProject, now: Millis, withKept: boolean): Promise<ProjectGraph>
-  /** The only writing call: `git fetch --prune`. Called by the network refresh and nowhere else. */
+  /** `git fetch --prune`. Called by the network refresh and nowhere else. With `deleteBranch`, the only writing call. */
   fetchPrune(projectPath: string): Promise<{ code: number; stderr: string }>
+  /**
+   * Deletes a local branch that is on `tip`, merged or not. Null when it was deleted, otherwise why it
+   * was not. Called by `deleteBranches` and nowhere else.
+   */
+  deleteBranch(projectPath: string, branch: string, tip: string): Promise<string | null>
   /** Commits reachable from `to` and not from `from`; null when git fails, e.g. `from` is not in the repository. Never throws. */
   countCommits(projectPath: string, from: string, to: string): Promise<number | null>
+  /** Commits reachable from `tip` that no ref would reach any more without the branches of `deleted`; null when git fails. */
+  countLostCommits(projectPath: string, tip: string, deleted: readonly string[]): Promise<number | null>
 }
 
 /** What the service needs from glab. Absent when there is no glab binary. */
@@ -162,6 +170,10 @@ export interface Cockpit {
   keepAsReference(projectId: string, branch: string, tip: string, note: string): Promise<void>
   /** As `CockpitApi.stopKeeping`; rejects for an unknown project. */
   stopKeeping(projectId: string, branch: string): Promise<void>
+  /** As `CockpitApi.countLostCommits`; rejects for an unknown project. */
+  countLostCommits(projectId: string, branches: readonly BranchAtTip[]): Promise<LostCommits[]>
+  /** As `CockpitApi.deleteBranches`; rejects for an unknown project, before anything is deleted. */
+  deleteBranches(projectId: string, branches: readonly BranchAtTip[]): Promise<BranchDeletion[]>
   onWindowFocus(): void
 }
 
@@ -837,6 +849,57 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   }
 
   // ---------------------------------------------------------------------------
+  // Deleting branches
+  // ---------------------------------------------------------------------------
+
+  function requireGit(projectId: string): GitReaders {
+    requireProject(projectId)
+    if (git === null) throw new Error('git was not found')
+    return git
+  }
+
+  function findBranch(projectId: string, name: string): ClassifiedProject['branches'][number] | undefined {
+    return entries.get(projectId)?.data.branches.find((candidate) => candidate.name === name)
+  }
+
+  async function countLostCommits(projectId: string, branches: readonly BranchAtTip[]): Promise<LostCommits[]> {
+    const reader = requireGit(projectId)
+    const names = branches.map(({ branch }) => branch)
+    return mapLimit(branches, LOCAL_CONCURRENCY, async ({ branch, tip }): Promise<LostCommits> => {
+      const found = findBranch(projectId, branch)
+      if (found === undefined || found.sha !== tip) return { branch, commits: null }
+      // After a squash merge the commits exist nowhere else, but their work is in the target branch.
+      if (!found.unmerged) return { branch, commits: 0 }
+      return { branch, commits: await reader.countLostCommits(projectId, tip, names).catch(() => null) }
+    })
+  }
+
+  /** Why the branch was not deleted, or null. That it is still on `tip` is checked by git, just before. */
+  async function deleteOne(reader: GitReaders, projectId: string, { branch, tip }: BranchAtTip): Promise<string | null> {
+    const found = findBranch(projectId, branch)
+    if (found === undefined) return 'the branch is not in this project'
+    if (!canDelete(found)) return 'long-lived branches are never deleted'
+    try {
+      return await reader.deleteBranch(projectId, branch, tip)
+    } catch (error) {
+      return shortMessage(error)
+    }
+  }
+
+  async function deleteBranches(projectId: string, branches: readonly BranchAtTip[]): Promise<BranchDeletion[]> {
+    const reader = requireGit(projectId)
+    // The long-lived names may have changed since the project was read.
+    await readAfterChange(projectId)
+    const deletions: BranchDeletion[] = []
+    // One by one: two deletions at once would compete for the lock of the packed refs.
+    for (const target of branches) {
+      deletions.push({ ...target, refusal: await deleteOne(reader, projectId, target) })
+    }
+    await readAfterChange(projectId)
+    return deletions
+  }
+
+  // ---------------------------------------------------------------------------
   // Sessions
   // ---------------------------------------------------------------------------
 
@@ -1053,6 +1116,8 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     getGraph,
     keepAsReference,
     stopKeeping,
+    countLostCommits,
+    deleteBranches,
     onWindowFocus
   }
 }

@@ -1,5 +1,13 @@
 import { classifyProject } from '../scan/classify'
-import { countCommitsBetween, createGit, discoverPerimeter, readProjectFacts, readProjectGraph } from '../scan/git'
+import {
+  countCommitsBetween,
+  countLostCommits,
+  createGit,
+  deleteBranchAt,
+  discoverPerimeter,
+  readProjectFacts,
+  readProjectGraph
+} from '../scan/git'
 import {
   createGh,
   createGlab,
@@ -49,7 +57,9 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
       readFacts: (path, mergeRequests, now, longLived) => readProjectFacts(runner, path, mergeRequests, now, longLived),
       readGraph: (project, now, withKept) => readProjectGraph(runner, project, now, { withKept }),
       fetchPrune: (path) => runner.fetchPrune(path),
-      countCommits: (path, from, to) => countCommitsBetween(runner, path, from, to)
+      deleteBranch: (path, branch, tip) => deleteBranchAt(runner, path, branch, tip),
+      countCommits: (path, from, to) => countCommitsBetween(runner, path, from, to),
+      countLostCommits: (path, tip, deleted) => countLostCommits(runner, path, tip, deleted)
     }
   }
 

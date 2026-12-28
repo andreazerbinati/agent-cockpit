@@ -1,5 +1,6 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { CHANNELS, type DigestTarget, type OpenTarget } from '@shared/ipc'
+import { MAX_DELETIONS, type BranchAtTip } from '@shared/deletion'
 import type { DiscussAction } from '@shared/discussion'
 import {
   AUTO_FETCH_MINUTES,
@@ -86,6 +87,17 @@ function parseList(value: unknown, name: string, max: number, entries: string): 
       throw new TypeError(`${name} must hold strings of at most ${MAX_LIST_ENTRY_LENGTH} characters`)
     }
     return entry
+  })
+}
+
+/** The shape only: whether each branch can be deleted is checked by the cockpit. */
+export function parseBranchesAtTip(value: unknown): BranchAtTip[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_DELETIONS) {
+    throw new TypeError(`branches must be a list of 1 to ${MAX_DELETIONS} branches`)
+  }
+  return Array.from(value, (entry: unknown) => {
+    const { branch, tip } = parseObject(entry, 'branches')
+    return { branch: parseText(branch, 'branch'), tip: parseText(tip, 'tip') }
   })
 }
 
@@ -181,6 +193,12 @@ export function registerIpc({ ipcMain, cockpit, opener, settings, readSkills, is
   )
   handle(CHANNELS.stopKeeping, (projectId, branch) =>
     cockpit.stopKeeping(parseText(projectId, 'projectId'), parseText(branch, 'branch'))
+  )
+  handle(CHANNELS.countLostCommits, (projectId, branches) =>
+    cockpit.countLostCommits(parseText(projectId, 'projectId'), parseBranchesAtTip(branches))
+  )
+  handle(CHANNELS.deleteBranches, (projectId, branches) =>
+    cockpit.deleteBranches(parseText(projectId, 'projectId'), parseBranchesAtTip(branches))
   )
   handle(CHANNELS.getSkills, () => readSkills())
   handle(CHANNELS.openSession, (sessionId) => opener.openSession(parseText(sessionId, 'sessionId')))

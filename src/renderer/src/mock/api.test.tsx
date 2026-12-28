@@ -225,6 +225,33 @@ describe('mock references', () => {
   })
 })
 
+describe('mock deletions', () => {
+  it('deletes the branches that are not checked out and refuses the others', async () => {
+    const api = createMockApi({ initialReadMs: null, stepMs: 1 })
+    let latest = await api.getSnapshot()
+    api.onSnapshot((s) => (latest = s))
+    const harbor = () => latest.projects.find((p) => p.name === 'harbor-api')!
+    const targets = ['spike/grpc-gateway', 'fix/retry-backoff', 'main'].map((name) => ({
+      branch: name,
+      tip: harbor().branches.find((b) => b.name === name)!.sha
+    }))
+    expect(await api.countLostCommits(harbor().id, targets)).toEqual([
+      { branch: 'spike/grpc-gateway', commits: 4 },
+      { branch: 'fix/retry-backoff', commits: 0 },
+      { branch: 'main', commits: 0 }
+    ])
+    const deletions = await api.deleteBranches(harbor().id, targets)
+    expect(deletions.map((d) => d.refusal)).toEqual([
+      null,
+      expect.stringMatching(/used by worktree/),
+      expect.stringMatching(/long-lived/)
+    ])
+    const names = harbor().branches.map((b) => b.name)
+    expect(names).not.toContain('spike/grpc-gateway')
+    expect(names).toEqual(expect.arrayContaining(['fix/retry-backoff', 'main']))
+  })
+})
+
 describe('mock settings', () => {
   const DEV = '/Users/alex/dev'
 
