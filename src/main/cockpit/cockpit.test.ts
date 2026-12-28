@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Branch, Project } from '@shared/model'
 import { MAX_REFERENCE_NOTE } from '@shared/references'
+import type { AutoFetchMinutes } from '@shared/settings'
 import { classifyProject } from '../scan/classify'
-import { DIGEST_INTERVAL_MS, createCockpit, systemTimers, type Cockpit } from './cockpit'
+import { AUTO_FETCH_CHECK_MS, DIGEST_INTERVAL_MS, createCockpit, systemTimers, type Cockpit } from './cockpit'
 import {
   countKey,
   createHarness,
@@ -1054,6 +1055,151 @@ describe('network refresh', () => {
     expect(h.calls.readPullRequests).toEqual([])
     expect(h.calls.readIssues).toEqual([])
     expect(h.calls.mergeRequestSaves).toEqual([])
+  })
+})
+
+describe('automatic fetch', () => {
+  const MINUTE = 60_000
+  const HOUR = 60 * MINUTE
+
+  /** Two projects with a remote, last fetched just now, and one without. */
+  function world(minutes: AutoFetchMinutes, fetchedAt: number | null = Date.now()): { h: Harness; cockpit: Cockpit } {
+    const built = build()
+    const { h } = built
+    h.world.settings.autoFetchMinutes = minutes
+    h.world.paths = ['/dev/a', '/dev/b', '/dev/local']
+    for (const path of ['/dev/a', '/dev/b']) h.world.projects.set(path, makeProject(path, { origin: 'git@x:a/b.git' }))
+    h.world.savedProjects = h.world.paths.map((path) => {
+      const saved = savedProject(path)
+      return { ...saved, network: { ...saved.network, fetchedAt } }
+    })
+    return built
+  }
+
+  it('is off by default: nothing is fetched and no time is shown', async () => {
+    const { h, cockpit } = world(0, 5)
+    await cockpit.start()
+    await vi.advanceTimersByTimeAsync(24 * HOUR)
+    expect(h.calls.fetchPrune).toEqual([])
+    expect(cockpit.getSnapshot().autoFetch).toEqual({ minutes: 0, nextAt: null })
+  })
+
+  it('fetches every project with a remote each time the interval has passed', async () => {
+    const { h, cockpit } = world(15)
+    const startedAt = Date.now()
+    await cockpit.start()
+    expect(cockpit.getSnapshot().autoFetch).toEqual({ minutes: 15, nextAt: startedAt + 15 * MINUTE })
+    await vi.advanceTimersByTimeAsync(15 * MINUTE - 1)
+    expect(h.calls.fetchPrune).toEqual([])
+    await vi.advanceTimersByTimeAsync(AUTO_FETCH_CHECK_MS)
+    expect(h.calls.fetchPrune).toEqual(['/dev/a', '/dev/b'])
+    await vi.advanceTimersByTimeAsync(15 * MINUTE + AUTO_FETCH_CHECK_MS)
+    expect(h.calls.fetchPrune).toHaveLength(4)
+  })
+
+  it.each([
+    ['older than the interval', 5],
+    ['unknown', null]
+  ])('fetches after the first read when the last fetch is %s', async (_title, fetchedAt) => {
+    vi.setSystemTime(10 * HOUR)
+    const { h, cockpit } = world(60, fetchedAt)
+    const gate = deferred()
+    h.world.gates.set('/dev/a', gate)
+    const started = cockpit.start()
+    await vi.advanceTimersByTimeAsync(2 * AUTO_FETCH_CHECK_MS)
+    expect(h.calls.fetchPrune).toEqual([])
+    gate.release()
+    await started
+    await settle()
+    expect(h.calls.fetchPrune).toEqual(['/dev/a', '/dev/b'])
+  })
+
+  it('counts the interval again from a fetch of every project, not from that of one', async () => {
+    const { h, cockpit } = world(15)
+    await cockpit.start()
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    await cockpit.refreshNetwork('/dev/a')
+    expect(cockpit.getSnapshot().autoFetch.nextAt).toBe(Date.now() + 5 * MINUTE)
+    await cockpit.refreshNetwork()
+    expect(cockpit.getSnapshot().autoFetch.nextAt).toBe(Date.now() + 15 * MINUTE)
+    h.calls.fetchPrune.length = 0
+    await vi.advanceTimersByTimeAsync(14 * MINUTE)
+    expect(h.calls.fetchPrune).toEqual([])
+  })
+
+  it('does not start while a fetch of every project is running', async () => {
+    const { h, cockpit } = world(15)
+    const gate = deferred()
+    const fetchPrune = h.deps.git!.fetchPrune
+    h.deps.git!.fetchPrune = async (path) => {
+      const result = await fetchPrune(path)
+      await gate.promise
+      return result
+    }
+    await cockpit.start()
+    const running = cockpit.refreshNetwork()
+    await vi.advanceTimersByTimeAsync(HOUR)
+    expect(h.calls.fetchPrune).toEqual(['/dev/a', '/dev/b'])
+    gate.release()
+    await running
+    await vi.advanceTimersByTimeAsync(14 * MINUTE)
+    expect(h.calls.fetchPrune).toHaveLength(2)
+  })
+
+  it('waits while the computer has no connection, then fetches once', async () => {
+    const { h, cockpit } = world(15)
+    h.world.online = false
+    await cockpit.start()
+    await vi.advanceTimersByTimeAsync(HOUR)
+    expect(h.calls.fetchPrune).toEqual([])
+    h.world.online = true
+    await vi.advanceTimersByTimeAsync(2 * AUTO_FETCH_CHECK_MS)
+    expect(h.calls.fetchPrune).toEqual(['/dev/a', '/dev/b'])
+  })
+
+  it('fetches once after a sleep longer than several intervals', async () => {
+    const { h, cockpit } = world(15)
+    await cockpit.start()
+    vi.setSystemTime(Date.now() + 8 * HOUR)
+    await vi.advanceTimersByTimeAsync(5 * MINUTE)
+    expect(h.calls.fetchPrune).toEqual(['/dev/a', '/dev/b'])
+  })
+
+  it('waits a whole interval after a fetch that failed', async () => {
+    const { h, cockpit } = world(15)
+    for (const path of ['/dev/a', '/dev/b']) h.world.fetchResults.set(path, { code: 128, stderr: 'no route' })
+    await cockpit.start()
+    await vi.advanceTimersByTimeAsync(29 * MINUTE)
+    expect(h.calls.fetchPrune).toEqual(['/dev/a', '/dev/b'])
+  })
+
+  it('follows a change of the settings without a restart', async () => {
+    const { h, cockpit } = world(0)
+    await cockpit.start()
+    await vi.advanceTimersByTimeAsync(20 * MINUTE)
+    h.world.settings.autoFetchMinutes = 15
+    await cockpit.applySettings()
+    await settle()
+    expect(h.calls.fetchPrune).toEqual(['/dev/a', '/dev/b'])
+    h.world.settings.autoFetchMinutes = 0
+    await cockpit.applySettings()
+    await vi.advanceTimersByTimeAsync(HOUR)
+    expect(h.calls.fetchPrune).toHaveLength(2)
+  })
+
+  it('starts nothing after the stop', async () => {
+    const { h, cockpit } = world(15)
+    await cockpit.start()
+    await cockpit.stop()
+    await vi.advanceTimersByTimeAsync(HOUR)
+    expect(h.calls.fetchPrune).toEqual([])
+  })
+
+  it('shows no time when no project has a remote', async () => {
+    const { h, cockpit } = world(15)
+    h.world.projects.clear()
+    await cockpit.start()
+    expect(cockpit.getSnapshot().autoFetch).toEqual({ minutes: 15, nextAt: null })
   })
 })
 

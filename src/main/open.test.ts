@@ -83,6 +83,7 @@ function snapshot(): Snapshot {
     reading: false,
     fromDisk: false,
     perimeter: { folders: [{ path: '/dev', found: true, projectCount: 1 }], maxDepth: 5, fromSettings: true },
+    autoFetch: { minutes: 0, nextAt: null },
     tools: { git: '/usr/bin/git', glab: null, gh: null },
     sessionsRead: { readAt: 0, storeFound: true, warnings: [] },
     digests: [

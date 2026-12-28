@@ -138,7 +138,7 @@ function Header({ project, onBack }: { project: Project; onBack: () => void }) {
             title={
               project.origin === null
                 ? 'This project has no remote to fetch from'
-                : 'Runs git fetch --prune and reads the merge requests and the open issues of this project. This is the only action that uses the network.'
+                : 'Runs git fetch --prune and reads the merge requests and the open issues of this project. Nothing else uses the network, except the automatic fetch when the settings turn it on.'
             }
             onClick={() => fireAndForget(api.refreshNetwork(project.id))}
           >

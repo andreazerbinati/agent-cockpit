@@ -33,6 +33,8 @@ export interface DefaultCockpitOptions {
   settings: { load(): Promise<PerimeterSettings> }
   /** Where `merge-requests/`, `references.json` and `snapshot.json` live. */
   storeDirectory: string
+  /** False only when the computer has no connection. */
+  isOnline(): boolean
   emit(snapshot: Snapshot): void
 }
 
@@ -83,6 +85,7 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
     snapshotStore: createSnapshotStore(join(options.storeDirectory, 'snapshot.json')),
     now: () => Date.now(),
     timers: systemTimers,
+    isOnline: options.isOnline,
     emit: options.emit
   })
 }

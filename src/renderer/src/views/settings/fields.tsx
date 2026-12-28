@@ -134,6 +134,59 @@ export function DraftField<T extends string | number>({
   )
 }
 
+/** A labelled choice between a few numbers, saved as soon as one is chosen. */
+export function SelectField<T extends number>({
+  id,
+  label,
+  hint,
+  saved,
+  options,
+  disabled,
+  failure,
+  onSave
+}: {
+  id: string
+  label: string
+  hint: string
+  saved: T
+  options: readonly { value: T; label: string }[]
+  disabled: boolean
+  failure: ReactNode
+  /** `focus`: see `change` in `SettingsView`. */
+  onSave: (value: T, focus: Element[]) => void
+}) {
+  return (
+    <div>
+      <div className="flex items-center gap-2">
+        <label htmlFor={id} className="shrink-0 text-sm font-medium text-fg">
+          {label}
+        </label>
+        <select
+          id={id}
+          value={saved}
+          disabled={disabled}
+          aria-describedby={`${id}-hint`}
+          onChange={(e) => {
+            const chosen = options.find((option) => String(option.value) === e.target.value)
+            if (chosen) onSave(chosen.value, [e.currentTarget])
+          }}
+          className={FIELD}
+        >
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        {failure}
+      </div>
+      <p id={`${id}-hint`} className="m-0 mt-1 text-sm text-muted">
+        {hint}
+      </p>
+    </div>
+  )
+}
+
 /** A list of short values, each removable, with a field to add one. */
 export function ListField({
   title,

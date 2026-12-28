@@ -157,6 +157,8 @@ export function deferred(): Deferred {
 export interface World {
   /** What the settings load gives; a test changes it as an edit of the settings file would. */
   settings: PerimeterSettings
+  /** Whether the computer has a connection. */
+  online: boolean
   /** Scanned folders that do not exist; every other one is found. */
   missingFolders: Set<string>
   /** The repositories on the disk: `discover` returns those inside the found folders it was asked for. */
@@ -243,8 +245,10 @@ export function createHarness(options: HarnessOptions = {}): Harness {
       maxDepth: 5,
       exclude: ['archive', 'node_modules'],
       knowledgeFolder: '/dev/knowledge',
-      branches: { longLivedNames: ['main'], longLivedPrefixes: ['release/'], staleDays: 60, recentDays: 3 }
+      branches: { longLivedNames: ['main'], longLivedPrefixes: ['release/'], staleDays: 60, recentDays: 3 },
+      autoFetchMinutes: 0
     },
+    online: true,
     missingFolders: new Set(),
     paths: [],
     projects: new Map(),
@@ -423,6 +427,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     snapshotStore: store,
     now: () => Date.now(),
     timers: systemTimers,
+    isOnline: () => world.online,
     emit: (snapshot) => {
       emitted.push(snapshot)
     }

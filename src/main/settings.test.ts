@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  AUTO_FETCH_MINUTES,
   DEFAULT_LONG_LIVED_NAMES,
   DEFAULT_SCAN_DEPTH,
   DEFAULT_SCAN_EXCLUDE,
@@ -25,6 +26,7 @@ import {
   MAX_SCAN_DEPTH,
   MAX_SCAN_EXCLUDE,
   MAX_SCAN_FOLDERS,
+  type AutoFetchMinutes,
   type BranchRules,
   type OpenApplications,
   type ScanOptions
@@ -77,6 +79,7 @@ const DEFAULTS: ParsedSettings = {
   exclude: [...DEFAULT_SCAN_EXCLUDE],
   knowledgeFolder: '/Users/alex/dev/knowledge',
   branches: RULES,
+  autoFetchMinutes: 0,
   applications: APPLICATIONS,
   warnings: []
 }
@@ -106,6 +109,7 @@ describe('parseSettings', () => {
         scan: { folders: ['~/dev', '/Volumes/work/repos'], maxDepth: 3, exclude: ['old'] },
         knowledgeFolder: '~/notes',
         branches: { longLivedNames: ['trunk'], longLivedPrefixes: ['rel-'], staleDays: 0, recentDays: 3650 },
+        autoFetchMinutes: 60,
         editorApp: 'Zed',
         terminalApp: 'Ghostty'
       })
@@ -115,6 +119,7 @@ describe('parseSettings', () => {
       exclude: ['old'],
       knowledgeFolder: '/Users/alex/notes',
       branches: { longLivedNames: ['trunk'], longLivedPrefixes: ['rel-'], staleDays: 0, recentDays: 3650 },
+      autoFetchMinutes: 60,
       applications: { editorApp: 'Zed', terminalApp: 'Ghostty' },
       warnings: []
     })
@@ -259,6 +264,7 @@ describe('parseSettings', () => {
   it('lists one warning per kind, in the order of the union', () => {
     expect(
       parse({
+        autoFetchMinutes: 7,
         editorApp: '/x',
         terminalApp: '/y',
         branches: { staleDays: -1, longLivedNames: ['a b'] },
@@ -272,8 +278,18 @@ describe('parseSettings', () => {
       'invalid-knowledge-folder',
       'invalid-long-lived',
       'invalid-days',
+      'invalid-auto-fetch',
       'invalid-application'
     ])
+  })
+
+  it('reads each interval of the automatic fetch, and ignores any other value', () => {
+    for (const minutes of AUTO_FETCH_MINUTES) {
+      expect(parse({ autoFetchMinutes: minutes })).toEqual({ ...DEFAULTS, autoFetchMinutes: minutes })
+    }
+    for (const minutes of [1, -15, 15.5, '30', null, true, [30]]) {
+      expect(parse({ autoFetchMinutes: minutes })).toEqual({ ...DEFAULTS, warnings: ['invalid-auto-fetch'] })
+    }
   })
 })
 
@@ -303,6 +319,7 @@ describe('settings store', () => {
         exclude: [...DEFAULT_SCAN_EXCLUDE],
         knowledgeFolder: join(home, 'dev', 'knowledge'),
         branches: RULES,
+        autoFetchMinutes: 0,
         applications: APPLICATIONS,
         warnings: []
       })
@@ -408,6 +425,14 @@ describe('settings store', () => {
       expect(await readJson()).toEqual({ branches })
       expect(result.branches).toEqual(branches)
       expect(result).toEqual(await store().load())
+    })
+
+    it('writes the interval of the automatic fetch and keeps every other key', async () => {
+      await writeJson({ other: 1, editorApp: 'Zed' })
+      expect((await store().setAutoFetchMinutes(30)).autoFetchMinutes).toBe(30)
+      expect(await readJson()).toEqual({ other: 1, editorApp: 'Zed', autoFetchMinutes: 30 })
+      await expect(store().setAutoFetchMinutes(1 as AutoFetchMinutes)).rejects.toThrow(SettingsRejectedError)
+      expect(await readJson()).toEqual({ other: 1, editorApp: 'Zed', autoFetchMinutes: 30 })
     })
 
     it('writes the applications', async () => {

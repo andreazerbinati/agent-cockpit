@@ -31,6 +31,7 @@ const api: CockpitApi = {
   chooseKnowledgeFolder: () => ipcRenderer.invoke(CHANNELS.chooseKnowledgeFolder),
   showSettingsFile: () => ipcRenderer.invoke(CHANNELS.showSettingsFile),
   setBranchRules: (rules) => ipcRenderer.invoke(CHANNELS.setBranchRules, rules),
+  setAutoFetchMinutes: (minutes) => ipcRenderer.invoke(CHANNELS.setAutoFetchMinutes, minutes),
   setApplications: (applications) => ipcRenderer.invoke(CHANNELS.setApplications, applications)
 }
 

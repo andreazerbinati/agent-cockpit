@@ -30,6 +30,11 @@ export const DEFAULT_STALE_DAYS = 60
 export const DEFAULT_RECENT_DAYS = 3
 export const MIN_DAYS = 0
 export const MAX_DAYS = 3650
+/** The minutes between two automatic fetches that can be chosen; 0 turns them off. */
+export const AUTO_FETCH_MINUTES = [0, 15, 30, 60, 240] as const
+export type AutoFetchMinutes = (typeof AUTO_FETCH_MINUTES)[number]
+/** Off: the app does not use the network by itself until the developer asks for it. */
+export const DEFAULT_AUTO_FETCH_MINUTES: AutoFetchMinutes = 0
 export const DEFAULT_EDITOR_APP = 'Visual Studio Code'
 export const DEFAULT_TERMINAL_APP = 'iTerm'
 const APP_NAME = /^\w(?:[\w .-]*[\w.-])?$/
@@ -48,6 +53,7 @@ const NOT_IN_A_BRANCH_NAME = /[\s\p{Cc}~^:?*[\\]/u
  *   not a branch name or a prefix (or one of the two, or `branches`, is of another kind).
  * - `invalid-days`: `branches.staleDays` or `branches.recentDays` is not a whole number of days
  *   between the two limits.
+ * - `invalid-auto-fetch`: `autoFetchMinutes` is not one of `AUTO_FETCH_MINUTES`.
  * - `invalid-application`: `editorApp` or `terminalApp` is not the name of an application.
  */
 export type SettingsWarning =
@@ -58,6 +64,7 @@ export type SettingsWarning =
   | 'invalid-knowledge-folder'
   | 'invalid-long-lived'
   | 'invalid-days'
+  | 'invalid-auto-fetch'
   | 'invalid-application'
 
 /** How deep repositories are looked for, and which folder names are skipped. */
@@ -97,6 +104,7 @@ export interface SettingsView {
   exclude: string[]
   knowledgeFolder: string
   branches: BranchRules
+  autoFetchMinutes: AutoFetchMinutes
   applications: OpenApplications
   /** One entry per kind of ignored value, in the order of `SettingsWarning`. */
   warnings: SettingsWarning[]
@@ -148,6 +156,11 @@ export function isValidBranchPrefix(value: unknown): value is string {
 /** True for a whole number of days between `MIN_DAYS` and `MAX_DAYS`. */
 export function isValidDays(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= MIN_DAYS && value <= MAX_DAYS
+}
+
+/** True for one of the intervals that can be chosen, 0 (off) included. */
+export function isValidAutoFetchMinutes(value: unknown): value is AutoFetchMinutes {
+  return (AUTO_FETCH_MINUTES as readonly unknown[]).includes(value)
 }
 
 /**

@@ -25,6 +25,7 @@ describe('createDefaultCockpit', () => {
       ghPath: null,
       settings: { load: () => Promise.reject(new Error('not called')) },
       storeDirectory: '/store',
+      isOnline: () => true,
       emit: () => undefined
     })
     const deps = vi.mocked(createCockpit).mock.calls[0]![0] as CockpitDeps

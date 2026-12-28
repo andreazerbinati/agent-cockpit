@@ -93,7 +93,10 @@ _Avoid_: ticket, task
 Reading the state of one project from its repository on disk, without the network.
 
 **Network refresh**:
-Fetching one project's remote and reading its merge requests and its issues, done only when the developer asks.
+Fetching one project's remote and reading its merge requests and its issues, done when the developer asks or by the automatic fetch.
+
+**Automatic fetch**:
+A network refresh of every project with a remote that the cockpit starts by itself, each time the interval chosen in the settings has passed. Off unless the developer turns it on.
 
 ### Classes
 

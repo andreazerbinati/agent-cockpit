@@ -248,7 +248,7 @@ describe('Overview', () => {
     expect(fake.api.refreshLocal).toHaveBeenCalledWith()
     fireEvent.click(screen.getByRole('button', { name: 'Fetch & merge requests' }))
     expect(fake.api.refreshNetwork).toHaveBeenCalledWith()
-    expect(screen.getByRole('button', { name: 'Fetch & merge requests' }).title).toMatch(/only action that uses the network/)
+    expect(screen.getByRole('button', { name: 'Fetch & merge requests' }).title).toMatch(/Nothing else uses the network, except the automatic fetch/)
   })
 
   it('disables Refresh while the snapshot is being read and says so', async () => {
@@ -299,6 +299,22 @@ describe('Overview', () => {
     expect(screen.getByText('Merge requests read 5 h ago')).toBeTruthy()
     expect(screen.getByText('Showing the copy saved at the last run')).toBeTruthy()
     expect(screen.getByText('Claude session store not found')).toBeTruthy()
+  })
+
+  it('says how often the projects are fetched by themselves, and when next', async () => {
+    const snapshot = testSnapshot()
+    const fake = await setup(snapshot)
+    expect(screen.queryByText(/^Automatic fetch/)).toBeNull()
+    const push = (minutes: 15 | 240, nextAt: number, projects = snapshot.projects): void => {
+      act(() => fake.push({ ...snapshot, projects, autoFetch: { minutes, nextAt } }))
+    }
+    push(240, Date.now() + 90 * 60_000 + 30_000)
+    expect(screen.getByText('Automatic fetch every 4 hours, next in 1 h 30 min')).toBeTruthy()
+    push(15, Date.now() - 60_000)
+    expect(screen.getByText('Automatic fetch every 15 minutes, due now')).toBeTruthy()
+    const fetching = snapshot.projects.map((p) => ({ ...p, network: { ...p.network, state: 'refreshing' as const } }))
+    push(15, Date.now() - 60_000, fetching)
+    expect(screen.getByText('Automatic fetch every 15 minutes')).toBeTruthy()
   })
 
   it('says what a missing session store leaves out', async () => {

@@ -5,6 +5,8 @@ import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promis
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
+  AUTO_FETCH_MINUTES,
+  DEFAULT_AUTO_FETCH_MINUTES,
   DEFAULT_LONG_LIVED_NAMES,
   DEFAULT_LONG_LIVED_PREFIXES,
   DEFAULT_RECENT_DAYS,
@@ -19,11 +21,13 @@ import {
   MIN_DAYS,
   MIN_SCAN_DEPTH,
   isValidAppName,
+  isValidAutoFetchMinutes,
   isValidBranchName,
   isValidBranchPrefix,
   isValidDays,
   isValidExcludeName,
   isValidScanDepth,
+  type AutoFetchMinutes,
   type BranchRules,
   type OpenApplications,
   type ScanOptions,
@@ -45,6 +49,7 @@ export interface LoadedSettings {
   /** Absolute path. */
   knowledgeFolder: string
   branches: BranchRules
+  autoFetchMinutes: AutoFetchMinutes
   applications: OpenApplications
   warnings: SettingsWarning[]
 }
@@ -80,6 +85,7 @@ export interface SettingsStore {
   setScanOptions(options: ScanOptions): Promise<LoadedSettings>
   setKnowledgeFolder(path: string): Promise<LoadedSettings>
   setBranchRules(rules: BranchRules): Promise<LoadedSettings>
+  setAutoFetchMinutes(minutes: AutoFetchMinutes): Promise<LoadedSettings>
   setApplications(applications: OpenApplications): Promise<LoadedSettings>
 }
 
@@ -174,6 +180,7 @@ export function parseSettings(content: JsonObject | null | undefined, home: stri
     exclude: [...DEFAULT_SCAN_EXCLUDE],
     knowledgeFolder: join(home, 'dev', 'knowledge'),
     branches: defaultBranchRules(),
+    autoFetchMinutes: DEFAULT_AUTO_FETCH_MINUTES,
     applications: { ...DEFAULT_OPEN_SETTINGS },
     warnings: []
   }
@@ -217,6 +224,10 @@ export function parseSettings(content: JsonObject | null | undefined, home: stri
   }
 
   result.branches = parseBranchRules(content['branches'], result.warnings)
+
+  const minutes = content['autoFetchMinutes']
+  if (isValidAutoFetchMinutes(minutes)) result.autoFetchMinutes = minutes
+  else if (minutes !== undefined) result.warnings.push('invalid-auto-fetch')
 
   result.applications = parseOpenSettings(content)
   if ([content['editorApp'], content['terminalApp']].some((app) => app !== undefined && !isValidAppName(app))) {
@@ -383,6 +394,13 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
     async setBranchRules(rules) {
       const checked = checkBranchRules(rules)
       return change((content) => withKeys(content, 'branches', checked))
+    },
+
+    async setAutoFetchMinutes(minutes) {
+      if (!isValidAutoFetchMinutes(minutes)) {
+        throw new SettingsRejectedError(`The minutes between automatic fetches must be one of ${AUTO_FETCH_MINUTES.join(', ')}`)
+      }
+      return change((content) => ({ ...content, autoFetchMinutes: minutes }))
     },
 
     async setApplications(applications) {

@@ -1,6 +1,6 @@
 import type { DiscussAction } from './discussion'
 import type { ProjectGraph, Snapshot } from './model'
-import type { BranchRules, OpenApplications, ScanOptions, SettingsView } from './settings'
+import type { AutoFetchMinutes, BranchRules, OpenApplications, ScanOptions, SettingsView } from './settings'
 import type { SkillsRead } from './skills'
 
 /** Where a path can be opened. */
@@ -81,6 +81,11 @@ export interface CockpitApi {
    * projects again; rejects values the rules of `shared/settings.ts` refuse.
    */
   setBranchRules(rules: BranchRules): Promise<SettingsView>
+  /**
+   * Chooses how often every project with a remote is fetched without being asked, as
+   * `refreshNetwork()` does; 0 turns it off. Rejects a value that is not one of `AUTO_FETCH_MINUTES`.
+   */
+  setAutoFetchMinutes(minutes: AutoFetchMinutes): Promise<SettingsView>
   /** Changes the names of the editor and terminal applications; rejects anything that is not a name, such as a path. */
   setApplications(applications: OpenApplications): Promise<SettingsView>
   /** Shows `settings.json` in the Finder, or its folder while the file does not exist. */
@@ -114,5 +119,6 @@ export const CHANNELS = {
   chooseKnowledgeFolder: 'cockpit:choose-knowledge-folder',
   showSettingsFile: 'cockpit:show-settings-file',
   setBranchRules: 'cockpit:set-branch-rules',
+  setAutoFetchMinutes: 'cockpit:set-auto-fetch-minutes',
   setApplications: 'cockpit:set-applications',
 } as const

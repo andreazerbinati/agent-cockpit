@@ -167,6 +167,14 @@ describe('setBranchRules', () => {
   })
 })
 
+describe('setAutoFetchMinutes', () => {
+  it('writes the interval and tells the cockpit', async () => {
+    expect((await actions.setAutoFetchMinutes(60)).autoFetchMinutes).toBe(60)
+    expect(await written()).toEqual({ autoFetchMinutes: 60 })
+    expect(onChanged).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('setApplications', () => {
   it('writes the applications without a new read', async () => {
     const applications = { editorApp: 'Zed', terminalApp: 'Ghostty' }

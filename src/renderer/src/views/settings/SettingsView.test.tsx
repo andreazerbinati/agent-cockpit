@@ -746,6 +746,39 @@ describe('SettingsView', () => {
     })
   })
 
+  describe('automatic fetch', () => {
+    const select = (): HTMLSelectElement => screen.getByRole('combobox', { name: 'Fetch' })
+
+    it('offers every interval and shows the saved one', async () => {
+      await setup({ autoFetchMinutes: 60 })
+      expect([...select().options].map((o) => o.text)).toEqual([
+        'Off',
+        'Every 15 minutes',
+        'Every 30 minutes',
+        'Every hour',
+        'Every 4 hours'
+      ])
+      expect(select().value).toBe('60')
+      expect(described(select())).toMatch(/only while the app is open/)
+    })
+
+    it('saves the chosen interval at once', async () => {
+      const { fake, settings } = await setup()
+      fake.api.setAutoFetchMinutes.mockResolvedValueOnce({ ...settings, autoFetchMinutes: 30 })
+      fireEvent.change(select(), { target: { value: '30' } })
+      await waitFor(() => expect(select().value).toBe('30'))
+      expect(fake.api.setAutoFetchMinutes).toHaveBeenCalledWith(30)
+    })
+
+    it('shows why a change was refused and keeps the saved interval', async () => {
+      const { fake } = await setup()
+      fake.api.setAutoFetchMinutes.mockRejectedValueOnce(new Error('SettingsRejectedError: Read-only disk'))
+      fireEvent.change(select(), { target: { value: '30' } })
+      expect((await screen.findByRole('alert')).textContent).toBe('Read-only disk')
+      expect(select().value).toBe('0')
+    })
+  })
+
   it('lists the ignored values of the file', async () => {
     await setup({
       warnings: [
@@ -756,6 +789,7 @@ describe('SettingsView', () => {
         'invalid-knowledge-folder',
         'invalid-long-lived',
         'invalid-days',
+        'invalid-auto-fetch',
         'invalid-application'
       ]
     })
@@ -768,6 +802,7 @@ describe('SettingsView', () => {
       'The knowledge folder in the file is not an absolute path; the default is used.',
       'Some long-lived branch names or prefixes in the file are not valid and are ignored.',
       'A number of days in the file is not a whole number from 0 to 3650; the default is used.',
+      'The minutes between automatic fetches in the file are not one of 0, 15, 30, 60, 240; the default is used.',
       'An application in the file is not a name the app can use; the default is used.'
     ])
   })

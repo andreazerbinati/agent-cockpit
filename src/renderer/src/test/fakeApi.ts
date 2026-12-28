@@ -54,6 +54,7 @@ export function createFakeApi(
     chooseKnowledgeFolder: vi.fn(() => Promise.resolve(settings)),
     showSettingsFile: vi.fn(() => Promise.resolve()),
     setBranchRules: vi.fn(() => Promise.resolve(settings)),
+    setAutoFetchMinutes: vi.fn(() => Promise.resolve(settings)),
     setApplications: vi.fn(() => Promise.resolve(settings))
   }
   return {

@@ -18,7 +18,7 @@ import type {
 } from '@shared/model'
 import { forgeOf } from '@shared/forge'
 import { canKeepAsReference, MAX_REFERENCE_NOTE, type ReferenceMarks } from '@shared/references'
-import { DEFAULT_SCAN_DEPTH, type BranchRules } from '@shared/settings'
+import { DEFAULT_AUTO_FETCH_MINUTES, DEFAULT_SCAN_DEPTH, type AutoFetchMinutes, type BranchRules } from '@shared/settings'
 import type { ReferenceStore } from '../references'
 import type { PerimeterDiscovery } from '../scan/git'
 import { mapLimit } from '../scan/git/concurrency'
@@ -33,6 +33,8 @@ export const NETWORK_CONCURRENCY = 4
 export const SESSION_INTERVAL_MS = 5_000
 export const DIGEST_INTERVAL_MS = 30_000
 export const LOCAL_INTERVAL_MS = 5 * 60_000
+/** How often the automatic fetch checks whether it is due. */
+export const AUTO_FETCH_CHECK_MS = 30_000
 export const FOCUS_STALE_MS = 60_000
 /** At most four snapshots per second. */
 export const EMIT_MIN_INTERVAL_MS = 250
@@ -106,6 +108,8 @@ export interface PerimeterSettings {
   exclude: string[]
   knowledgeFolder: string
   branches: BranchRules
+  /** Minutes between two automatic fetches; 0 when they are off. */
+  autoFetchMinutes: AutoFetchMinutes
 }
 
 export interface CockpitDeps {
@@ -128,6 +132,8 @@ export interface CockpitDeps {
   snapshotStore: SnapshotStore
   now(): Millis
   timers: Timers
+  /** False only when the computer has no connection: the automatic fetch then waits. */
+  isOnline(): boolean
   emit(snapshot: Snapshot): void
 }
 
@@ -279,6 +285,10 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   /** The branch rules each local read of `localInflight` started with. */
   const inflightRules = new Map<string, string>()
   const networkInflight = new Map<string, Promise<void>>()
+  /** Refreshes of every project that are running. */
+  let fullFetches = 0
+  /** When every project was last fetched, whatever came of it; at launch, the newest fetch of the saved projects. */
+  let lastFullFetchAt: Millis | null = null
   let perimeterRead: Promise<void> | null = null
   /** The read of the perimeter that waits for the running one to finish. */
   let nextPerimeterRead: Promise<void> | null = null
@@ -290,6 +300,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   let sessionTimer: TimerHandle | null = null
   let digestTimer: TimerHandle | null = null
   let localTimer: TimerHandle | null = null
+  let autoFetchTimer: TimerHandle | null = null
   let emitTimer: TimerHandle | null = null
   let lastEmitAt: Millis | null = null
   let saveTimer: TimerHandle | null = null
@@ -397,6 +408,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
         maxDepth: settings?.maxDepth ?? DEFAULT_SCAN_DEPTH,
         fromSettings: settings?.foldersFromFile ?? false
       },
+      autoFetch: { minutes: settings?.autoFetchMinutes ?? DEFAULT_AUTO_FETCH_MINUTES, nextAt: nextAutoFetchAt() },
       tools: { git: git?.path ?? null, glab: glab?.path ?? null, gh: gh?.path ?? null },
       sessionsRead: sessionsInfo,
       digests,
@@ -652,6 +664,7 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     // The next perimeter read reads the digests too, but the running one can take long.
     if (perimeterRead !== null) void readDigests()
     await rereadPerimeter()
+    checkAutoFetch()
   }
 
   function requireProject(projectId: string): void {
@@ -757,7 +770,34 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
       return networkOne(projectId)
     }
     const ids = [...entries.values()].filter((entry) => entry.data.origin !== null).map((entry) => entry.data.path)
-    await mapLimit(ids, NETWORK_CONCURRENCY, (id) => networkOne(id))
+    if (ids.length === 0) return
+    fullFetches += 1
+    try {
+      await mapLimit(ids, NETWORK_CONCURRENCY, (id) => networkOne(id))
+    } finally {
+      fullFetches -= 1
+      lastFullFetchAt = deps.now()
+      requestEmit()
+    }
+  }
+
+  /** When the next automatic fetch is due; null when it is off or no project has a remote. */
+  function nextAutoFetchAt(): Millis | null {
+    const minutes = settings?.autoFetchMinutes ?? DEFAULT_AUTO_FETCH_MINUTES
+    if (minutes === 0 || ![...entries.values()].some((entry) => entry.data.origin !== null)) return null
+    return lastFullFetchAt === null ? deps.now() : lastFullFetchAt + minutes * 60_000
+  }
+
+  /**
+   * Fetches every project when that is due. The due time is compared with the clock, not counted by a
+   * timer, so a computer that slept through several intervals fetches once when it wakes.
+   */
+  function checkAutoFetch(): void {
+    // Before the first read of the perimeter the projects are those of the previous run.
+    if (stopped || lastLocalFinishedAt === null || fullFetches > 0) return
+    const dueAt = nextAutoFetchAt()
+    if (dueAt === null || deps.now() < dueAt || !deps.isOnline()) return
+    void refreshNetwork()
   }
 
   // ---------------------------------------------------------------------------
@@ -958,6 +998,9 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
         network: { ...idleNetwork(), ...project.network, state: 'idle' }
       })
     }
+    for (const { network } of entries.values()) {
+      if (network.fetchedAt !== null) lastFullFetchAt = Math.max(lastFullFetchAt ?? 0, network.fetchedAt)
+    }
     fromDisk = entries.size > 0
     emitNow()
   }
@@ -973,7 +1016,9 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     sessionTimer = timers.setInterval(() => void readSessions(), SESSION_INTERVAL_MS)
     digestTimer = timers.setInterval(() => void readDigests(), DIGEST_INTERVAL_MS)
     localTimer = timers.setInterval(() => void refreshLocalAll(), LOCAL_INTERVAL_MS)
+    autoFetchTimer = timers.setInterval(checkAutoFetch, AUTO_FETCH_CHECK_MS)
     await refreshLocalAll()
+    checkAutoFetch()
   }
 
   async function stop(): Promise<void> {
@@ -981,9 +1026,10 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     if (sessionTimer !== null) timers.clearInterval(sessionTimer)
     if (localTimer !== null) timers.clearInterval(localTimer)
     if (digestTimer !== null) timers.clearInterval(digestTimer)
+    if (autoFetchTimer !== null) timers.clearInterval(autoFetchTimer)
     if (emitTimer !== null) timers.clearTimeout(emitTimer)
     if (saveTimer !== null) timers.clearTimeout(saveTimer)
-    sessionTimer = localTimer = digestTimer = emitTimer = saveTimer = null
+    sessionTimer = localTimer = digestTimer = autoFetchTimer = emitTimer = saveTimer = null
     if (saveDirty) await writeSaved()
     else await saveChain
   }
