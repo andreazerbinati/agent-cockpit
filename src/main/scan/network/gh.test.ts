@@ -6,12 +6,16 @@ import { assertAllowedGhArgs, createGh, ghEnvironment } from './index'
 import { sanitizeGhMessage } from './gh'
 
 const ISSUES = 'repos/owner/repo/issues?state=open&per_page=100&sort=updated&direction=desc&page=1'
+const PULLS = 'repos/owner/repo/pulls?state=all&per_page=100&sort=updated&direction=desc&page=1'
 const good = ['api', '--hostname', 'github.com', '--method', 'GET', ISSUES]
 const withEndpoint = (endpoint: string): string[] => [...good.slice(0, 5), endpoint]
 
 describe('gh allowlist', () => {
   it('accepts the issue listing of one repository', () => {
     expect(() => assertAllowedGhArgs(good)).not.toThrow()
+  })
+  it('accepts the pull request listing of one repository', () => {
+    expect(() => assertAllowedGhArgs(withEndpoint(PULLS))).not.toThrow()
   })
   it('accepts the repository itself', () => {
     expect(() => assertAllowedGhArgs(withEndpoint('repos/owner/repo.name_1-x'))).not.toThrow()
@@ -31,7 +35,19 @@ describe('gh allowlist', () => {
     ['one issue', withEndpoint('repos/owner/repo/issues/3')],
     ['issue comments', withEndpoint('repos/owner/repo/issues/3/comments?page=1')],
     ['issues without query', withEndpoint('repos/owner/repo/issues')],
-    ['pull requests', withEndpoint('repos/owner/repo/pulls?state=all')],
+    ['one pull request', withEndpoint('repos/owner/repo/pulls/12')],
+    ['one pull request with a query', withEndpoint('repos/owner/repo/pulls/12?page=1')],
+    ['pull request files', withEndpoint('repos/owner/repo/pulls/12/files')],
+    ['pull request files with a query', withEndpoint('repos/owner/repo/pulls/12/files?page=1')],
+    ['merge of a pull request', withEndpoint('repos/owner/repo/pulls/12/merge')],
+    ['comments of all pull requests', withEndpoint('repos/owner/repo/pulls/comments?page=1')],
+    ['pull requests without query', withEndpoint('repos/owner/repo/pulls')],
+    ['pull requests with trailing slash', withEndpoint('repos/owner/repo/pulls/?state=all')],
+    ['path inside the pull request query', withEndpoint('repos/owner/repo/pulls?x=1/../../user')],
+    ['new pull request', ['api', '--hostname', 'github.com', '--method', 'POST', PULLS]],
+    ['field on pull requests', [...withEndpoint(PULLS), '-f', 'title=x']],
+    ['pull requests of no repository', withEndpoint('repos/owner/pulls?state=all')],
+    ['pull requests with traversal', withEndpoint('repos/owner/../pulls?state=all')],
     ['repository with query', withEndpoint('repos/owner/repo?x=1')],
     ['repository with trailing slash', withEndpoint('repos/owner/repo/')],
     ['owner only', withEndpoint('repos/owner')],

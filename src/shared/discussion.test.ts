@@ -14,8 +14,11 @@ function graphOf(commits: GraphCommit[], tips: GraphTip[]): ProjectGraph {
   return { projectId: '/dev/app', commits, tips, longLived: [{ name: 'origin/main', sha: 'base' }], truncated: false, readAt: 0 }
 }
 
+const GITLAB = 'git@gitlab.example.com:acme/app.git'
+
 function projectOf(overrides: Partial<DiscussionProject> = {}): DiscussionProject {
   return {
+    origin: GITLAB,
     longLivedBranches: ['origin/main'],
     mainCheckout: { path: '/dev/app', branch: 'main' },
     worktrees: [],
@@ -130,7 +133,7 @@ describe('discussionPrompt', () => {
   const target: DiscussionTarget = { hash: 'a2', branch: 'feat-a', folder: '/dev/app-wt/a', folderKind: 'worktree' }
 
   it('names the branch, the commit, the folder and the long-lived branches', () => {
-    const prompt = discussionPrompt({ longLivedBranches: ['origin/main', 'origin/develop'] }, target)
+    const prompt = discussionPrompt({ origin: GITLAB, longLivedBranches: ['origin/main', 'origin/develop'] }, target)
     expect(prompt).toContain('merge the branch `feat-a` and close it')
     expect(prompt).toContain('commit a2.')
     expect(prompt).toContain('that origin/main, origin/develop do not')
@@ -139,13 +142,30 @@ describe('discussionPrompt', () => {
     expect(prompt).not.toContain('not checked out')
   })
 
+  it.each([
+    ['git@gitlab.example.com:acme/app.git', '- its merge request, if there is one (use glab).'],
+    ['https://github.com/alex/app.git', '- its pull request, if there is one (use gh).'],
+    ['git@code.example.com:acme/app.git', '- its merge request or pull request, if there is one.'],
+    ['/srv/git/app.git', '- its merge request or pull request, if there is one.']
+  ])('names what to read and the tool by the forge of %s', (origin, line) => {
+    const prompt = discussionPrompt(projectOf({ origin }), target)
+    expect(prompt).toContain(`- the working tree of the checkout at \`/dev/app-wt/a\`;\n${line}\n\nThen tell me`)
+    expect(prompt).not.toContain(origin)
+  })
+
+  it('asks for no merge request without a remote, and ends the list there', () => {
+    const prompt = discussionPrompt(projectOf({ origin: null }), target)
+    expect(prompt).toContain('- the working tree of the checkout at `/dev/app-wt/a`.\n\nThen tell me')
+    expect(prompt).not.toMatch(/merge request|pull request|glab|use gh/)
+  })
+
   it('never holds a commit subject', () => {
     expect(discussionPrompt(projectOf(), targetOf(projectOf(), STACK, 'a2'))).not.toContain('subject of')
   })
 
   it('leaves out a long-lived name it cannot carry, and all of them when none is left', () => {
-    expect(discussionPrompt({ longLivedBranches: ['origin/main', 'origin/`x`'] }, target)).toContain('that origin/main do not')
-    expect(discussionPrompt({ longLivedBranches: [] }, target)).toContain('that the long-lived branches do not')
+    expect(discussionPrompt(projectOf({ longLivedBranches: ['origin/main', 'origin/`x`'] }), target)).toContain('that origin/main do not')
+    expect(discussionPrompt(projectOf({ longLivedBranches: [] }), target)).toContain('that the long-lived branches do not')
   })
 
   it('tells Claude not to switch branch when the branch is checked out nowhere', () => {

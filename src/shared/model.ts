@@ -25,17 +25,20 @@ export interface ClassVerdict {
 
 export type MergeRequestState = 'opened' | 'merged' | 'closed' | 'locked'
 
+/** A merge request of GitLab or a pull request of GitHub. */
 export interface MergeRequest {
   iid: number
   state: MergeRequestState
   title: string
   sourceBranch: string
   targetBranch: string
-  /** Head commit of the source branch as GitLab last saw it. */
+  /** Head commit of the source branch as the forge last saw it. */
   sha: string | null
   /**
-   * The commit a squash merge put on the target branch; null when the merge request was not
-   * squashed. Missing in data saved before the field existed: read it as null.
+   * The commit the merge put on the target branch: a long-lived branch that contains it holds the
+   * work. GitLab: the squash commit, null when the merge request was not squashed. GitHub: the merge
+   * commit, the squash commit or the last rebased commit of a merged pull request, null for one that
+   * is not merged. Missing in data saved before the field existed: read it as null.
    */
   squashCommitSha: string | null
   draft: boolean
@@ -106,9 +109,9 @@ export interface BranchMergeRequest extends MergeRequest {
   /** Merged MRs only: commits on the tip that are not in the MR's `sha`. Null when unknown. */
   commitsAfter: number | null
   /**
-   * Merged MRs that cover the tip and were squashed only: the long-lived remote branches that
-   * contain the squash commit, in the order of `ProjectFacts.longLivedBranches`. Null otherwise,
-   * and when the squash commit is not in this repository.
+   * Merged MRs that cover the tip and have a `squashCommitSha` only: the long-lived remote branches
+   * that contain that commit, in the order of `ProjectFacts.longLivedBranches`. Null otherwise, and
+   * when the commit is not in this repository.
    */
   squashIn: string[] | null
 }
@@ -214,8 +217,8 @@ export interface LongLivedMerge {
   longLived: string
   /**
    * `tip`: the long-lived branch contains the tip. `merge-request`: it does not, but a merged
-   * merge request that covers the tip put the work there (it contains the squash commit, or it is
-   * the target). `no`: neither.
+   * merge request that covers the tip put the work there (it contains the commit the merge put on
+   * the target branch, or it is the target). `no`: neither.
    */
   state: 'tip' | 'merge-request' | 'no'
   /** `merge-request` only: the merge request, the newest when there are several. */

@@ -1,4 +1,5 @@
 // Pure functions over the snapshot: counts, sorting and filtering for the overview and the detail.
+import { forgeOf } from '@shared/forge'
 import type {
   Branch,
   Digest,
@@ -294,7 +295,7 @@ export function oldestLocalRead(snapshot: Snapshot): Millis {
 
 /** True when the remote of a project is a github.com repository: the only ones whose issues are read. */
 export function hasGitHubProject(projects: readonly Project[]): boolean {
-  return projects.some((p) => p.origin !== null && /(?:^|[@/])github\.com[:/]/i.test(p.origin))
+  return projects.some((p) => forgeOf(p.origin) === 'github')
 }
 
 /** The oldest merge request read among projects that have one; null when none has. */

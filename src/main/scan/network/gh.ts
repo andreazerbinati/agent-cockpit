@@ -6,7 +6,7 @@ export type GhResult = { ok: true; stdout: string } | { ok: false; code: GhError
 export type GhErrorCode = 'gh-rejected' | 'gh-missing' | 'gh-timeout' | 'gh-failed'
 
 export interface Gh {
-  /** GET of one repository, or of one page of its issues. The only calls this runner can make. */
+  /** GET of one repository, or of one page of its issues or pull requests. The only calls this runner can make. */
   api(hostname: string, endpoint: string): Promise<GhResult>
 }
 
@@ -14,14 +14,15 @@ export const PAGE_TIMEOUT_MS = 90_000
 const MAX_BUFFER = 64 * 1024 * 1024
 
 const HOSTNAME = /^[A-Za-z0-9][A-Za-z0-9.-]*$/
-/** `repos/<owner>/<repo>`, then nothing or `/issues?<query>`. */
-const ENDPOINT = /^repos\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)(?:\/issues\?[A-Za-z0-9_=&.%-]*)?$/
+/** `repos/<owner>/<repo>`, then nothing, `/issues?<query>` or `/pulls?<query>`. */
+const ENDPOINT = /^repos\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)(?:\/(?:issues|pulls)\?[A-Za-z0-9_=&.%-]*)?$/
 
 export class GhRejectedError extends Error {}
 
 /**
  * The closed allowlist. Accepts exactly `api --hostname <host> --method GET <endpoint>` where the
- * endpoint is one repository or a listing of its issues. Anything else throws.
+ * endpoint is one repository, a listing of its issues or a listing of its pull requests. Anything
+ * else throws.
  */
 export function assertAllowedGhArgs(args: readonly string[]): void {
   const [api, hostFlag, hostname, methodFlag, method, endpoint] = args
