@@ -302,6 +302,6 @@ export function testSnapshot(now = Date.now()): Snapshot {
     sessions,
     digests,
     generatedAt: now,
-    sessionsRead: { readAt: now, storeFound: true, warnings: [] }
+    sessionsRead: { readAt: now, storeFound: true, warnings: [], cloud: { state: 'read', readAt: now, partial: false } }
   })
 }

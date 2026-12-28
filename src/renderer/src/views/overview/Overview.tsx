@@ -6,6 +6,7 @@ import { buildOverview, type ProjectRow } from '../../state/selectors'
 import { formatAgo, plural, snoozeText, tildify } from '../../lib/format'
 import { rejectionText } from '../../lib/rejection'
 import { incompleteSessionsReason } from '../../lib/session-notices'
+import { openSessionLabel, openSessionTooltip } from '../../lib/session-open'
 import { CLASS_LABEL } from '@shared/reasons'
 import { ClassGlyph } from '../../components/ClassBadge'
 import { Button } from '../../components/Button'
@@ -107,11 +108,12 @@ function QuietRow({ row, onOpen }: { row: ProjectRow; onOpen: (id: string) => vo
 function OutsideRow({ session, snoozeAction }: { session: SessionView; snoozeAction: ReactNode }) {
   const api = useCockpit()
   const now = useNow()
+  const place = session.cwd === null ? (session.repository ?? 'No repository') : tildify(session.cwd)
   return (
     <li className="flex items-center gap-3 border-t border-line px-4 py-1.5">
       <SessionChip session={session} />
-      <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={session.cwd}>
-        {tildify(session.cwd)}
+      <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={session.cwd ?? place}>
+        {place}
       </span>
       <span className="text-xs text-muted">
         {session.snooze === null ? formatAgo(session.lastActivityAt, now) : snoozeText(session.snooze)}
@@ -119,10 +121,11 @@ function OutsideRow({ session, snoozeAction }: { session: SessionView; snoozeAct
       {snoozeAction}
       <Button
         className={ROW_BUTTON}
-        aria-label={`Open session ${session.title} in Claude`}
+        aria-label={`${openSessionLabel(session)}: ${session.title}`}
+        title={openSessionTooltip(session)}
         onClick={() => fireAndForget(api.openSession(session.id))}
       >
-        Open in Claude
+        {openSessionLabel(session)}
       </Button>
     </li>
   )

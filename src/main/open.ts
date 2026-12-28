@@ -16,6 +16,7 @@ import { DEFAULT_EDITOR_APP, DEFAULT_TERMINAL_APP, isValidAppName, type OpenAppl
 
 export const OPEN_BINARY = '/usr/bin/open'
 export const SESSION_ID_PATTERN = /^local_[0-9a-f-]{36}$/
+export const CLOUD_SESSION_ID_PATTERN = /^session_[A-Za-z0-9]+$/
 
 export const DEFAULT_OPEN_SETTINGS: OpenApplications = {
   editorApp: DEFAULT_EDITOR_APP,
@@ -48,13 +49,17 @@ export async function loadOpenSettings(file: string): Promise<OpenApplications> 
   }
 }
 
-/** The `claude://` URL of an open desktop session of the snapshot. Rejects CLI sessions and unknown ids. */
+/**
+ * Where an open session of the snapshot opens: the Claude app for a desktop session, its page on claude.ai for
+ * a cloud session. Rejects CLI sessions and unknown ids.
+ */
 export function sessionUrl(snapshot: Snapshot, sessionId: string): string {
-  if (!SESSION_ID_PATTERN.test(sessionId)) throw new OpenRejectedError('Not a desktop session id')
+  const isCloud = CLOUD_SESSION_ID_PATTERN.test(sessionId)
+  if (!isCloud && !SESSION_ID_PATTERN.test(sessionId)) throw new OpenRejectedError('Not a desktop or cloud session id')
   if (!snapshot.sessions.some((session) => session.id === sessionId)) {
     throw new OpenRejectedError('Unknown session')
   }
-  return `claude://claude.ai/epitaxy/${sessionId}`
+  return isCloud ? `https://claude.ai/code/${sessionId}` : `claude://claude.ai/epitaxy/${sessionId}`
 }
 
 /** True when `path` is exactly the main checkout or a non-missing worktree of a project of the snapshot. */

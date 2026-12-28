@@ -6,6 +6,7 @@ import {
   DEFAULT_SHOWN_CLASSES,
   buildOverview,
   classCountsOfBranches,
+  cloudSessionsOnBranch,
   countProject,
   countSessions,
   filterBranches,
@@ -342,5 +343,21 @@ describe('branches', () => {
     ])
     expect(filterBranches(branches, new Set<ItemClass>())).toEqual([])
     expect(sortBranches(branches).map((b) => b.verdict.class)).toEqual(['pending', 'review', 'safe', 'keep'])
+  })
+})
+
+describe('cloudSessionsOnBranch', () => {
+  const cloud = makeSession({ id: 'session_1', source: 'cloud', cwd: null, branch: 'claude/feat' })
+  const local = makeSession({ id: 'local_1', branch: 'claude/feat' })
+
+  it('takes the cloud sessions of the branch, by its name or by its upstream', () => {
+    const on = (name: string, upstream: string | null) => cloudSessionsOnBranch([cloud, local], { name, upstream })
+    expect(on('claude/feat', null)).toEqual([cloud])
+    expect(on('feat', 'origin/claude/feat')).toEqual([cloud])
+    expect(on('feat', null)).toEqual([])
+  })
+
+  it('leaves out a cloud session without a branch', () => {
+    expect(cloudSessionsOnBranch([{ ...cloud, branch: null }], { name: 'x', upstream: null })).toEqual([])
   })
 })

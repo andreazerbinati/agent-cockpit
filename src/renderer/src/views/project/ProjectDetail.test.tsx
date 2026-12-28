@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Project, ProjectGraph } from '@shared/model'
-import { fakeSha, makeBranch, makeWorktree, verdict } from '../../mock/factories'
+import { fakeSha, makeBranch, makeSession, makeWorktree, verdict } from '../../mock/factories'
 import { testSnapshot, P } from '../../test/fixtures'
 import { createFakeApi, type FakeApi } from '../../test/fakeApi'
 import { renderWithApi } from '../../test/render'
@@ -287,12 +287,12 @@ describe('ProjectDetail sessions', () => {
 
   it.each([
     [
-      { storeFound: false, warnings: [] },
+      { storeFound: false, warnings: [], cloud: { state: 'read' as const, readAt: 0, partial: false } },
       'The Claude session store was not found, so only sessions with a running process are shown.'
     ],
-    [{ storeFound: true, warnings: ['unreadable-record'] }, '1 session record skipped, so a session may be missing.'],
+    [{ storeFound: true, warnings: ['unreadable-record'], cloud: { state: 'read' as const, readAt: 0, partial: false } }, '1 session record skipped, so a session may be missing.'],
     [
-      { storeFound: false, warnings: ['unreadable-record', 'unreadable-record'] },
+      { storeFound: false, warnings: ['unreadable-record', 'unreadable-record'], cloud: { state: 'read' as const, readAt: 0, partial: false } },
       'The Claude session store was not found, so only sessions with a running process are shown. 2 session records skipped, so a session with a running process may be missing too.'
     ]
   ])('does not say there is none when the sessions were not all read: %o', async (read, reason) => {
@@ -733,5 +733,28 @@ describe('ProjectGraphPanel', () => {
   it('tells when the commit list was truncated', async () => {
     setup(P.alpha, { ...graph, truncated: true })
     expect(await screen.findByRole('note')).toBeTruthy()
+  })
+})
+
+describe('ProjectDetail cloud sessions', () => {
+  it('shows a cloud session with its branch, and opens it on claude.ai', async () => {
+    const snapshot = testSnapshot()
+    const cloud = makeSession({
+      id: 'session_01x',
+      source: 'cloud',
+      title: 'Cloud work',
+      cwd: null,
+      repository: 'gitlab.example.com/acme/charlie',
+      branch: 'claude/feat',
+      projectId: P.charlie
+    })
+    const fake = createFakeApi({ ...snapshot, sessions: [cloud] })
+    renderWithApi(<ProjectDetail projectId={P.charlie} onBack={() => undefined} />, fake)
+    const row = within(await screen.findByRole('region', { name: 'Open sessions' })).getByText('Cloud work').closest('tr')!
+    expect(within(row).getByText('Claude Code in the cloud')).toBeTruthy()
+    expect(within(row).getByText('claude/feat')).toBeTruthy()
+    expect(within(row).getByText('In the cloud')).toBeTruthy()
+    fireEvent.click(within(row).getByRole('button', { name: 'Open on claude.ai: Cloud work' }))
+    expect(fake.api.openSession).toHaveBeenCalledWith('session_01x')
   })
 })

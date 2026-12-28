@@ -1,5 +1,6 @@
 import { normalize } from 'node:path'
 import type { ClassifiedProject, OpenSession, SessionWork } from '@shared/model'
+import { repositoryOf } from '@shared/forge'
 import { countsAsUnmerged } from '@shared/references'
 
 /** A folder a session can work in: the main checkout or a worktree of a project. */
@@ -67,10 +68,33 @@ export function placeSession(
 ): SessionPlacement {
   const match =
     (session.worktreePath !== null ? bestMatch(session.worktreePath, checkouts) : null) ??
-    bestMatch(session.cwd, checkouts)
+    (session.cwd !== null ? bestMatch(session.cwd, checkouts) : null)
   return match === null
     ? { projectId: null, checkoutPath: null }
     : { projectId: match.projectId, checkoutPath: match.path }
+}
+
+/**
+ * Finds the project of a cloud session: the one cloned from its repository. Of several clones, the
+ * first that has the session's branch wins, else the first in the order of `projects`. It works in no
+ * checkout of this computer.
+ */
+export function placeCloudSession(
+  session: Pick<OpenSession, 'repository' | 'branch'>,
+  projects: readonly Pick<ClassifiedProject, 'path' | 'origin' | 'branches'>[]
+): SessionPlacement {
+  const wanted = session.repository?.toLowerCase()
+  const clones =
+    wanted === undefined
+      ? []
+      : projects.filter((project) => project.origin !== null && repositoryOf(project.origin)?.toLowerCase() === wanted)
+  const match = clones.find((project) => project.branches.some((branch) => branch.name === session.branch)) ?? clones[0]
+  return { projectId: match?.path ?? null, checkoutPath: null }
+}
+
+/** True for the id of a cloud session; the sessions of this computer have ids of another form. */
+export function isCloudSessionId(id: string): boolean {
+  return id.startsWith('session_')
 }
 
 /** Where Claude Code creates the worktrees of a checkout, below it. */

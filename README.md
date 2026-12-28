@@ -1,6 +1,6 @@
 # Agent Cockpit
 
-Agent Cockpit is a macOS app that shows every git repository under the folders you choose that has open Claude Code sessions, extra worktrees or unmerged branches, with the class of each branch and worktree. It changes a repository in two ways only, both on request: it fetches, and it deletes the local branches you select. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself. It is built with Electron, React and TypeScript.
+Agent Cockpit is a macOS app that shows every git repository under the folders you choose that has open Claude Code sessions, on the computer or in the cloud, extra worktrees or unmerged branches, with the class of each branch and worktree. It changes a repository in two ways only, both on request: it fetches, and it deletes the local branches you select. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself. It is built with Electron, React and TypeScript.
 
 ## Install
 
@@ -126,7 +126,7 @@ The snoozes are in `snoozes.json`, next to `settings.json` and readable by the o
 }
 ```
 
-`at` and `until` are in milliseconds since 1970; `until` is `null` for a session snoozed until you bring it back. An entry is removed when its snooze ends or its session is no longer open. When the session records are missing or some could not be read, the entry of a session that was not found stays.
+`at` and `until` are in milliseconds since 1970; `until` is `null` for a session snoozed until you bring it back. An entry is removed when its snooze ends or its session is no longer open. When the session records are missing or some could not be read, the entry of a session that was not found stays; so does that of a cloud session while the list of cloud sessions is missing, cut or not readable.
 
 ## Deleting branches
 
@@ -158,6 +158,7 @@ It reads:
 - the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`;
 - for each open session, the end of its transcript in `~/.claude/projects/`, to find the folder and the branch it last worked in: only those two values are kept, never the conversation;
 - for each session with a running process, the meta files of its subagents in `~/.claude/projects/` and the creation and last-write times of their transcripts, which are never opened;
+- the list of cloud sessions in the cache of the Claude desktop app (see [The cloud sessions](#the-cloud-sessions));
 - the front matter of the Markdown files in the knowledge folder (the digests); the rest of each file is never read;
 - when the skill inspector is opened or refreshed, the skill folders of the three agents, and the skill uses in `~/.claude.json` (see below).
 
@@ -172,6 +173,8 @@ It deletes local branches with `git branch -D`, only when "Delete" is confirmed 
 It changes nothing else: no working tree, stash, remote branch, session or skill. The only files it writes on request are its own: `settings.json`, when a setting is changed on the settings page, `references.json`, when a branch is kept as reference or no longer kept, and `snoozes.json`, when a session is snoozed or brought back; it also removes from `snoozes.json` the snoozes that have ended.
 
 From a commit selected in the lane graph, "Discuss in Claude" asks the Claude desktop app for a new Claude Code session about the branch of that commit, in the checkout of the branch and with a prompt ready to send. The cockpit only opens the link; what the session then does is outside it.
+
+Opening a cloud session opens its page on `https://claude.ai/code` in the browser. The id is checked against the sessions shown before it is opened.
 
 Opening an issue opens its `https://github.com` link in the browser. The link comes from what `gh` returned and is checked against the issues shown before it is opened.
 
@@ -210,6 +213,29 @@ Checked on 2026-12-22 with the Claude app 19.39161.7 and Claude Code 2.1.341: th
 
 Transcripts checked on 2026-12-28 with the Claude app 20.3155.2 and Claude Code 2.1.358: the reader found the last folder and branch of all 54 open sessions.
 
+## The cloud sessions
+
+Anthropic documents no way for another program to list the Claude Code sessions that run in the cloud. The Claude desktop app keeps the list it last got from claude.ai in a cache on disk, and the cockpit reads it from there: it uses no network, no credentials of the app, and never opens the database, only its files.
+
+The cache is the value `react-query-cache` of the IndexedDB database of claude.ai, in `~/Library/Application Support/Claude/IndexedDB/https_claude.ai_0.indexeddb.leveldb/`. It also holds data of other parts of the app. The whole value has to be decoded to reach the list, but only the query `sessions_api_list_sessions` is used, and of each session only these fields:
+
+| Fields | Used for |
+| --- | --- |
+| `id` | Identifying the session and opening it on claude.ai |
+| `title` | The name shown, and matched by the filter |
+| `session_context`: the first git repository of `sources`, the first branch of `outcomes` | The project it belongs to, and the branch shown |
+| `worker_status` | Running, or waiting for an answer |
+| `post_turn_summary.status_category`, else `status_bucket` | Waiting: blocked or ready for review |
+| `connection_status`, `updated_at` | Whether its machine is connected, and the last activity |
+| `session_status`, `lifecycle_status` | Leaving out archived sessions |
+| `environment_kind` | Leaving out the sessions of this computer that Remote Control shows on the web |
+
+A cloud session belongs to the project cloned from its repository; one whose repository is not cloned in a scanned folder is listed in "Sessions outside projects".
+
+The list is as fresh as the app's: it gets a new one only while it is open. The top bar says from when it is, and says so when there is no list, when it holds only the first part of a longer one, and when its format is not known, which any update of the app can cause. In that last case the sessions of the last good read stay on screen until the cockpit is closed.
+
+Checked on 2026-12-27 with Electron 45.8.1.
+
 ## Skill inspector
 
 "Skills" in the top bar lists every skill folder that holds a `SKILL.md`, one row per agent that finds it:
@@ -234,7 +260,7 @@ Not shown: the skills built into Claude Code itself, which are not files; the co
 - `src/main/scan/git`: discovery, local read, commit graph.
 - `src/main/scan/classify`: class rules, pure.
 - `src/main/scan/network`: merge requests through `glab` and pull requests of github.com repositories through `gh`, saved per project, and open issues through `gh`.
-- `src/main/sessions`: session reader.
+- `src/main/sessions`: session reader; `src/main/sessions/cloud`: the cloud sessions, from the cache of the Claude app.
 - `src/main/digests`: digest reader.
 - `src/main/skills`: skill reader.
 - `src/main/cockpit`: builds the snapshot.

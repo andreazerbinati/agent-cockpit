@@ -9,6 +9,7 @@ import {
   DEFAULT_SHOWN_CLASSES,
   classCountsOfBranches,
   filterBranches,
+  cloudSessionsOnBranch,
   sessionsInCheckout
 } from '../../state/selectors'
 import { formatAgo, formatDateTime, relativeTo } from '../../lib/format'
@@ -301,7 +302,8 @@ export function BranchesSection({ project, sessions }: { project: Project; sessi
   const showAll = (): void => setShown(new Set(CLASS_ORDER))
   const sessionsOf = (b: Branch): SessionView[] => {
     const path = b.checkedOutInMain ? project.mainCheckout.path : b.worktreePath
-    return path ? sessionsInCheckout(sessions, path) : []
+    // A cloud session is in no checkout: it goes with the branch it works on.
+    return [...(path ? sessionsInCheckout(sessions, path) : []), ...cloudSessionsOnBranch(sessions, b)]
   }
   const total = project.branches.length
 

@@ -13,6 +13,7 @@ const read = (sessions: OpenSession[], rest: Partial<SessionsRead> = {}): Sessio
   readAt: 1,
   storeFound: true,
   warnings: [],
+  cloud: { state: 'read', readAt: 1, partial: false },
   ...rest
 })
 const waiting = (overrides: Partial<OpenSession> = {}) =>
@@ -134,5 +135,19 @@ describe('the end of a snooze', () => {
     h.world.sessions = read([waiting()])
     await nextRead()
     expect(snoozeOf()).toEqual({ at: NOW, until: null })
+  })
+
+  it('comes for a missing cloud session only when the whole list of cloud sessions was read', async () => {
+    h.world.snoozes.set('local_1', { at: NOW, until: null })
+    h.world.snoozes.set('session_1', { at: NOW, until: null })
+    h.world.sessions = read([], { cloud: { state: 'absent', readAt: null, partial: false } })
+    await cockpit.start()
+    expect([...h.world.snoozes.keys()]).toEqual(['session_1'])
+    h.world.sessions = read([], { cloud: { state: 'read', readAt: 1, partial: true } })
+    await nextRead()
+    expect([...h.world.snoozes.keys()]).toEqual(['session_1'])
+    h.world.sessions = read([])
+    await nextRead()
+    expect(h.world.snoozes.size).toBe(0)
   })
 })

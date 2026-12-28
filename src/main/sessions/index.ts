@@ -9,6 +9,7 @@ import type {
   SessionsRead,
   Subagent
 } from '@shared/model'
+import { createCloudSessionReader } from './cloud'
 import {
   isObject,
   listDir,
@@ -164,6 +165,7 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
   const locator = createTranscriptLocator(home)
   const subagentReader = createSubagentReader(locator)
   const placeReader = createPlaceReader(locator)
+  const cloudReader = createCloudSessionReader({ home })
 
   /** The subagents running in a live process; none when reading them fails. */
   async function subagentsOf(pid: PidSlim, cwds: (string | null)[], warnings: string[]): Promise<Subagent[]> {
@@ -256,6 +258,7 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
         title: record.title,
         cwd: record.cwd,
         worktreePath: record.worktreePath,
+        repository: null,
         branch: record.branch,
         lastPlace:
           cliSessionId === null
@@ -284,6 +287,7 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
         title: pid.name ?? basename(pid.cwd),
         cwd: pid.cwd,
         worktreePath: null,
+        repository: null,
         branch: null,
         lastPlace: await placeReader.read({ cliSessionId: pid.sessionId, cwds: [pid.cwd], activity: pid.startedAt }),
         ...deriveState(pid, null),
@@ -297,8 +301,12 @@ export function createSessionReader(options: SessionReaderOptions = {}): {
     placeReader.endRead()
     locator.endRead()
 
+    const cloudRead = await cloudReader.read()
+    sessions.push(...cloudRead.sessions)
+    warnings.push(...cloudRead.warnings)
+
     sessions.sort((a, b) => b.lastActivityAt - a.lastActivityAt)
-    return { sessions, readAt: now(), storeFound, warnings }
+    return { sessions, readAt: now(), storeFound, warnings, cloud: cloudRead.cloud }
   }
 
   return { read }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkoutsOf, isActiveProject, isInside, placeSession, workOf } from './session-join'
+import { checkoutsOf, isActiveProject, isInside, placeCloudSession, placeSession, workOf } from './session-join'
 import { makeBranch, makeProject, makeWorktree } from './testing'
 
 describe('isInside', () => {
@@ -159,5 +159,31 @@ describe('isActiveProject', () => {
       makeProject('/dev/a', { branches: [makeBranch('x', { unmerged: true, reference: { note: '', held } })] })
     expect(isActiveProject(withMark(true), 0)).toBe(false)
     expect(isActiveProject(withMark(false), 0)).toBe(true)
+  })
+})
+
+describe('placeCloudSession', () => {
+  const ssh = makeProject('/dev/a', { origin: 'git@github.com:Acme/App.git' })
+  const https = makeProject('/dev/b', {
+    origin: 'https://github.com/acme/app',
+    branches: [makeBranch('claude/feat')]
+  })
+  const other = makeProject('/dev/c', { origin: 'git@gitlab.example.com:acme/app.git' })
+  const projects = [other, makeProject('/dev/none', { origin: null }), ssh, https]
+  const place = (repository: string | null, branch: string | null = null) =>
+    placeCloudSession({ repository, branch }, projects)
+
+  it('finds the project by its repository, whatever the form of the URL and the case', () => {
+    expect(place('github.com/acme/App')).toEqual({ projectId: '/dev/a', checkoutPath: null })
+    expect(place('gitlab.example.com/acme/app').projectId).toBe('/dev/c')
+  })
+
+  it('prefers the clone that has the branch', () => {
+    expect(place('github.com/acme/app', 'claude/feat').projectId).toBe('/dev/b')
+  })
+
+  it('places nothing without a repository or without a clone of it', () => {
+    expect(place(null).projectId).toBeNull()
+    expect(place('github.com/acme/other').projectId).toBeNull()
   })
 })

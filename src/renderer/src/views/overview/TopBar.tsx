@@ -6,6 +6,7 @@ import { hasGitHubProject, oldestLocalRead, oldestMergeRequestRead, type Summary
 import { autoFetchLabel, formatAgo, formatDuration, plural, tildify } from '../../lib/format'
 import {
   STORE_MISSING_TOOLTIP,
+  cloudNotice,
   incompleteSessionsReason,
   skippedRecordsDetail,
   skippedRecordsLabel
@@ -129,6 +130,7 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
   const mrRead = oldestMergeRequestRead(snapshot.projects)
   const fetching = snapshot.projects.some((p) => p.network.state === 'refreshing')
   const { sessionsRead, tools } = snapshot
+  const cloud = cloudNotice(sessionsRead)
 
   return (
     <header className="shrink-0 border-b border-line bg-surface">
@@ -196,6 +198,11 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
         <span title="The oldest merge request read among the projects that have one">
           {mrRead === null ? 'Merge requests not read yet' : `Merge requests read ${formatAgo(mrRead, now)}`}
         </span>
+        {sessionsRead.cloud.readAt !== null && (
+          <span title="When the Claude desktop app last got the list of cloud sessions from claude.ai. It does so only while it is open">
+            Cloud sessions as of {formatAgo(sessionsRead.cloud.readAt, now)}
+          </span>
+        )}
         <AutoFetchStatus autoFetch={snapshot.autoFetch} fetching={fetching} now={now} />
         <PerimeterStatus folders={snapshot.perimeter.folders} />
         {snapshot.reading && (
@@ -212,6 +219,11 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
         {!sessionsRead.storeFound && (
           <Notice icon="warning" title={STORE_MISSING_TOOLTIP}>
             Claude session store not found
+          </Notice>
+        )}
+        {cloud !== null && (
+          <Notice icon={cloud.icon} title={cloud.tooltip}>
+            {cloud.label}
           </Notice>
         )}
         {sessionsRead.warnings.length > 0 && (

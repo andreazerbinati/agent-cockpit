@@ -5,13 +5,20 @@ import { splitSnoozed } from '../../state/selectors'
 import { useNow } from '../../state/useNow'
 import { formatAgo, formatDateTime, relativeTo, snoozeText } from '../../lib/format'
 import { incompleteSessionsReason } from '../../lib/session-notices'
+import { openSessionLabel, openSessionTooltip } from '../../lib/session-open'
 import { Button, LinkButton } from '../../components/Button'
-import { ChevronRightIcon, SnoozeIcon } from '../../components/icons'
+import { ChevronRightIcon, CloudIcon, SnoozeIcon } from '../../components/icons'
 import { Section } from '../../components/Section'
 import { SessionMark, SESSION_DETAIL_LABEL, SESSION_STATE_LABEL } from '../../components/SessionMark'
 import { useSnooze } from '../../components/Snooze'
 import { TABLE, TD, TH } from '../../components/table'
 import { SubagentRows } from './SubagentRows'
+
+const SOURCE_LABEL: Record<SessionView['source'], string> = {
+  desktop: 'Claude desktop app',
+  cli: 'Claude Code CLI',
+  cloud: 'Claude Code in the cloud'
+}
 
 /** The branch a session last worked on, and the folder it did it in. */
 function WorkCell({ work, project }: { work: SessionWork; project: Project }) {
@@ -35,6 +42,22 @@ function WorkCell({ work, project }: { work: SessionWork; project: Project }) {
           </span>
         )}
       </div>
+    </>
+  )
+}
+
+/** The branch a cloud session works on: it is in no folder of this computer. */
+function CloudWorkCell({ branch }: { branch: string | null }) {
+  return (
+    <>
+      {branch === null ? (
+        <div className="text-faint" title="The branch is not known">
+          –
+        </div>
+      ) : (
+        <div className="font-mono text-xs break-words text-fg">{branch}</div>
+      )}
+      <div className="text-xs text-muted">In the cloud</div>
     </>
   )
 }
@@ -79,12 +102,15 @@ function SessionRow({
         </td>
         <td className={`${TD} max-w-[420px]`}>
           <div className="text-fg">{s.title}</div>
-          <div className="text-xs text-muted">
-            {s.source === 'cli' ? 'Claude Code CLI' : 'Claude desktop app'}
-            {s.live ? ', process running' : ''}
+          <div className="flex items-center gap-1 text-xs text-muted">
+            {s.source === 'cloud' && <CloudIcon size={12} />}
+            {SOURCE_LABEL[s.source]}
+            {s.live ? (s.source === 'cloud' ? ', connected' : ', process running') : ''}
           </div>
         </td>
-        <td className={`${TD} max-w-[320px]`}>{s.work && <WorkCell work={s.work} project={project} />}</td>
+        <td className={`${TD} max-w-[320px]`}>
+          {s.source === 'cloud' ? <CloudWorkCell branch={s.branch} /> : s.work && <WorkCell work={s.work} project={project} />}
+        </td>
         <td className={`${TD} whitespace-nowrap text-muted`} title={formatDateTime(s.lastActivityAt)}>
           {formatAgo(s.lastActivityAt, now)}
         </td>
@@ -110,11 +136,11 @@ function SessionRow({
           <div className="flex justify-end gap-1.5">
             {snoozeAction}
             <Button
-              aria-label={`Open in Claude: ${s.title}`}
-              title="Open this session in the Claude desktop app"
+              aria-label={`${openSessionLabel(s)}: ${s.title}`}
+              title={openSessionTooltip(s)}
               onClick={() => fireAndForget(api.openSession(s.id))}
             >
-              Open in Claude
+              {openSessionLabel(s)}
             </Button>
           </div>
         </td>

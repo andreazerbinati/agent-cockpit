@@ -28,6 +28,10 @@ _Avoid_: busy project, dirty project
 A Claude Code session that has not been archived.
 _Avoid_: live session, active session
 
+**Cloud session**:
+An open session that runs on a machine of Anthropic instead of this computer. It belongs to the project cloned from its repository, and works in none of its checkouts.
+_Avoid_: remote session (a session of this computer can be controlled remotely), web session
+
 **Session state**:
 What an open session is doing now: running, waiting for the developer, or idle.
 _Avoid_: session status
@@ -37,7 +41,7 @@ An open session that waits for the developer or is idle, and that the developer 
 _Avoid_: archived session (one that is not open any more), hidden, muted, postponed
 
 **Last branch**:
-The branch an open session last worked on, with the folder it was in: the main checkout or a worktree. It is history: the folder may be on another branch now, and a session that resumes there works on that one.
+The branch an open session last worked on, with the folder it was in: the main checkout or a worktree. A cloud session has the branch only. It is history: the folder may be on another branch now, and a session that resumes there works on that one.
 _Avoid_: current branch (that is the branch a checkout is on now), session branch
 
 **Subagent**:
