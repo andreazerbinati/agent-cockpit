@@ -12,6 +12,7 @@ export const SECTION_TITLE = 'text-lg font-semibold text-fg'
 export function Section({
   title,
   count,
+  beside,
   aside,
   flush = false,
   children
@@ -19,6 +20,8 @@ export function Section({
   title: string
   /** A number, or text such as `4 of 9` when part of the rows are hidden. */
   count?: number | string
+  /** Controls right after the title. */
+  beside?: ReactNode
   aside?: ReactNode
   /** The rows run from edge to edge and bring their own gutter, as in the overview. */
   flush?: boolean
@@ -32,6 +35,7 @@ export function Section({
           {title}
         </h2>
         {count !== undefined && <span className="text-muted">{count}</span>}
+        {beside && <div className="ml-2 flex items-center gap-2 text-sm text-muted">{beside}</div>}
         {aside && <div className="ml-auto flex items-center gap-2 text-sm text-muted">{aside}</div>}
       </div>
       {children}

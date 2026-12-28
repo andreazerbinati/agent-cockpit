@@ -1,6 +1,6 @@
 # Agent Cockpit
 
-Agent Cockpit is a read-only macOS app. It shows every git repository under the folders you choose that has open Claude Code sessions, extra worktrees or unmerged branches, with the class of each branch and worktree. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself. It is built with Electron, React and TypeScript.
+Agent Cockpit is a macOS app that shows every git repository under the folders you choose that has open Claude Code sessions, extra worktrees or unmerged branches, with the class of each branch and worktree. It changes a repository in two ways only, both on request: it fetches, and it deletes the local branches you select. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself. It is built with Electron, React and TypeScript.
 
 ## Requirements
 
@@ -83,6 +83,20 @@ The marks are in `references.json`, next to `settings.json` and readable by the 
 
 `project` is the absolute path of the main checkout. An entry counts only while `tip` is the commit the branch is on, and the branch is unmerged and has no open merge request: it stays in the file when that changes. Entries of branches and projects that no longer exist stay in the file.
 
+## Deleting branches
+
+"Select", next to the title of the branch table, adds a checkbox to each branch and shows the Safe to clean ones, which the class filter hides by default. "Select all safe to clean" picks those on the page; the others are picked one by one. "Cancel" or Esc leaves the selection and puts the filter back.
+
+"Delete…" always asks for a confirmation first. The dialog names every branch with its class and reason, sets apart those that are not Safe to clean yet, and says how many commits would be lost: those that no other branch, tag, stash or worktree has, unless their work was already merged.
+
+Only local branches are deleted, with `git branch -D`, never the ones on the remote. A branch stays, and the table says why, when:
+
+- it is long-lived: these have no checkbox;
+- it has moved since the dialog opened;
+- git refuses, as for a branch that is checked out in the main checkout or in a worktree, also one whose folder is gone. The cockpit does not remove the worktree or switch branch.
+
+The others are deleted all the same. The cockpit then lists the hash of each deleted branch, until the list is dismissed or the project is closed: `git branch <name> <hash>` brings the branch back while git still has its commits.
+
 ## Checks
 
 ```sh
@@ -95,7 +109,7 @@ npm run lint       # ESLint
 
 It reads:
 
-- local git repositories, with read-only git commands;
+- local git repositories;
 - the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`;
 - for each open session, the end of its transcript in `~/.claude/projects/`, to find the folder and the branch it last worked in: only those two values are kept, never the conversation;
 - for each session with a running process, the meta files of its subagents in `~/.claude/projects/` and the creation and last-write times of their transcripts, which are never opened;
@@ -108,7 +122,9 @@ The host of the `origin` remote of a project decides which of the two reads it: 
 
 The issues it reads are those of the repositories on github.com that the account `gh` is signed in to can push to. For each of them it asks GitHub for the repository, to learn that, and then for its open issues; apart from the listing of pull requests, it sends nothing else.
 
-It never changes a working tree, branch, stash, session or skill. The only files it writes on request are its own: `settings.json`, when a setting is changed on the settings page, and `references.json`, when a branch is kept as reference or no longer kept.
+It deletes local branches with `git branch -D`, only when "Delete" is confirmed in the dialog that names them.
+
+It changes nothing else: no working tree, stash, remote branch, session or skill. The only files it writes on request are its own: `settings.json`, when a setting is changed on the settings page, and `references.json`, when a branch is kept as reference or no longer kept.
 
 From a commit selected in the lane graph, "Discuss in Claude" asks the Claude desktop app for a new Claude Code session about the branch of that commit, in the checkout of the branch and with a prompt ready to send. The cockpit only opens the link; what the session then does is outside it.
 

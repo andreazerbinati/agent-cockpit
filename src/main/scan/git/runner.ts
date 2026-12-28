@@ -60,14 +60,20 @@ export interface Git {
    */
   read(repoPath: string, args: readonly string[], options?: ReadOptions): Promise<GitResult>
   /**
-   * The only writing operation: fetches `refs/heads/*` of `origin` into `refs/remotes/origin/*`
-   * and prunes the ones that are gone. Nothing else is written: no local branch, no tag, no
-   * `FETCH_HEAD`, no garbage collection.
+   * Fetches `refs/heads/*` of `origin` into `refs/remotes/origin/*` and prunes the ones that are
+   * gone. Nothing else is written: no local branch, no tag, no `FETCH_HEAD`, no garbage collection.
+   * With `deleteBranch`, the only writing operation.
    */
   fetchPrune(repoPath: string): Promise<GitResult>
+  /**
+   * Deletes one local branch, merged or not: every check but git's own is up to the caller. Git
+   * refuses a branch that is checked out in any worktree. Rejects, without starting a process, a name
+   * git could read as anything but that branch.
+   */
+  deleteBranch(repoPath: string, name: string): Promise<GitResult>
 }
 
-/** What the readers of facts and graphs need: they cannot reach `fetchPrune`. */
+/** What the readers of facts and graphs need: they cannot reach the writing operations. */
 export type GitReader = Pick<Git, 'read'>
 
 export interface CreateGitOptions {
@@ -140,6 +146,11 @@ interface Rule {
   format?: boolean
   /** Accepts `--merged=`, `--no-merged=` and `--contains=` with a revision. */
   revisionOptions?: boolean
+  /**
+   * Accepts `--exclude=` with a ref under `refs/` (no wildcard, so it leaves out that ref only) and,
+   * right after one, `--all`.
+   */
+  allButExcluded?: boolean
   /** Positional arguments the subcommand accepts. */
   positional?: (value: string) => boolean
   /** Accepts the literal `--` as the last argument. */
@@ -148,9 +159,10 @@ interface Rule {
 
 const COUNT_OPTION = /^-\d+$/
 const MAX_COUNT_OPTIONS: readonly RegExp[] = [/^-n\d+$/, /^--max-count=\d+$/]
+const EXCLUDE_OPTION = '--exclude='
 const REVISION_OPTION = /^--(merged|no-merged|contains)=(.+)$/s
 
-/** What each subcommand accepts after its verb, derived from the callers in `facts.ts` and `graph.ts`. */
+/** What each subcommand accepts after its verb, derived from the callers in this folder. */
 const RULES: Readonly<Record<string, Rule>> = {
   'symbolic-ref': { flags: ['--short', '-q', '--quiet'], positional: isHeadOrRef },
   'for-each-ref': { flags: [], format: true, revisionOptions: true, positional: isRefUnderRefs },
@@ -159,6 +171,7 @@ const RULES: Readonly<Record<string, Rule>> = {
   'rev-parse': { flags: ['--absolute-git-dir'] },
   'rev-list': {
     flags: ['--count', '--not', '--remotes'],
+    allButExcluded: true,
     positional: (v) => isRevision(v) || isExclusionOrRange(v)
   },
   'merge-base': { flags: ['--is-ancestor'], positional: isRevision },
@@ -177,10 +190,14 @@ const RULES: Readonly<Record<string, Rule>> = {
 /** Subcommands `read` accepts. Verb-restricted ones are in `ALLOWED_VERBS`. */
 export const ALLOWED_SUBCOMMANDS: readonly string[] = Object.keys(RULES)
 
-function isAllowedOption(rule: Rule, arg: string): boolean {
+function isAllowedOption(rule: Rule, arg: string, previous: string | undefined): boolean {
   if (rule.flags.includes(arg)) return true
   if (rule.patterns?.some((pattern) => pattern.test(arg))) return true
   if (rule.format && arg.startsWith('--format=')) return isSafeFormat(arg.slice('--format='.length))
+  if (rule.allButExcluded) {
+    if (arg.startsWith(EXCLUDE_OPTION)) return isRefUnderRefs(arg.slice(EXCLUDE_OPTION.length))
+    if (arg === '--all') return previous?.startsWith(EXCLUDE_OPTION) === true
+  }
   if (rule.revisionOptions) {
     const match = REVISION_OPTION.exec(arg)
     if (match) return isRevision(match[2] ?? '')
@@ -215,7 +232,9 @@ export function assertReadAllowed(args: readonly string[]): void {
         throw new GitNotAllowedError('"--" is not accepted here', args)
       }
     } else if (arg.startsWith('-')) {
-      if (!isAllowedOption(rule, arg)) throw new GitNotAllowedError(`option "${arg.slice(0, 40)}" is not allowed`, args)
+      if (!isAllowedOption(rule, arg, rest[index - 1])) {
+        throw new GitNotAllowedError(`option "${arg.slice(0, 40)}" is not allowed`, args)
+      }
     } else {
       positionals += 1
       if (rule.positional === undefined || !rule.positional(arg)) {
@@ -366,6 +385,14 @@ export function createGit(binaryPath: string, options: CreateGitOptions = {}): G
       return limit(() =>
         spawnGit(binaryPath, [...HARDENING_OPTIONS, '-C', repoPath, ...FETCH_PRUNE_ARGS], env, FETCH_TIMEOUT_MS)
       )
+    },
+    deleteBranch(repoPath, name) {
+      // `git branch` expands `@`, as in `@{-1}`, to another branch.
+      const args = ['branch', '-D', '--', name]
+      if (name === '@' || !isRefUnderRefs(`refs/heads/${name}`)) {
+        return Promise.reject(new GitNotAllowedError('not the name of a branch', args))
+      }
+      return limit(() => spawnGit(binaryPath, [...HARDENING_OPTIONS, '-C', repoPath, ...args], env, defaultTimeout))
     }
   }
 }

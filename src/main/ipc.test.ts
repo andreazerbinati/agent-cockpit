@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { MAX_DELETIONS } from '@shared/deletion'
 import { CHANNELS } from '@shared/ipc'
 import { MAX_LONG_LIVED, MAX_SCAN_EXCLUDE } from '@shared/settings'
 import type { Cockpit } from './cockpit'
@@ -177,7 +178,9 @@ describe('registerIpc', () => {
       refreshNetwork: vi.fn().mockResolvedValue(undefined),
       getGraph: vi.fn().mockResolvedValue('graph'),
       keepAsReference: vi.fn().mockResolvedValue(undefined),
-      stopKeeping: vi.fn().mockResolvedValue(undefined)
+      stopKeeping: vi.fn().mockResolvedValue(undefined),
+      countLostCommits: vi.fn().mockResolvedValue('lost'),
+      deleteBranches: vi.fn().mockResolvedValue('deletions')
     }
     const opener = {
       openSession: vi.fn().mockResolvedValue(undefined),
@@ -272,6 +275,36 @@ describe('registerIpc', () => {
     expect(() => call(CHANNELS.stopKeeping, '/dev/a', undefined)).toThrow(TypeError)
     expect(cockpit.keepAsReference).not.toHaveBeenCalled()
     expect(cockpit.stopKeeping).not.toHaveBeenCalled()
+  })
+
+  it('forwards the branches to delete with their two fields only', async () => {
+    const { cockpit, call } = setup()
+    const targets = [
+      { branch: 'a', tip: 'abc123' },
+      { branch: 'b', tip: 'def456' }
+    ]
+    const sent = targets.map((target) => ({ ...target, force: true }))
+    expect(await call(CHANNELS.countLostCommits, '/dev/a', sent)).toBe('lost')
+    expect(cockpit.countLostCommits).toHaveBeenCalledWith('/dev/a', targets)
+    expect(await call(CHANNELS.deleteBranches, '/dev/a', sent)).toBe('deletions')
+    expect(cockpit.deleteBranches).toHaveBeenCalledWith('/dev/a', targets)
+  })
+
+  it.each([
+    ['no project', [undefined, [{ branch: 'a', tip: 'abc' }]]],
+    ['no list', ['/dev/a', undefined]],
+    ['an empty list', ['/dev/a', []]],
+    ['a list that is too long', ['/dev/a', new Array(MAX_DELETIONS + 1).fill({ branch: 'a', tip: 'abc' })]],
+    ['a list with a hole', ['/dev/a', new Array(1)]],
+    ['names without a tip', ['/dev/a', ['a']]],
+    ['an empty name', ['/dev/a', [{ branch: '', tip: 'abc' }]]],
+    ['a tip that is not a string', ['/dev/a', [{ branch: 'a', tip: 7 }]]]
+  ])('rejects a deletion with %s without calling the service', (_name, args) => {
+    const { cockpit, call } = setup()
+    expect(() => call(CHANNELS.countLostCommits, ...args)).toThrow(TypeError)
+    expect(() => call(CHANNELS.deleteBranches, ...args)).toThrow(TypeError)
+    expect(cockpit.countLostCommits).not.toHaveBeenCalled()
+    expect(cockpit.deleteBranches).not.toHaveBeenCalled()
   })
 
   it('forwards the settings channels, and never a path to add', async () => {

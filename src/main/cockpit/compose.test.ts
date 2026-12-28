@@ -8,6 +8,8 @@ vi.mock('./cockpit', () => ({ createCockpit: vi.fn(), systemTimers: {} }))
 vi.mock('../scan/git', () => ({
   createGit: vi.fn(() => 'runner'),
   countCommitsBetween: vi.fn(),
+  countLostCommits: vi.fn(),
+  deleteBranchAt: vi.fn(),
   discoverPerimeter: vi.fn(),
   readProjectFacts: vi.fn(),
   readProjectGraph: vi.fn()

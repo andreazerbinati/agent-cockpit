@@ -1,3 +1,4 @@
+import type { BranchAtTip, BranchDeletion, LostCommits } from './deletion'
 import type { DiscussAction } from './discussion'
 import type { ProjectGraph, Snapshot } from './model'
 import type { AutoFetchMinutes, BranchRules, OpenApplications, ScanOptions, SettingsView } from './settings'
@@ -8,8 +9,9 @@ export type OpenTarget = 'editor' | 'terminal' | 'finder'
 
 /**
  * API exposed by the preload script as `window.cockpit`.
- * The cockpit is read-only: nothing here changes a working tree, branch, stash or session. The only
- * files it writes on request are its own `settings.json` and `references.json`.
+ * The cockpit changes a repository in two ways only: `refreshNetwork` updates its remote-tracking
+ * branches and `deleteBranches` deletes local branches. Nothing here changes a working tree, stash or
+ * session. The only files it writes on request are its own `settings.json` and `references.json`.
  */
 export interface CockpitApi {
   /** The current snapshot; at launch it may be the copy saved at the previous run. */
@@ -62,6 +64,19 @@ export interface CockpitApi {
   keepAsReference(projectId: string, branch: string, tip: string, note: string): Promise<void>
   /** Removes the mark of a branch together with its note. Resolves as `keepAsReference` does. */
   stopKeeping(projectId: string, branch: string): Promise<void>
+  /**
+   * For each of `branches`, in their order, the commits that would be lost if all of them were deleted.
+   * A branch whose work is in a long-lived branch or in a merged merge request loses none.
+   */
+  countLostCommits(projectId: string, branches: BranchAtTip[]): Promise<LostCommits[]>
+  /**
+   * Deletes local branches one by one, merged or not, never the ones on the remote. The developer has
+   * confirmed each of them on its `tip`. A branch stays, with the reason in its `refusal`, when it has
+   * moved since, when it is long-lived, and when git refuses, as for one that is checked out; the
+   * others are deleted all the same. Resolves, in the order of `branches`, when the project has been
+   * read again.
+   */
+  deleteBranches(projectId: string, branches: BranchAtTip[]): Promise<BranchDeletion[]>
   /** The settings in effect, read from `settings.json` now. */
   getSettings(): Promise<SettingsView>
   /**
@@ -112,6 +127,8 @@ export const CHANNELS = {
   openDigestArtifact: 'cockpit:open-digest-artifact',
   keepAsReference: 'cockpit:keep-as-reference',
   stopKeeping: 'cockpit:stop-keeping',
+  countLostCommits: 'cockpit:count-lost-commits',
+  deleteBranches: 'cockpit:delete-branches',
   getSettings: 'cockpit:get-settings',
   addScanFolders: 'cockpit:add-scan-folders',
   removeScanFolder: 'cockpit:remove-scan-folder',

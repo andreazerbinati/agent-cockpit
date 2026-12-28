@@ -1,3 +1,4 @@
+import { canDelete } from '@shared/deletion'
 import { DISCUSSION_REJECTION_TEXT, discussionPrompt, resolveDiscussion } from '@shared/discussion'
 import type { CockpitApi, OpenTarget } from '@shared/ipc'
 import type { Branch, ClassVerdict, Millis, Project, ProjectGraph, Snapshot } from '@shared/model'
@@ -331,6 +332,32 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
         verdict: branch.reference?.held ? before : branch.verdict,
         reference: null
       })
+    },
+    async countLostCommits(projectId, branches) {
+      await sleep(step)
+      return branches.map(({ branch: name }) => {
+        const branch = findBranch(projectId, name)
+        // A worktree on the branch still holds its commits.
+        const held = !branch.unmerged || branch.checkedOutInMain || branch.worktreePath !== null
+        return { branch: name, commits: held ? 0 : branch.localOnlyCommits }
+      })
+    },
+    async deleteBranches(projectId, branches) {
+      await sleep(step)
+      const deletions = branches.map((target) => {
+        const branch = findBranch(projectId, target.branch)
+        const checkout = branch.checkedOutInMain ? projectId : branch.worktreePath
+        let refusal: string | null = null
+        if (!canDelete(branch)) refusal = 'long-lived branches are never deleted'
+        else if (checkout) refusal = `cannot delete branch '${branch.name}' used by worktree at '${checkout}'`
+        return { ...target, refusal }
+      })
+      const gone = new Set(deletions.filter((d) => d.refusal === null).map((d) => d.branch))
+      patchProjects([projectId], (p) => {
+        const project = { ...p, readAt: clock(), branches: p.branches.filter((b) => !gone.has(b.name)) }
+        return { ...project, active: isActive(project) }
+      })
+      return deletions
     },
     async getSettings() {
       await sleep(0)
