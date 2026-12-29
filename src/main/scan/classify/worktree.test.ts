@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { branch, classifyWith, daysAgo, mergeRequest, tree, worktree } from './factories'
 import type { TreeState } from '@shared/model'
+import { describeReason } from '@shared/reasons'
 
 describe('worktree rule 1: missing', () => {
   it('is safe', () => {
@@ -9,9 +10,14 @@ describe('worktree rule 1: missing', () => {
     expect(p.worktrees[0]?.unmerged).toBe(false)
   })
 
-  it('wins over a worktree of the Claude app and over a lock', () => {
-    const p = classifyWith([worktree({ missing: true, sha: null, tree: null, origin: 'claude-app', locked: true })])
+  it('wins over a worktree of the Claude app', () => {
+    const p = classifyWith([worktree({ missing: true, sha: null, tree: null, appManaged: 'session' })])
     expect(p.worktrees[0]?.verdict.reason).toBe('worktree-missing')
+  })
+
+  it('is keep when it is locked, since git does not remove its record', () => {
+    const p = classifyWith([worktree({ missing: true, sha: null, tree: null, appManaged: 'name', locked: true })])
+    expect(p.worktrees[0]?.verdict).toEqual({ class: 'keep', reason: 'locked' })
   })
 
   it('is not made keep by recent use and does not touch its branch', () => {
@@ -26,17 +32,25 @@ describe('worktree rule 1: missing', () => {
 
 describe('worktree rule 2: managed by the Claude app', () => {
   it('is keep', () => {
-    const p = classifyWith([worktree({ origin: 'claude-app' })])
-    expect(p.worktrees[0]?.verdict).toEqual({ class: 'keep', reason: 'claude-app-managed' })
+    const p = classifyWith([worktree({ appManaged: 'session' })])
+    expect(p.worktrees[0]?.verdict).toEqual({ class: 'keep', reason: 'claude-app-managed', data: { by: 'session' } })
+  })
+
+  it('does not hold for one the app created and does not use', () => {
+    const p = classifyWith([
+      worktree({ origin: 'claude-app' }),
+      worktree({ origin: 'claude-app', tree: tree({ modified: 1 }) })
+    ])
+    expect(p.worktrees.map((w) => w.verdict.reason)).toEqual(['detached-on-remote', 'uncommitted-work'])
   })
 
   it('wins over a lock', () => {
-    const p = classifyWith([worktree({ origin: 'claude-app', locked: true })])
+    const p = classifyWith([worktree({ appManaged: 'name', locked: true })])
     expect(p.worktrees[0]?.verdict.reason).toBe('claude-app-managed')
   })
 
   it('stays keep when dirty', () => {
-    const p = classifyWith([worktree({ origin: 'claude-app', tree: tree({ modified: 4 }) })])
+    const p = classifyWith([worktree({ appManaged: 'session', tree: tree({ modified: 4 }) })])
     expect(p.worktrees[0]?.verdict.reason).toBe('claude-app-managed')
   })
 })
@@ -45,6 +59,11 @@ describe('worktree rule 3: locked', () => {
   it('is keep', () => {
     const p = classifyWith([worktree({ locked: true })])
     expect(p.worktrees[0]?.verdict).toEqual({ class: 'keep', reason: 'locked' })
+  })
+
+  it('has the reason of the lock', () => {
+    const { verdict } = classifyWith([worktree({ locked: true, lockReason: 'on a USB disk' })]).worktrees[0]!
+    expect(describeReason(verdict)).toBe('Locked: on a USB disk')
   })
 
   it('wins over a failed git status', () => {

@@ -1,7 +1,7 @@
 import type { Git, GitReader } from './runner'
 
 /** Git's own words for a failure: the first line, without the `error: ` or `fatal: ` before it. */
-function gitReason(stderr: string): string {
+export function gitReason(stderr: string): string {
   const line = stderr.split('\n').find((part) => part.trim() !== '') ?? ''
   return line.trim().replace(/^(error|fatal): /, '')
 }

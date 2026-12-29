@@ -14,17 +14,17 @@ export interface WorktreeInput {
 export function classifyWorktree(input: WorktreeInput): ClassVerdict {
   const { worktree: w, branchVerdict, now, options } = input
 
-  // 1: only the git record is left
-  if (w.missing) return verdict('safe', 'worktree-missing')
+  // 1: only the git record is left. Git does not remove the record of a locked one
+  if (w.missing && !w.locked) return verdict('safe', 'worktree-missing')
 
   const tree = w.tree
   let result: ClassVerdict
-  if (w.origin === 'claude-app') {
-    // 2: the app owns the folder (its reuse pool or a session), so it is not the developer's to
-    // clean up. Checked before the tree: uncommitted files in it do not change that
-    result = verdict('keep', 'claude-app-managed')
+  if (!w.missing && w.appManaged !== null) {
+    // 2: a session of the app works in the folder, so it is not the developer's to clean up.
+    // Checked before the tree: uncommitted files in it do not change that
+    result = verdict('keep', 'claude-app-managed', { by: w.appManaged })
   } else if (w.locked) {
-    result = verdict('keep', 'locked')
+    result = verdict('keep', 'locked', { lockReason: w.lockReason ?? undefined })
   } else if (tree === null || !tree.statusOk) {
     result = verdict('review', 'status-failed')
   } else if (tree.modified > 0 || tree.untracked > 0 || tree.ops.length > 0) {

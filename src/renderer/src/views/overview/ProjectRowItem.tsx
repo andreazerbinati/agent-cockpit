@@ -9,6 +9,7 @@ import { LinkButton } from '../../components/Button'
 import { ProjectStateMark } from '../../components/ProjectStateMark'
 import { SessionChip } from '../../components/SessionChip'
 import { SnoozedCount } from '../../components/Snooze'
+import type { WorktreesEntry } from '../worktrees/WorktreesView'
 
 /** Column template shared by the header and the rows. Below the `wide` breakpoint the sessions move to a second line. */
 export const ROW_GRID =
@@ -48,7 +49,15 @@ function ClassCount({ cls, count, note }: { cls: ItemClass; count: number; note:
   )
 }
 
-export function ProjectRowItem({ row, onOpen }: { row: ProjectRow; onOpen: (id: string) => void }) {
+export function ProjectRowItem({
+  row,
+  onOpen,
+  onOpenWorktrees
+}: {
+  row: ProjectRow
+  onOpen: (id: string) => void
+  onOpenWorktrees: (entry: WorktreesEntry) => void
+}) {
   const api = useCockpit()
   const now = useNow()
   const { project, sessions, snoozed, counts } = row
@@ -116,16 +125,27 @@ export function ProjectRowItem({ row, onOpen }: { row: ProjectRow; onOpen: (id: 
         </div>
 
         <div
-          className={`text-sm ${dim}`}
+          className={`relative z-10 justify-self-start text-sm ${dim}`}
           title={withNote(`${counts.extraWorktrees} extra worktrees, ${counts.dirtyWorktrees} with uncommitted changes`)}
         >
           {counts.extraWorktrees === 0 ? (
             DASH
           ) : (
             <>
-              <span className="text-fg">{counts.extraWorktrees}</span>
+              <LinkButton
+                aria-label={`Show the ${plural(counts.extraWorktrees, 'extra worktree')} of ${project.name}`}
+                onClick={() => onOpenWorktrees({ projectId: project.id, dirtyOnly: false })}
+              >
+                {counts.extraWorktrees}
+              </LinkButton>
               {counts.dirtyWorktrees > 0 && (
-                <span className="ml-1.5 text-muted">{counts.dirtyWorktrees} dirty</span>
+                <LinkButton
+                  className="ml-1.5 text-muted"
+                  aria-label={`Show the ${plural(counts.dirtyWorktrees, 'dirty worktree')} of ${project.name}`}
+                  onClick={() => onOpenWorktrees({ projectId: project.id, dirtyOnly: true })}
+                >
+                  {counts.dirtyWorktrees} dirty
+                </LinkButton>
               )}
             </>
           )}

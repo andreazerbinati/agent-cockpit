@@ -4,16 +4,18 @@ import type { ProjectGraph, Snapshot } from './model'
 import type { AutoFetchMinutes, BranchRules, OpenApplications, ScanOptions, SettingsView } from './settings'
 import type { SkillsRead } from './skills'
 import type { SnoozeChoice } from './snooze'
+import type { WorktreeDeletion, WorktreeInspection, WorktreeRef, WorktreeTarget } from './worktree-deletion'
 
 /** Where a path can be opened. */
 export type OpenTarget = 'editor' | 'terminal' | 'finder'
 
 /**
  * API exposed by the preload script as `window.cockpit`.
- * The cockpit changes a repository in two ways only: `refreshNetwork` updates its remote-tracking
- * branches and `deleteBranches` deletes local branches. Nothing here changes a working tree, stash or
- * session. The only files it writes on request are its own `settings.json`, `references.json` and
- * `snoozes.json`.
+ * The cockpit changes a repository in three ways only: `refreshNetwork` updates its remote-tracking
+ * branches, `deleteBranches` deletes local branches, and `deleteWorktrees` deletes extra worktrees with
+ * the files in them and, when asked, their local branches. Nothing here changes a main checkout, a
+ * worktree that stays, a stash or a session. The only files it writes on request are its own
+ * `settings.json`, `references.json` and `snoozes.json`.
  */
 export interface CockpitApi {
   /** The current snapshot; at launch it may be the copy saved at the previous run. */
@@ -86,6 +88,20 @@ export interface CockpitApi {
    * read again.
    */
   deleteBranches(projectId: string, branches: BranchAtTip[]): Promise<BranchDeletion[]>
+  /**
+   * Reads the worktrees and their projects again and says, in the order of `worktrees`, whether each
+   * can be deleted and what would be lost if all those that can were.
+   */
+  inspectWorktrees(worktrees: WorktreeRef[]): Promise<WorktreeInspection[]>
+  /**
+   * Deletes extra worktrees one by one, also of different projects, with every file in them. The
+   * developer has confirmed each of them on its `state`. A worktree stays, with the reason in its
+   * `refusal`, when it has changed since, when it is locked, when a session is running in it, when
+   * another checkout is inside it, and when git refuses; the others are deleted all the same. A target
+   * with a `branch` has it deleted after the worktree, by the rules of `deleteBranches`. Resolves, in
+   * the order of `targets`, when the projects have been read again.
+   */
+  deleteWorktrees(targets: WorktreeTarget[]): Promise<WorktreeDeletion[]>
   /** The settings in effect, read from `settings.json` now. */
   getSettings(): Promise<SettingsView>
   /**
@@ -140,6 +156,8 @@ export const CHANNELS = {
   stopKeeping: 'cockpit:stop-keeping',
   countLostCommits: 'cockpit:count-lost-commits',
   deleteBranches: 'cockpit:delete-branches',
+  inspectWorktrees: 'cockpit:inspect-worktrees',
+  deleteWorktrees: 'cockpit:delete-worktrees',
   getSettings: 'cockpit:get-settings',
   addScanFolders: 'cockpit:add-scan-folders',
   removeScanFolder: 'cockpit:remove-scan-folder',

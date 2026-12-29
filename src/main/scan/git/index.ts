@@ -3,5 +3,7 @@ export type { Git, GitReader, GitResult, CreateGitOptions, ReadOptions } from '.
 export { discoverPerimeter, discoverProjects } from './discover'
 export type { DiscoverOptions, PerimeterDiscovery } from './discover'
 export { countLostCommits, deleteBranchAt } from './delete-branch'
+export { countCommitsLostWith, readWorktreeState, removeWorktreeAt } from './remove-worktree'
+export type { WorktreeState, WorktreeStateRead } from './remove-worktree'
 export { countCommitsBetween, readProjectFacts } from './facts'
 export { readProjectGraph } from './graph'

@@ -1,6 +1,6 @@
 # Agent Cockpit
 
-Agent Cockpit is a macOS app that shows every git repository under the folders you choose that has open Claude Code sessions, on the computer or in the cloud, extra worktrees or unmerged branches, with the class of each branch and worktree. It changes a repository in two ways only, both on request: it fetches, and it deletes the local branches you select. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself. It is built with Electron, React and TypeScript.
+Agent Cockpit is a macOS app that shows every git repository under the folders you choose that has open Claude Code sessions, on the computer or in the cloud, extra worktrees or unmerged branches, with the class of each branch and worktree. It changes a repository in three ways only, all on request: it fetches, it deletes the local branches you select, and it deletes the extra worktrees you select. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself. It is built with Electron, React and TypeScript.
 
 ## Install
 
@@ -44,8 +44,9 @@ Repositories:
 
 - **Some repositories are not found:** bare ones, submodules, and those reached only through a symbolic link to a folder.
 - **The long-lived branches and the thresholds are the same for every project.**
-- **A worktree in `.claude/worktrees` whose name has the form `quick-owl-0a1b2c` is Keep as long as its folder exists**, whoever created it, because the cockpit takes it for one that the Claude app manages.
-- **Worktrees and stashes are only shown.** They cannot be removed from the cockpit.
+- **Without the Claude app's list of worktrees, the cockpit goes by the name of the folder:** a worktree in `.claude/worktrees` whose name has the form `quick-owl-0a1b2c` is then Keep as long as its folder exists, whoever created it. See [The Claude app's session records](#the-claude-apps-session-records).
+- **A locked worktree cannot be deleted from the cockpit.** Unlock it first with `git worktree unlock`.
+- **Stashes are only shown.** They cannot be removed from the cockpit.
 
 The app:
 
@@ -171,9 +172,36 @@ Only local branches are deleted, with `git branch -D`, never the ones on the rem
 
 - it is long-lived: these have no checkbox;
 - it has moved since the dialog opened;
-- git refuses, as for a branch that is checked out in the main checkout or in a worktree, also one whose folder is gone. The cockpit does not remove the worktree or switch branch.
+- git refuses, as for a branch that is checked out in the main checkout or in a worktree, also one whose folder is gone. The worktree is deleted from its own page (see [Deleting worktrees](#deleting-worktrees)); the cockpit never switches branch.
 
 The others are deleted all the same. The cockpit then lists the hash of each deleted branch, until the list is dismissed or the project is closed: `git branch <name> <hash>` brings the branch back while git still has its commits.
+
+## Deleting worktrees
+
+"Worktrees" in the top bar lists the extra worktrees of every project, never a main checkout. The filters are the project, the class and "Dirty only", which keeps those with modified or untracked files. In the overview, the numbers of the Worktrees column open the page on the worktrees they count.
+
+"Select" adds a checkbox to each worktree, also of different projects, and "Select all safe to clean" picks the Safe to clean ones on the page. A worktree has no usable checkbox, and its row says why, when it is locked or when a session is running in it. The worktrees made by the Claude app or by Claude Code can be selected like any other.
+
+"Delete…" always asks for a confirmation first. The cockpit reads the selected worktrees again, and the dialog names each one with its project, sets apart those that are not Safe to clean, with class and reason, and says for each:
+
+- how many modified and untracked files would be lost, and any operation in progress, such as a rebase;
+- the ignored files by name, such as `.env`, and the ignored folders, such as `node_modules`: git deletes both without a warning;
+- the commits of a detached HEAD that nothing else holds;
+- the open sessions that still point to it.
+
+Files that git does not track, and changes that were not committed, cannot be brought back.
+
+"Also delete its local branch", off by default, deletes the branch of each worktree too, once the worktree is gone. The dialog then counts the commits that would be lost with the branches. A long-lived branch is never deleted.
+
+The worktrees are deleted one by one with `git worktree remove`, with `--force` only for one whose modified or untracked files the dialog showed. A worktree stays, and the page says why, when:
+
+- it has changed since the dialog read it;
+- a session has started to run in it, or the open sessions could not be read;
+- it has been locked;
+- another checkout is inside it and is not deleted with it;
+- git refuses, as for a worktree with submodules.
+
+The others are deleted all the same, and one that stays is still selected if it can be tried again. The cockpit then lists the commit of each deleted worktree that was on a detached HEAD, and the hash of each deleted branch, until the list is dismissed or the page is closed. `git worktree add <folder> <branch or hash>` brings back the committed files.
 
 ## Checks
 
@@ -191,6 +219,7 @@ It reads:
 - the Claude desktop app's session records, and the pid files in `~/.claude/sessions/`;
 - for each open session, the end of its transcript in `~/.claude/projects/`, to find the folder and the branch it last worked in: only those two values are kept, never the conversation;
 - for each session with a running process, the meta files of its subagents in `~/.claude/projects/` and the creation and last-write times of their transcripts, which are never opened;
+- the Claude desktop app's list of the worktrees it created (see [The Claude app's session records](#the-claude-apps-session-records));
 - the list of cloud sessions in the cache of the Claude desktop app (see [The cloud sessions](#the-cloud-sessions));
 - the front matter of the Markdown files in the knowledge folder (the digests); the rest of each file is never read;
 - when the skill inspector is opened or refreshed, the skill folders of the three agents, and the skill uses in `~/.claude.json` (see below).
@@ -203,7 +232,9 @@ The issues it reads are those of the repositories on github.com that the account
 
 It deletes local branches with `git branch -D`, only when "Delete" is confirmed in the dialog that names them.
 
-It changes nothing else: no working tree, stash, remote branch, session or skill. The only files it writes on request are its own: `settings.json`, when a setting is changed on the settings page, `references.json`, when a branch is kept as reference or no longer kept, and `snoozes.json`, when a session is snoozed or brought back; it also removes from `snoozes.json` the snoozes that have ended.
+It deletes extra worktrees, with every file in them, with `git worktree remove`, only when the deletion is confirmed in the dialog that names them.
+
+It changes nothing else: no main checkout, no worktree that stays, no stash, remote branch, session or skill. The only files it writes on request are its own: `settings.json`, when a setting is changed on the settings page, `references.json`, when a branch is kept as reference or no longer kept, and `snoozes.json`, when a session is snoozed or brought back; it also removes from `snoozes.json` the snoozes that have ended.
 
 From a commit selected in the lane graph, "Discuss in Claude" asks the Claude desktop app for a new Claude Code session about the branch of that commit, in the checkout of the branch and with a prompt ready to send. The cockpit only opens the link; what the session then does is outside it.
 
@@ -237,6 +268,8 @@ Open sessions come from two places, and their last branch from a third:
 | Transcript: `cwd`, `gitBranch`, `isSidechain` | The last branch and its folder, from the last entry that is not of a subagent |
 
 The transcript names the branch of the folder the session works in, even while its shell is in another worktree. So, for a worktree other than the checkout of the session, the last branch shown is the one git has there now; for a worktree that was removed, it is the one in the transcript, which may be that of the session's checkout. At most the last 4 MB of a transcript are read; when they do not say, or the transcript is missing, the branch comes from the record, and is a dash when the record has none.
+
+The app also keeps a list of the worktrees it created, `~/Library/Application Support/Claude/git-worktrees.json`. For each entry of `worktrees` the cockpit uses only two fields: `path`, and `leasedBy`, the id of the session that uses the worktree. A worktree used by an open session is Keep; one that no session uses, or whose session was archived, is classed like any other. When the sessions could not all be read, a worktree with a session in the list counts as used. When the file is missing or its format is not known, with no warning, the cockpit goes by the name of the folder. The cockpit never writes this file.
 
 These formats are internal to the Claude app and to Claude Code. Anthropic does not document them, and any update can change them.
 
@@ -293,7 +326,7 @@ Not shown: the skills built into Claude Code itself, which are not files; the co
 - `src/main/scan/git`: discovery, local read, commit graph.
 - `src/main/scan/classify`: class rules, pure.
 - `src/main/scan/network`: merge requests through `glab` and pull requests of github.com repositories through `gh`, saved per project, and open issues through `gh`.
-- `src/main/sessions`: session reader; `src/main/sessions/cloud`: the cloud sessions, from the cache of the Claude app.
+- `src/main/sessions`: session reader, and the Claude app's list of its worktrees; `src/main/sessions/cloud`: the cloud sessions, from the cache of the Claude app.
 - `src/main/digests`: digest reader.
 - `src/main/skills`: skill reader.
 - `src/main/cockpit`: builds the snapshot.

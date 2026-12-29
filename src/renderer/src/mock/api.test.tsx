@@ -273,6 +273,28 @@ describe('mock deletions', () => {
     expect(names).not.toContain('spike/grpc-gateway')
     expect(names).toEqual(expect.arrayContaining(['fix/retry-backoff', 'main']))
   })
+
+  it('deletes a worktree with its branch, and refuses one that changed or that is locked', async () => {
+    const api = createMockApi({ initialReadMs: null, stepMs: 1 })
+    let latest = await api.getSnapshot()
+    api.onSnapshot((s) => (latest = s))
+    const ferrite = () => latest.projects.find((p) => p.name === 'ferrite-cli')!
+    const refs = ferrite().worktrees.map(({ path }) => ({ projectId: ferrite().id, path }))
+    const inspected = await api.inspectWorktrees(refs)
+    const safe = inspected.find((i) => i.path.endsWith('/startup-time'))!
+    const locked = inspected.find((i) => i.path.endsWith('/docs'))!
+    expect(safe).toMatchObject({ refusal: null, branch: { branch: 'perf/startup-time' }, ignoredFiles: { names: ['.env'] } })
+    expect(locked.refusal).toMatch(/locked \(on the backup disk\)/)
+
+    const target = ({ projectId, path, state, branch }: typeof safe) => ({ projectId, path, state, branch })
+    const stale = await api.deleteWorktrees([{ ...target(safe), state: 'older' }])
+    expect(stale[0]?.refusal).toMatch(/changed since/)
+    const deletions = await api.deleteWorktrees([target(safe), target(locked)])
+    expect(deletions.map((d) => d.refusal)).toEqual([null, expect.stringMatching(/locked/)])
+    expect(deletions[0]?.branch?.refusal).toBeNull()
+    expect(ferrite().worktrees.map((w) => w.path)).not.toContain(safe.path)
+    expect(ferrite().branches.map((b) => b.name)).not.toContain('perf/startup-time')
+  })
 })
 
 describe('mock settings', () => {

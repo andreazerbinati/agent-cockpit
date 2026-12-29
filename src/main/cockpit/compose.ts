@@ -1,12 +1,15 @@
 import { classifyProject } from '../scan/classify'
 import {
   countCommitsBetween,
+  countCommitsLostWith,
   countLostCommits,
   createGit,
   deleteBranchAt,
   discoverPerimeter,
   readProjectFacts,
-  readProjectGraph
+  readProjectGraph,
+  readWorktreeState,
+  removeWorktreeAt
 } from '../scan/git'
 import {
   createGh,
@@ -19,6 +22,7 @@ import {
 import { createDigestReader } from '../digests'
 import { createReferenceStore } from '../references'
 import { createSessionReader } from '../sessions'
+import { createAppWorktreeReader } from '../sessions/app-worktrees'
 import { createSnoozeStore } from '../snoozes'
 import type { Snapshot } from '@shared/model'
 import {
@@ -60,7 +64,10 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
       fetchPrune: (path) => runner.fetchPrune(path),
       deleteBranch: (path, branch, tip) => deleteBranchAt(runner, path, branch, tip),
       countCommits: (path, from, to) => countCommitsBetween(runner, path, from, to),
-      countLostCommits: (path, tip, deleted) => countLostCommits(runner, path, tip, deleted)
+      countLostCommits: (path, tip, deleted) => countLostCommits(runner, path, tip, deleted),
+      readWorktreeState: (path, worktree) => readWorktreeState(runner, path, worktree),
+      removeWorktree: (path, worktree, state) => removeWorktreeAt(runner, path, worktree, state),
+      countCommitsLostWith: (path, tip, gone) => countCommitsLostWith(runner, path, tip, gone)
     }
   }
 
@@ -90,6 +97,7 @@ export function createDefaultCockpit(options: DefaultCockpitOptions): Cockpit {
     gh,
     classify: (facts, now, thresholds, marks) => classifyProject(facts, now, thresholds, marks),
     sessionReader: createSessionReader(),
+    appWorktreeReader: createAppWorktreeReader(),
     digestReader: createDigestReader(),
     mergeRequestStore: createMergeRequestStore(join(options.storeDirectory, 'merge-requests')),
     referenceStore: createReferenceStore(join(options.storeDirectory, 'references.json')),

@@ -75,8 +75,10 @@ export function worktree(overrides: Partial<WorktreeFacts> = {}): WorktreeFacts 
     branch: null,
     detached: true,
     locked: false,
+    lockReason: null,
     missing: false,
     origin: 'other',
+    appManaged: null,
     tree: tree(),
     localOnlyCommits: 0,
     ...overrides

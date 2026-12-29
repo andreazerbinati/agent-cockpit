@@ -119,8 +119,11 @@ const TEMPLATES: Record<ReasonCode, (data: Data) => string> = {
     `${describeCode(str(d, 'wrapped'), d)}; still checked out in the main checkout, switch branch to delete it`,
   'worktree-stays': (d) => `${describeCode(str(d, 'wrapped'), d)}; checked out in a worktree that stays`,
   'worktree-missing': () => 'folder no longer exists; only the git record is left',
-  'claude-app-managed': () => 'managed by the Claude app (reuse pool or a session)',
-  locked: () => 'locked',
+  'claude-app-managed': (d) =>
+    ({ session: 'used by an open session of the Claude app', name: 'managed by the Claude app, going by its folder name' })[
+      str(d, 'by')
+    ] ?? 'managed by the Claude app',
+  locked: (d) => (has(d, 'lockReason') ? `locked: ${str(d, 'lockReason')}` : 'locked'),
   'status-failed': () => 'git status failed here; inspect by hand',
   'uncommitted-work': (d) => {
     const parts: string[] = []

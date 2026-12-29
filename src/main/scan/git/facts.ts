@@ -30,6 +30,7 @@ const OPS: readonly (readonly [string, GitOperation])[] = [
 ]
 const TMP_PREFIXES = ['/tmp/', '/private/tmp/', '/var/folders/', '/private/var/folders/']
 const MAX_STASH_MESSAGE = 120
+const MAX_LOCK_REASON = 120
 const FULL_OR_ABBREVIATED_SHA = /^[0-9a-f]{4,64}$/i
 
 // ---------------------------------------------------------------- small helpers
@@ -139,7 +140,7 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-async function isDirectory(path: string): Promise<boolean> {
+export async function isDirectory(path: string): Promise<boolean> {
   try {
     return (await stat(path)).isDirectory()
   } catch {
@@ -148,6 +149,23 @@ async function isDirectory(path: string): Promise<boolean> {
 }
 
 // ---------------------------------------------------------------- tree state
+
+/** The operations in progress of the checkout whose git dir is `gitDir`. */
+async function operationsIn(gitDir: string): Promise<GitOperation[]> {
+  const found = new Set<GitOperation>()
+  await Promise.all(
+    OPS.map(async ([file, op]) => {
+      if (await exists(join(gitDir, file))) found.add(op)
+    })
+  )
+  return [...found].sort()
+}
+
+/** The operations in progress of a checkout; null when git does not say where its git dir is. */
+export async function readOperations(git: GitReader, path: string): Promise<GitOperation[] | null> {
+  const gitDir = await run(git, path, ['rev-parse', '--absolute-git-dir'])
+  return gitDir.ok ? operationsIn(gitDir.text) : null
+}
 
 export async function readTreeState(git: GitReader, path: string): Promise<TreeState> {
   const [status, gitDir] = await Promise.all([
@@ -158,13 +176,7 @@ export async function readTreeState(git: GitReader, path: string): Promise<TreeS
   const ops: GitOperation[] = []
   let activityAt = 0
   if (gitDir.ok) {
-    const found = new Set<GitOperation>()
-    await Promise.all(
-      OPS.map(async ([file, op]) => {
-        if (await exists(join(gitDir.text, file))) found.add(op)
-      })
-    )
-    ops.push(...[...found].sort())
+    ops.push(...(await operationsIn(gitDir.text)))
     const times = await Promise.all(
       ['index', 'HEAD', join('logs', 'HEAD')].map((f) =>
         stat(join(gitDir.text, f)).then(
@@ -186,12 +198,13 @@ export async function readTreeState(git: GitReader, path: string): Promise<TreeS
 
 // ---------------------------------------------------------------- worktree list
 
-interface ListedWorktree {
+export interface ListedWorktree {
   path: string
   head: string | null
   branch: string | null
   detached: boolean
   locked: boolean
+  lockReason: string | null
   prunable: boolean
 }
 
@@ -208,7 +221,15 @@ export function parseWorktreeList(text: string): ListedWorktree[] {
     const key = space === -1 ? line : line.slice(0, space)
     const value = space === -1 ? '' : line.slice(space + 1)
     if (key === 'worktree') {
-      current = { path: value, head: null, branch: null, detached: false, locked: false, prunable: false }
+      current = {
+        path: value,
+        head: null,
+        branch: null,
+        detached: false,
+        locked: false,
+        lockReason: null,
+        prunable: false
+      }
     } else if (current === null) {
       continue
     } else if (key === 'HEAD') {
@@ -217,6 +238,7 @@ export function parseWorktreeList(text: string): ListedWorktree[] {
       current.branch = value.replace('refs/heads/', '')
     } else if (key === 'detached' || key === 'locked' || key === 'prunable') {
       current[key] = true
+      if (key === 'locked' && value !== '') current.lockReason = [...value].slice(0, MAX_LOCK_REASON).join('')
     }
   }
   return trees
@@ -430,12 +452,16 @@ async function readFacts(
     tree: await readTreeState(git, repo)
   }
   const worktrees = await mapLimit(trees.slice(1), BRANCH_CONCURRENCY, async (t): Promise<WorktreeFacts> => {
+    const createdBy = worktreeOrigin(t.path)
     const base = {
       path: t.path,
       branch: t.branch,
       detached: t.detached,
       locked: t.locked,
-      origin: worktreeOrigin(t.path)
+      lockReason: t.lockReason,
+      origin: createdBy,
+      // By the name only: the cockpit corrects it when it can read the app's own list.
+      appManaged: createdBy === 'claude-app' ? ('name' as const) : null
     }
     if (t.prunable || !(await isDirectory(t.path))) {
       return { ...base, sha: null, missing: true, tree: null, localOnlyCommits: null }

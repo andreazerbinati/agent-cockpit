@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkoutsOf, isActiveProject, isInside, placeCloudSession, placeSession, workOf } from './session-join'
+import { checkoutsOf, followAppWorktrees, isActiveProject, isInside, placeCloudSession, placeSession, workOf } from './session-join'
 import { makeBranch, makeProject, makeWorktree } from './testing'
 
 describe('isInside', () => {
@@ -185,5 +185,41 @@ describe('placeCloudSession', () => {
   it('places nothing without a repository or without a clone of it', () => {
     expect(place(null).projectId).toBeNull()
     expect(place('github.com/acme/other').projectId).toBeNull()
+  })
+})
+
+describe('followAppWorktrees', () => {
+  const facts = makeProject('/dev/app', {
+    worktrees: [
+      makeWorktree('/wt/used'),
+      makeWorktree('/wt/archived', { origin: 'claude-app', appManaged: 'name' }),
+      makeWorktree('/wt/free', { origin: 'claude-app', appManaged: 'name' }),
+      makeWorktree('/wt/by-hand', { origin: 'claude', appManaged: 'name' })
+    ]
+  })
+  const of = (listed: Parameters<typeof followAppWorktrees>[1]): unknown[] =>
+    followAppWorktrees(facts, listed, (id) => id === 'local_open').worktrees.map((w) => [w.origin, w.appManaged])
+
+  it('lets the list of the app decide, and an open session only keep a worktree', () => {
+    const listed = new Map([
+      ['/wt/used', 'local_open'],
+      ['/wt/archived', 'local_archived'],
+      ['/wt/free', null]
+    ])
+    expect(of(listed)).toEqual([
+      ['claude-app', 'session'],
+      ['claude-app', null],
+      ['claude-app', null],
+      ['claude', null]
+    ])
+  })
+
+  it('goes by the folder names without the list', () => {
+    expect(of(null)).toEqual([
+      ['other', null],
+      ['claude-app', 'name'],
+      ['claude-app', 'name'],
+      ['claude', 'name']
+    ])
   })
 })

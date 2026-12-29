@@ -12,7 +12,10 @@ vi.mock('../scan/git', () => ({
   deleteBranchAt: vi.fn(),
   discoverPerimeter: vi.fn(),
   readProjectFacts: vi.fn(),
-  readProjectGraph: vi.fn()
+  readProjectGraph: vi.fn(),
+  countCommitsLostWith: vi.fn(),
+  readWorktreeState: vi.fn(),
+  removeWorktreeAt: vi.fn()
 }))
 vi.mock('../scan/classify', () => ({ classifyProject: vi.fn() }))
 vi.mock('../references', () => ({ createReferenceStore: vi.fn(() => 'references') }))

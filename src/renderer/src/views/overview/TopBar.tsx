@@ -16,7 +16,7 @@ import { ClassGlyph } from '../../components/ClassBadge'
 import { Button } from '../../components/Button'
 import { Spinner } from '../../components/Spinner'
 import { ThemeToggle } from '../../components/ThemeToggle'
-import { CloudDownIcon, GearIcon, InfoIcon, RefreshIcon, SearchIcon, SkillIcon, WarningIcon } from '../../components/icons'
+import { CloudDownIcon, GearIcon, InfoIcon, RefreshIcon, SearchIcon, SkillIcon, WarningIcon, WorktreeIcon } from '../../components/icons'
 
 export const FETCH_TOOLTIP =
   'Runs git fetch --prune in every project with a remote and reads its merge requests with glab and its open issues with gh. Nothing else uses the network, except the automatic fetch when the settings turn it on.'
@@ -117,12 +117,13 @@ interface TopBarProps {
   summary: Summary
   filter: string
   onFilterChange: (value: string) => void
+  onOpenWorktrees: () => void
   onOpenSkills: () => void
   onOpenSettings: () => void
 }
 
 export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
-  { snapshot, summary, filter, onFilterChange, onOpenSkills, onOpenSettings },
+  { snapshot, summary, filter, onFilterChange, onOpenWorktrees, onOpenSkills, onOpenSettings },
   filterRef
 ) {
   const api = useCockpit()
@@ -177,6 +178,9 @@ export const TopBar = forwardRef<HTMLInputElement, TopBarProps>(function TopBar(
             onClick={() => fireAndForget(api.refreshNetwork())}
           >
             Fetch &amp; merge requests
+          </Button>
+          <Button icon={<WorktreeIcon />} title="The extra worktrees of every project, and deleting them" onClick={onOpenWorktrees}>
+            Worktrees
           </Button>
           <Button
             icon={<SkillIcon />}
