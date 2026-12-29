@@ -130,6 +130,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
       ops?: GitOperation[]
       activity?: number
       locked?: boolean
+      lockReason?: string
       missing?: boolean
       unmerged?: boolean
       localOnly?: number
@@ -141,6 +142,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
       detached: o.branch === undefined && !o.missing,
       origin: o.origin ?? 'other',
       locked: o.locked ?? false,
+      lockReason: o.lockReason ?? null,
       missing: o.missing ?? false,
       tree: o.missing
         ? null
@@ -271,7 +273,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
     longLivedBranches: ['origin/main', 'origin/release/2.4'],
     mainCheckout: { path: harbor, branch: 'main', sha: fakeSha('harbor-main'), tree: makeTree({ activityAt: ago(40 * MIN) }) },
     worktrees: [
-      worktree(harborWt1, 'keep', 'claude-app-managed', undefined, {
+      worktree(harborWt1, 'keep', 'claude-app-managed', { by: 'session' }, {
         branch: 'fix/retry-backoff',
         origin: 'claude-app',
         modified: 3,
@@ -500,6 +502,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
   // ---------------------------------------------------------------------------------------------
   const ferrite = `${ROOT}/tools/ferrite-cli`
   const ferriteWt = `/private/tmp/ferrite-bisect-9f2c`
+  const ferriteSafeWt = `${ferrite}/.claude/worktrees/startup-time`
   const ferriteProject = makeProject({
     name: 'ferrite-cli',
     path: ferrite,
@@ -511,6 +514,17 @@ export function createMockSnapshot(now: Millis): Snapshot {
         activity: 7 * HOUR,
         unmerged: true,
         localOnly: 2
+      }),
+      worktree(ferriteSafeWt, 'safe', 'clean-branch', { branchReason: 'mr-merged', iid: 29, target: 'origin/main', date: '5 days ago' }, {
+        branch: 'perf/startup-time',
+        origin: 'claude',
+        activity: 5 * DAY
+      }),
+      worktree(`${ferrite}-wt/docs`, 'keep', 'locked', { lockReason: 'on the backup disk' }, {
+        branch: 'docs/man-pages',
+        activity: 20 * DAY,
+        locked: true,
+        lockReason: 'on the backup disk'
       })
     ],
     branches: [
@@ -530,7 +544,8 @@ export function createMockSnapshot(now: Millis): Snapshot {
           commitsAfter: 0
         }),
         tip: 5 * DAY,
-        upstream: true
+        upstream: true,
+        worktreePath: ferriteSafeWt
       }),
       longLived('main', DAY, true)
     ],
@@ -548,7 +563,7 @@ export function createMockSnapshot(now: Millis): Snapshot {
     path: orbit,
     mainCheckout: { path: orbit, branch: 'main', sha: fakeSha('orbit-main'), tree: makeTree({ activityAt: ago(3 * DAY) }) },
     worktrees: [
-      worktree(`${HOME}/.claude/worktrees/orbit-infra/nat-gateway`, 'review', 'worktree-missing', undefined, {
+      worktree(`${HOME}/.claude/worktrees/orbit-infra/nat-gateway`, 'safe', 'worktree-missing', undefined, {
         branch: 'tf/nat-gateway',
         origin: 'claude',
         missing: true

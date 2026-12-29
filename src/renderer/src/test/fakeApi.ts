@@ -3,7 +3,7 @@ import type { CockpitApi } from '@shared/ipc'
 import type { ProjectGraph, Snapshot } from '@shared/model'
 import type { SettingsView } from '@shared/settings'
 import type { SkillsRead } from '@shared/skills'
-import { makeSettings } from '../mock/factories'
+import { makeInspection, makeSettings } from '../mock/factories'
 
 type Spied = { [K in keyof CockpitApi]: Mock<CockpitApi[K]> }
 
@@ -54,6 +54,20 @@ export function createFakeApi(
     ),
     deleteBranches: vi.fn<CockpitApi['deleteBranches']>((_projectId, branches) =>
       Promise.resolve(branches.map((target) => ({ ...target, refusal: null })))
+    ),
+    inspectWorktrees: vi.fn<CockpitApi['inspectWorktrees']>((refs) =>
+      Promise.resolve(refs.map((ref) => makeInspection(ref)))
+    ),
+    deleteWorktrees: vi.fn<CockpitApi['deleteWorktrees']>((targets) =>
+      Promise.resolve(
+        targets.map(({ projectId, path, branch }) => ({
+          projectId,
+          path,
+          refusal: null,
+          head: null,
+          branch: branch && { ...branch, refusal: null }
+        }))
+      )
     ),
     getSettings: vi.fn(() => Promise.resolve(settings)),
     addScanFolders: vi.fn(() => Promise.resolve(settings)),

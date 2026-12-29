@@ -17,6 +17,7 @@ import { SnoozedCount, useSnooze } from '../../components/Snooze'
 import { Spinner } from '../../components/Spinner'
 import { ChevronRightIcon } from '../../components/icons'
 import { DigestActions } from '../project/DigestsSection'
+import type { WorktreesEntry } from '../worktrees/WorktreesView'
 import { ProjectRowItem, ROW_GRID } from './ProjectRowItem'
 import { TopBar } from './TopBar'
 
@@ -276,6 +277,8 @@ function NoProjects({ snapshot, onOpenSettings }: { snapshot: Snapshot; onOpenSe
 interface OverviewProps {
   ui: OverviewUi
   onOpenProject: (id: string) => void
+  /** Opens the page of the worktrees: all of them, or those behind a number of a row. */
+  onOpenWorktrees: (entry?: WorktreesEntry) => void
   /** Opens the skill inspector. */
   onOpenSkills: () => void
   /** Opens the settings page. */
@@ -286,7 +289,7 @@ interface OverviewProps {
   onFocusUsed?: () => void
 }
 
-export function Overview({ ui, onOpenProject, onOpenSkills, onOpenSettings, focusProjectId = null, onFocusUsed }: OverviewProps) {
+export function Overview({ ui, onOpenProject, onOpenWorktrees, onOpenSkills, onOpenSettings, focusProjectId = null, onFocusUsed }: OverviewProps) {
   const snapshot = useSnapshot()
   const filterRef = useRef<HTMLInputElement>(null)
   const scrollRef = useRef<HTMLElement>(null)
@@ -363,6 +366,7 @@ export function Overview({ ui, onOpenProject, onOpenSkills, onOpenSettings, focu
         summary={overview.summary}
         filter={ui.filter}
         onFilterChange={ui.setFilter}
+        onOpenWorktrees={() => onOpenWorktrees()}
         onOpenSkills={onOpenSkills}
         onOpenSettings={onOpenSettings}
       />
@@ -387,7 +391,7 @@ export function Overview({ ui, onOpenProject, onOpenSkills, onOpenSettings, focu
                 <ColumnHeader />
                 <ul className="m-0 list-none p-0">
                   {overview.active.map((row) => (
-                    <ProjectRowItem key={row.project.id} row={row} onOpen={onOpenProject} />
+                    <ProjectRowItem key={row.project.id} row={row} onOpen={onOpenProject} onOpenWorktrees={onOpenWorktrees} />
                   ))}
                 </ul>
               </section>

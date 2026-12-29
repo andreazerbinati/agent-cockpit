@@ -14,6 +14,7 @@ import {
 } from '@shared/settings'
 import type { SkillsRead } from '@shared/skills'
 import { isSnoozeChoice, SNOOZE_CHOICES, type SnoozeChoice } from '@shared/snooze'
+import type { WorktreeRef, WorktreeTarget } from '@shared/worktree-deletion'
 import type { Cockpit } from './cockpit'
 import type { Opener } from './open'
 import type { SettingsActions } from './settings-actions'
@@ -96,15 +97,43 @@ function parseList(value: unknown, name: string, max: number, entries: string): 
   })
 }
 
+function parseBranchAtTip(value: unknown): BranchAtTip {
+  const { branch, tip } = parseObject(value, 'branches')
+  return { branch: parseText(branch, 'branch'), tip: parseText(tip, 'tip') }
+}
+
 /** The shape only: whether each branch can be deleted is checked by the cockpit. */
 export function parseBranchesAtTip(value: unknown): BranchAtTip[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_DELETIONS) {
     throw new TypeError(`branches must be a list of 1 to ${MAX_DELETIONS} branches`)
   }
-  return Array.from(value, (entry: unknown) => {
-    const { branch, tip } = parseObject(entry, 'branches')
-    return { branch: parseText(branch, 'branch'), tip: parseText(tip, 'tip') }
-  })
+  return Array.from(value, parseBranchAtTip)
+}
+
+function parseWorktreeList<T>(value: unknown, parse: (entry: Record<string, unknown>) => T): T[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_DELETIONS) {
+    throw new TypeError(`worktrees must be a list of 1 to ${MAX_DELETIONS} worktrees`)
+  }
+  return Array.from(value, (entry: unknown) => parse(parseObject(entry, 'worktrees')))
+}
+
+const parseWorktreeRef = ({ projectId, path }: Record<string, unknown>): WorktreeRef => ({
+  projectId: parseText(projectId, 'projectId'),
+  path: parseText(path, 'path')
+})
+
+/** The shape only: that each path is an extra worktree of its project is checked by the cockpit. */
+export function parseWorktreeRefs(value: unknown): WorktreeRef[] {
+  return parseWorktreeList(value, parseWorktreeRef)
+}
+
+/** As `parseWorktreeRefs`; `branch` absent (`undefined` or `null`) leaves the branch. */
+export function parseWorktreeTargets(value: unknown): WorktreeTarget[] {
+  return parseWorktreeList(value, (entry) => ({
+    ...parseWorktreeRef(entry),
+    state: parseText(entry['state'], 'state'),
+    branch: entry['branch'] === undefined || entry['branch'] === null ? null : parseBranchAtTip(entry['branch'])
+  }))
 }
 
 /** The shape only: which depths and names are allowed is checked by the settings store. */
@@ -206,6 +235,8 @@ export function registerIpc({ ipcMain, cockpit, opener, settings, readSkills, is
   handle(CHANNELS.deleteBranches, (projectId, branches) =>
     cockpit.deleteBranches(parseText(projectId, 'projectId'), parseBranchesAtTip(branches))
   )
+  handle(CHANNELS.inspectWorktrees, (worktrees) => cockpit.inspectWorktrees(parseWorktreeRefs(worktrees)))
+  handle(CHANNELS.deleteWorktrees, (targets) => cockpit.deleteWorktrees(parseWorktreeTargets(targets)))
   handle(CHANNELS.getSkills, () => readSkills())
   handle(CHANNELS.openSession, (sessionId) => opener.openSession(parseText(sessionId, 'sessionId')))
   handle(CHANNELS.snoozeSession, (sessionId, choice) =>

@@ -17,9 +17,10 @@ import {
 } from '@shared/settings'
 import type { SkillsRead } from '@shared/skills'
 import { canSnooze, snoozeEnd } from '@shared/snooze'
+import { worktreeProtection, type WorktreeInspection, type WorktreeRef } from '@shared/worktree-deletion'
 import { createMockSnapshot } from './data'
 import { MOCK_ACTION_EVENT } from './events'
-import { HOME, isActive, isInside, makeSettings, verdict } from './factories'
+import { HOME, isActive, isInside, makeInspection, makeSettings, verdict } from './factories'
 import { createMockGraph } from './graph'
 import { createMockSkills } from './skills'
 
@@ -171,6 +172,31 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
         branches: p.branches.map((b) => (b.name === next.name ? next : b))
       }
       return { ...project, active: isActive(project, current.sessions) }
+    })
+  }
+
+  /** What the main process would read; every worktree with a folder has a `.env` and its `node_modules`. */
+  function inspectWorktree(ref: WorktreeRef): WorktreeInspection {
+    const project = current.projects.find((p) => p.id === ref.projectId)
+    if (!project) throw new Error(`Unknown project ${ref.projectId}`)
+    const worktree = project.worktrees.find((w) => w.path === ref.path)
+    if (!worktree) return makeInspection({ ...ref, refusal: 'it is no longer a worktree of this project' })
+    const { modified = 0, untracked = 0, ops = [] } = worktree.tree ?? {}
+    const branch = project.branches.find((b) => b.name === worktree.branch)
+    const names = (...list: string[]) => (worktree.missing ? { names: [], total: 0 } : { names: list, total: list.length })
+    return makeInspection({
+      ...ref,
+      refusal: worktreeProtection(worktree, current.sessions),
+      verdict: worktree.verdict,
+      state: JSON.stringify([worktree.sha, modified, untracked, ops]),
+      modified,
+      untracked,
+      ops,
+      ignoredFiles: names('.env'),
+      ignoredFolders: names('node_modules'),
+      lostCommits: branch ? 0 : (worktree.localOnlyCommits ?? 0),
+      branch: branch && canDelete(branch) ? { branch: branch.name, tip: branch.sha } : null,
+      lostCommitsWithBranches: branch ? (branch.unmerged ? branch.localOnlyCommits : 0) : (worktree.localOnlyCommits ?? 0)
     })
   }
 
@@ -374,6 +400,33 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
         return { ...project, active: isActive(project, current.sessions) }
       })
       return deletions
+    },
+    async inspectWorktrees(worktrees) {
+      await sleep(step)
+      return worktrees.map(inspectWorktree)
+    },
+    async deleteWorktrees(targets) {
+      await sleep(step)
+      return targets.map(({ projectId, path, state, branch }) => {
+        const now = inspectWorktree({ projectId, path })
+        const refusal =
+          now.refusal ?? (now.state === state ? null : 'it has changed since: look at it again before deleting it')
+        if (refusal !== null) return { projectId, path, refusal, head: null, branch: null }
+        let head: string | null = null
+        patchProjects([projectId], (p) => {
+          head = p.worktrees.find((w) => w.path === path)?.sha ?? null
+          const project = {
+            ...p,
+            readAt: clock(),
+            worktrees: p.worktrees.filter((w) => w.path !== path),
+            branches: p.branches
+              .filter((b) => b.name !== branch?.branch)
+              .map((b) => (b.worktreePath === path ? { ...b, worktreePath: null } : b))
+          }
+          return { ...project, active: isActive(project, current.sessions) }
+        })
+        return { projectId, path, refusal: null, head, branch: branch && { ...branch, refusal: null } }
+      })
     },
     async getSettings() {
       await sleep(0)

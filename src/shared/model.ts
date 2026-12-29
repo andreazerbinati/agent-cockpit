@@ -156,9 +156,17 @@ export interface WorktreeFacts {
   branch: string | null
   detached: boolean
   locked: boolean
+  /** The reason given to `git worktree lock`; null without one, or when it is not locked. */
+  lockReason: string | null
   /** Git still records it but the folder is gone or prunable. */
   missing: boolean
   origin: WorktreeOrigin
+  /**
+   * Why the Claude app is taken to manage it, or null. `session`: the app's own list says that an
+   * open session uses it. `name`: that list could not be read, and the folder name looks like one of
+   * the app's.
+   */
+  appManaged: 'session' | 'name' | null
   /** Null when missing. */
   tree: TreeState | null
   /** Detached HEAD only: commits reachable from HEAD and from no remote-tracking ref. */

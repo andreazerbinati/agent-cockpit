@@ -1,6 +1,6 @@
-// Deleting local branches from the branch table: the bar of the selection mode, the dialog that
-// confirms the deletion and the list of what was deleted.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type Ref } from 'react'
+// Deleting local branches from the branch table: the dialog that confirms the deletion and the list of
+// what was deleted.
+import { useEffect, useState } from 'react'
 import type { BranchAtTip, BranchDeletion } from '@shared/deletion'
 import type { Branch } from '@shared/model'
 import { describeReason } from '@shared/reasons'
@@ -9,50 +9,7 @@ import { plural } from '../../lib/format'
 import { rejectionText } from '../../lib/rejection'
 import { Button } from '../../components/Button'
 import { ClassBadge } from '../../components/ClassBadge'
-import { WarningIcon } from '../../components/icons'
-
-export function SelectionBar({
-  ref,
-  selected,
-  safe,
-  onSelectSafe,
-  onDelete,
-  onCancel
-}: {
-  ref: Ref<HTMLDivElement>
-  /** How many branches are selected. */
-  selected: number
-  /** How many Safe to clean branches are on the page. */
-  safe: number
-  onSelectSafe: () => void
-  onDelete: () => void
-  onCancel: () => void
-}) {
-  return (
-    <div
-      ref={ref}
-      tabIndex={-1}
-      role="group"
-      aria-label="Selected branches"
-      className="sticky top-0 z-10 mb-2 flex flex-wrap items-center gap-2 rounded-md border border-line-strong bg-raised px-3 py-1.5 text-sm outline-none"
-    >
-      <span aria-live="polite">{selected} selected</span>
-      {safe > 0 && (
-        <Button variant="ghost" onClick={onSelectSafe}>
-          Select all safe to clean ({safe})
-        </Button>
-      )}
-      <div className="ml-auto flex gap-2">
-        <Button variant="danger" disabled={selected === 0} onClick={onDelete}>
-          Delete…
-        </Button>
-        <Button variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </div>
-  )
-}
+import { DeletionDialog, UnsafeWarning } from '../../components/DeletionDialog'
 
 /** The commits that would be lost, by branch; null while they are being counted. */
 type Lost = ReadonlyMap<string, number | null> | null
@@ -94,9 +51,6 @@ export function DeleteDialog({
   onDeleted: (deletions: BranchDeletion[]) => void
 }) {
   const api = useCockpit()
-  const titleId = useId()
-  const dialog = useRef<HTMLDialogElement>(null)
-  const title = useRef<HTMLHeadingElement>(null)
   const [targets] = useState<BranchAtTip[]>(() => branches.map(({ name, sha }) => ({ branch: name, tip: sha })))
   const [lost, setLost] = useState<Lost>(null)
   const [busy, setBusy] = useState(false)
@@ -104,15 +58,6 @@ export function DeleteDialog({
   const safe = branches.filter((b) => b.verdict.class === 'safe')
   const unsafe = branches.filter((b) => b.verdict.class !== 'safe')
   const what = branches.length === 1 ? 'branch' : 'branches'
-
-  useLayoutEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    // Not a button: Return must neither confirm nor cancel by accident.
-    title.current?.focus()
-    // Closing gives the focus back to the button that opened it.
-    return () => element?.close()
-  }, [])
 
   useEffect(() => {
     let left = false
@@ -129,20 +74,7 @@ export function DeleteDialog({
     }
   }, [api, projectId, targets])
 
-  useEffect(() => {
-    // Before the listener of the view, which would take the same Escape to mean "back to the overview".
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      if (!busy) onClose()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [busy, onClose])
-
   const confirm = async (): Promise<void> => {
-    // A button that gets disabled loses the focus.
-    title.current?.focus()
     setBusy(true)
     setFailure(null)
     try {
@@ -154,51 +86,33 @@ export function DeleteDialog({
   }
 
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby={titleId}
-      onCancel={(event) => event.preventDefault()}
-      className="m-auto max-h-[80vh] w-[32rem] max-w-[90vw] flex-col rounded-md border border-line-strong bg-surface p-0 text-sm text-fg shadow-lg shadow-shadow/40 backdrop:bg-shadow/50 open:flex"
+    <DeletionDialog
+      title={branches.length === 1 ? 'Delete this local branch?' : `Delete ${branches.length} local branches?`}
+      status={lost === null ? 'Counting the commits that would be lost…' : ''}
+      confirmLabel={`Delete ${branches.length === 1 ? what : `${branches.length} ${what}`}`}
+      ready={lost !== null}
+      busy={busy}
+      failure={failure}
+      onConfirm={() => void confirm()}
+      onClose={onClose}
     >
-      <h2 ref={title} id={titleId} tabIndex={-1} className="m-0 px-5 pt-4 text-lg font-semibold outline-none">
-        {branches.length === 1 ? 'Delete this local branch?' : `Delete ${branches.length} local branches?`}
-      </h2>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-3">
-        {unsafe.length > 0 && (
-          <section aria-label="Not safe to clean yet">
-            <p className="m-0 flex items-baseline gap-1.5 font-medium text-danger">
-              <WarningIcon size={12} className="shrink-0 translate-y-0.5" />
-              {unsafe.length === 1
-                ? 'You are about to delete a branch that is not safe to clean yet'
-                : `You are about to delete ${unsafe.length} branches that are not safe to clean yet`}
-            </p>
-            <BranchList branches={unsafe} lost={lost} />
-          </section>
-        )}
-        {safe.length > 0 && (
-          <section aria-label="Safe to clean">
-            {unsafe.length > 0 && <p className="m-0 font-medium">Safe to clean</p>}
-            <BranchList branches={safe} lost={lost} />
-          </section>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">
-        <p aria-live="polite" className="m-0 mr-auto text-muted">
-          {busy ? 'Deleting…' : lost === null ? 'Counting the commits that would be lost…' : ''}
-        </p>
-        {failure !== null && (
-          <p role="alert" className="m-0 mr-auto text-danger">
-            {failure}
-          </p>
-        )}
-        <Button variant="ghost" disabled={busy} onClick={onClose}>
-          Cancel
-        </Button>
-        <Button variant="danger" disabled={busy || lost === null} onClick={() => void confirm()}>
-          Delete {branches.length === 1 ? what : `${branches.length} ${what}`}
-        </Button>
-      </div>
-    </dialog>
+      {unsafe.length > 0 && (
+        <section aria-label="Not safe to clean yet">
+          <UnsafeWarning>
+            {unsafe.length === 1
+              ? 'You are about to delete a branch that is not safe to clean yet'
+              : `You are about to delete ${unsafe.length} branches that are not safe to clean yet`}
+          </UnsafeWarning>
+          <BranchList branches={unsafe} lost={lost} />
+        </section>
+      )}
+      {safe.length > 0 && (
+        <section aria-label="Safe to clean">
+          {unsafe.length > 0 && <p className="m-0 font-medium">Safe to clean</p>}
+          <BranchList branches={safe} lost={lost} />
+        </section>
+      )}
+    </DeletionDialog>
   )
 }
 

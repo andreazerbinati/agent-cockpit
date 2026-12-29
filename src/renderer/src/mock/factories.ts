@@ -15,6 +15,7 @@ import type {
   TreeState,
   Worktree
 } from '@shared/model'
+import type { WorktreeInspection, WorktreeRef } from '@shared/worktree-deletion'
 import {
   DEFAULT_AUTO_FETCH_MINUTES,
   DEFAULT_EDITOR_APP,
@@ -119,12 +120,32 @@ export function makeWorktree(partial: Partial<Worktree> & { path: string }): Wor
     branch: null,
     detached: false,
     locked: false,
+    lockReason: null,
     missing,
     origin: 'other',
+    appManaged: null,
     tree: missing ? null : makeTree(),
     localOnlyCommits: null,
     verdict: verdict('keep'),
     unmerged: false,
+    ...partial
+  }
+}
+
+/** A worktree that can be deleted and would lose nothing. */
+export function makeInspection(partial: Partial<WorktreeInspection> & WorktreeRef): WorktreeInspection {
+  return {
+    refusal: null,
+    verdict: null,
+    state: `state of ${partial.path}`,
+    modified: 0,
+    untracked: 0,
+    ops: [],
+    ignoredFiles: { names: [], total: 0 },
+    ignoredFolders: { names: [], total: 0 },
+    lostCommits: 0,
+    branch: null,
+    lostCommitsWithBranches: 0,
     ...partial
   }
 }

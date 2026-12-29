@@ -9,7 +9,8 @@ import type {
   Millis,
   Project,
   SessionView,
-  Snapshot
+  Snapshot,
+  Worktree
 } from '@shared/model'
 
 export const CLASS_ORDER: readonly ItemClass[] = ['pending', 'review', 'safe', 'keep']
@@ -203,6 +204,11 @@ export function lastActivityAt(project: Project, sessions: readonly SessionView[
   return latest
 }
 
+/** The worktree has modified or untracked files. */
+export function isDirty(worktree: Worktree): boolean {
+  return worktree.tree !== null && worktree.tree.modified + worktree.tree.untracked > 0
+}
+
 export function countProject(
   project: Project,
   sessions: readonly SessionView[],
@@ -213,9 +219,7 @@ export function countProject(
   for (const worktree of project.worktrees) {
     if (worktree.branch === null) classes[worktree.verdict.class]++
   }
-  const dirty = project.worktrees.filter(
-    (w) => w.tree !== null && w.tree.modified + w.tree.untracked > 0
-  ).length
+  const dirty = project.worktrees.filter(isDirty).length
   const unmerged =
     project.branches.filter(countsAsUnmerged).length +
     project.worktrees.filter((w) => w.branch === null && w.unmerged).length

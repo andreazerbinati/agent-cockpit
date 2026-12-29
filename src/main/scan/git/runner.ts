@@ -62,7 +62,7 @@ export interface Git {
   /**
    * Fetches `refs/heads/*` of `origin` into `refs/remotes/origin/*` and prunes the ones that are
    * gone. Nothing else is written: no local branch, no tag, no `FETCH_HEAD`, no garbage collection.
-   * With `deleteBranch`, the only writing operation.
+   * With `deleteBranch` and `removeWorktree`, the only writing operations.
    */
   fetchPrune(repoPath: string): Promise<GitResult>
   /**
@@ -71,6 +71,12 @@ export interface Git {
    * git could read as anything but that branch.
    */
   deleteBranch(repoPath: string, name: string): Promise<GitResult>
+  /**
+   * Removes one extra worktree, given by its absolute path: its folder, ignored files included, and
+   * git's record of it. Without `force`, git refuses one with modified or untracked files; every other
+   * check is up to the caller. Git refuses the main checkout and a locked worktree in any case.
+   */
+  removeWorktree(repoPath: string, worktreePath: string, force: boolean): Promise<GitResult>
 }
 
 /** What the readers of facts and graphs need: they cannot reach the writing operations. */
@@ -148,7 +154,7 @@ interface Rule {
   revisionOptions?: boolean
   /**
    * Accepts `--exclude=` with a ref under `refs/` (no wildcard, so it leaves out that ref only) and,
-   * right after one, `--all`.
+   * right after one or after `--single-worktree`, `--all`.
    */
   allButExcluded?: boolean
   /** Positional arguments the subcommand accepts. */
@@ -167,10 +173,12 @@ const RULES: Readonly<Record<string, Rule>> = {
   'symbolic-ref': { flags: ['--short', '-q', '--quiet'], positional: isHeadOrRef },
   'for-each-ref': { flags: [], format: true, revisionOptions: true, positional: isRefUnderRefs },
   worktree: { flags: ['--porcelain'] },
-  status: { flags: ['--porcelain'] },
+  status: {
+    flags: ['--porcelain', '-z', '--ignored', '--untracked-files=normal', '--ignore-submodules=none']
+  },
   'rev-parse': { flags: ['--absolute-git-dir'] },
   'rev-list': {
-    flags: ['--count', '--not', '--remotes'],
+    flags: ['--count', '--not', '--remotes', '--single-worktree'],
     allButExcluded: true,
     positional: (v) => isRevision(v) || isExclusionOrRange(v)
   },
@@ -196,7 +204,7 @@ function isAllowedOption(rule: Rule, arg: string, previous: string | undefined):
   if (rule.format && arg.startsWith('--format=')) return isSafeFormat(arg.slice('--format='.length))
   if (rule.allButExcluded) {
     if (arg.startsWith(EXCLUDE_OPTION)) return isRefUnderRefs(arg.slice(EXCLUDE_OPTION.length))
-    if (arg === '--all') return previous?.startsWith(EXCLUDE_OPTION) === true
+    if (arg === '--all') return previous?.startsWith(EXCLUDE_OPTION) === true || previous === '--single-worktree'
   }
   if (rule.revisionOptions) {
     const match = REVISION_OPTION.exec(arg)
@@ -252,6 +260,8 @@ export function assertReadAllowed(args: readonly string[]): void {
 
 const DEFAULT_TIMEOUT_MS = 60_000
 const FETCH_TIMEOUT_MS = 90_000
+/** Stopped halfway, a removal leaves half a folder: `node_modules` on a slow disk must have the time to go. */
+const REMOVE_TIMEOUT_MS = 15 * 60_000
 const MAX_BUFFER = 256 * 1024 * 1024
 const DEFAULT_MAX_CONCURRENT = 16
 
@@ -393,6 +403,14 @@ export function createGit(binaryPath: string, options: CreateGitOptions = {}): G
         return Promise.reject(new GitNotAllowedError('not the name of a branch', args))
       }
       return limit(() => spawnGit(binaryPath, [...HARDENING_OPTIONS, '-C', repoPath, ...args], env, defaultTimeout))
+    },
+    removeWorktree(repoPath, worktreePath, force) {
+      const args = ['worktree', 'remove', ...(force ? ['--force'] : []), '--', worktreePath]
+      // Git also takes the last part of a path for the worktree it ends.
+      if (!isAbsolute(worktreePath) || worktreePath.includes('\0')) {
+        return Promise.reject(new GitNotAllowedError('not an absolute path', args))
+      }
+      return limit(() => spawnGit(binaryPath, [...HARDENING_OPTIONS, '-C', repoPath, ...args], env, REMOVE_TIMEOUT_MS))
     }
   }
 }

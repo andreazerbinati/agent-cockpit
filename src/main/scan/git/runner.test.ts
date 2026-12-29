@@ -38,6 +38,7 @@ describe('assertReadAllowed', () => {
     // status, rev-parse
     ['status', '--porcelain'],
     ['status'],
+    ['status', '--porcelain', '-z', '--ignored', '--untracked-files=normal', '--ignore-submodules=none'],
     ['rev-parse', '--absolute-git-dir'],
     // rev-list
     ['rev-list', '--count', SHA, '--not', '--remotes'],
@@ -47,6 +48,8 @@ describe('assertReadAllowed', () => {
     ['rev-list', '--count', 'refs/heads/main', '--not', SHA],
     ['rev-list', '--count', 'refs/remotes/origin/main', '--not', SHA],
     ['rev-list', '--count', SHA, '--not', '--exclude=refs/heads/a', '--exclude=refs/heads/b/c', '--all'],
+    ['rev-list', '--count', SHA, '--not', SHA2, '--single-worktree', '--all'],
+    ['rev-list', '--count', SHA, '--not', '--single-worktree', '--exclude=refs/heads/a', '--all'],
     // merge-base
     ['merge-base', '--is-ancestor', SHA, SHA2],
     ['merge-base', '--is-ancestor', 'abcd', 'HEAD'],
@@ -181,7 +184,7 @@ describe('assertReadAllowed', () => {
     ['merge-base', '--is-ancestor', 'a', 'b'],
     ['merge-base', '--independent', SHA, SHA2],
     ['merge-base', '--is-ancestor', SHA, '--output=x'],
-    ['status', '--ignored'],
+    ['status', '--ignored=matching'],
     ['status', '--porcelain', '--', 'x'],
     ['status', '--porcelain=v2'],
     ['status', '-uall'],
@@ -193,6 +196,9 @@ describe('assertReadAllowed', () => {
     // worktree, stash, reflog, remote
     ['worktree', 'list', '--verbose'],
     ['worktree', 'list', '/tmp/x'],
+    ['worktree', 'remove', '/tmp/x'],
+    ['worktree', 'remove', '--force', '--', '/tmp/x'],
+    ['worktree', 'unlock', '/tmp/x'],
     ['stash', 'list', '-p'],
     ['stash', 'list', '--show-signature'],
     ['stash', 'list', '--format=%GG'],

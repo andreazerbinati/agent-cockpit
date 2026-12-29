@@ -1,6 +1,6 @@
 # Agent Cockpit
 
-A view of where agentic development work is in flight across the developer's local git repositories: which sessions are open, which worktrees exist, and which branches hold work that has not been merged. Local branches can be deleted from it; nothing else in a repository is changed, apart from the fetch of a network refresh.
+A view of where agentic development work is in flight across the developer's local git repositories: which sessions are open, which worktrees exist, and which branches hold work that has not been merged. Local branches and extra worktrees can be deleted from it; nothing else in a repository is changed, apart from the fetch of a network refresh.
 
 ## Language
 
@@ -116,21 +116,28 @@ _Avoid_: status, category
 Not to be cleaned yet: it holds work that exists nowhere else, has an open merge request, or has been pushed and still waits for one.
 
 **Safe to clean**:
-Nothing would be lost by cleaning it: a branch, or a clean worktree, whose commits are in a long-lived branch or in a merged merge request; a clean worktree on a detached HEAD whose commits are all on a remote; or a worktree whose folder is gone.
+Nothing would be lost by cleaning it: a branch, or a clean worktree, whose commits are in a long-lived branch or in a merged merge request; a clean worktree on a detached HEAD whose commits are all on a remote; or a worktree that is not locked and whose folder is gone.
 
 **Needs a look**:
 Probably finished, but something does not add up.
 
 **Keep**:
-Nothing to clean and nothing to check: a long-lived branch, a branch in sync with its remote, a branch just created, a branch kept as reference, or a worktree that is locked or that the Claude app manages. A worktree the Claude app manages is Keep even when it has uncommitted changes. What would be Safe to clean is Keep too while it is still in use: a worktree used in the last few days, a branch checked out in a worktree that stays, or a branch without commits of its own checked out in the main checkout.
+Nothing to clean and nothing to check: a long-lived branch, a branch in sync with its remote, a branch just created, a branch kept as reference, or a worktree that is locked or that the Claude app manages. A worktree the Claude app manages is Keep even when it has uncommitted changes. Keep does not by itself prevent a deletion: the developer can still select the item, and the confirmation sets it apart from what is Safe to clean. What would be Safe to clean is Keep too while it is still in use: a worktree used in the last few days, a branch checked out in a worktree that stays, or a branch without commits of its own checked out in the main checkout.
 _Avoid_: ignored, unclassified
 
 **Kept as reference**:
 An unmerged branch the developer chose to keep for what it explored, such as a spike, with an optional note that says why. It is Keep, does not count among the unmerged branches, does not make its project active and is drawn in the lane graph only when the developer asks to see it. The mark holds for the tip it was given on: when the branch moves, gets an open merge request or is merged, its class is the one it would have without the mark. The note of a mark that no longer holds is offered again when the branch is kept again. The mark is the cockpit's own: the repository does not know about it.
 _Avoid_: pinned, archived, snoozed
 
+**App-managed worktree**:
+A worktree that an open session of the Claude app uses, going by the app's own list. One that the app created and no open session uses is not managed any more. Only when that list cannot be read does the name of the folder decide.
+_Avoid_: Claude worktree (its origin, which stays the same after the session is archived)
+
+**Dirty worktree**:
+A worktree with modified or untracked files. Ignored files do not make it dirty, and are deleted with it.
+
 **Lost commits**:
-The commits that deleting a branch would leave without any branch, tag, stash or worktree that holds them. A branch whose work is in a long-lived branch or in a merged merge request loses none, also after a squash merge.
+The commits that deleting branches or worktrees would leave without any branch, tag, stash or worktree that holds them. A worktree alone loses commits only on a detached HEAD. A branch whose work is in a long-lived branch or in a merged merge request loses none, also after a squash merge.
 _Avoid_: local-only commits, which another local branch may hold too
 
 **Branch rules**:
@@ -150,9 +157,9 @@ The rules that give a branch its class, in this order; the first that matches wi
 
 **Worktree rules**:
 The rules that give an extra worktree its class, in this order; the first that matches wins.
-1. A worktree whose folder is gone is Safe to clean.
-2. A worktree the Claude app manages is Keep.
-3. A locked worktree is Keep.
+1. A worktree whose folder is gone is Safe to clean, unless it is locked.
+2. A worktree whose folder exists and that the Claude app manages is Keep.
+3. A locked worktree is Keep, also when its folder is gone.
 4. A worktree where git cannot tell the state of the files Needs a look.
 5. A worktree with modified or untracked files, or with a merge, rebase, cherry-pick, revert or bisect in progress, is Pending.
 6. A worktree on a branch takes the class of the branch, as the main checkout adjustment leaves it. A Keep one Needs a look when the worktree has been idle for more than the stale days.

@@ -158,9 +158,20 @@ describe('readProjectFacts', () => {
       localOnlyCommits: 1,
       tree: { statusOk: true, modified: 0, untracked: 1 }
     })
-    expect(by(fixture.paths.wtLocked)).toMatchObject({ locked: true, missing: false, branch: 'locked-branch' })
+    expect(by(fixture.paths.wtLocked)).toMatchObject({
+      locked: true,
+      lockReason: null,
+      missing: false,
+      branch: 'locked-branch',
+      appManaged: null
+    })
     expect(by(fixture.paths.wtGone)).toMatchObject({ missing: true, tree: null, sha: null, branch: 'gone-worktree-branch' })
-    expect(by(fixture.paths.wtApp)).toMatchObject({ origin: 'claude-app', detached: true, localOnlyCommits: 0 })
+    expect(by(fixture.paths.wtApp)).toMatchObject({
+      origin: 'claude-app',
+      appManaged: 'name',
+      detached: true,
+      localOnlyCommits: 0
+    })
   })
 
   it('reads the stashes', () => {
@@ -559,9 +570,9 @@ describe('pure helpers', () => {
       'prunable gitdir file points to non-existent location'
     ].join('\n')
     expect(parseWorktreeList(text)).toEqual([
-      { path: '/r', head: 'aaa', branch: 'main', detached: false, locked: false, prunable: false },
-      { path: '/r wt', head: 'bbb', branch: null, detached: true, locked: true, prunable: false },
-      { path: '/gone', head: 'ccc', branch: 'x', detached: false, locked: false, prunable: true }
+      { path: '/r', head: 'aaa', branch: 'main', detached: false, locked: false, lockReason: null, prunable: false },
+      { path: '/r wt', head: 'bbb', branch: null, detached: true, locked: true, lockReason: 'because of reasons', prunable: false },
+      { path: '/gone', head: 'ccc', branch: 'x', detached: false, locked: false, lockReason: null, prunable: true }
     ])
   })
 })

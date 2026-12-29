@@ -181,6 +181,8 @@ describe('registerIpc', () => {
       stopKeeping: vi.fn().mockResolvedValue(undefined),
       countLostCommits: vi.fn().mockResolvedValue('lost'),
       deleteBranches: vi.fn().mockResolvedValue('deletions'),
+      inspectWorktrees: vi.fn().mockResolvedValue('inspections'),
+      deleteWorktrees: vi.fn().mockResolvedValue('worktree deletions'),
       snoozeSession: vi.fn().mockResolvedValue(undefined),
       unsnoozeSession: vi.fn().mockResolvedValue(undefined)
     }
@@ -315,6 +317,39 @@ describe('registerIpc', () => {
     expect(() => call(CHANNELS.deleteBranches, ...args)).toThrow(TypeError)
     expect(cockpit.countLostCommits).not.toHaveBeenCalled()
     expect(cockpit.deleteBranches).not.toHaveBeenCalled()
+  })
+
+  it('forwards the worktrees to inspect and to delete with their own fields only', async () => {
+    const { cockpit, call } = setup()
+    const ref = { projectId: '/dev/a', path: '/dev/a-wt' }
+    expect(await call(CHANNELS.inspectWorktrees, [{ ...ref, force: true }])).toBe('inspections')
+    expect(cockpit.inspectWorktrees).toHaveBeenCalledWith([ref])
+    const branch = { branch: 'a', tip: 'abc123' }
+    const sent = [
+      { ...ref, state: 's1', branch: { ...branch, force: true }, force: true },
+      { ...ref, state: 's2' }
+    ]
+    expect(await call(CHANNELS.deleteWorktrees, sent)).toBe('worktree deletions')
+    expect(cockpit.deleteWorktrees).toHaveBeenCalledWith([
+      { ...ref, state: 's1', branch },
+      { ...ref, state: 's2', branch: null }
+    ])
+  })
+
+  it.each([
+    ['no list', undefined],
+    ['an empty list', []],
+    ['a list that is too long', new Array(MAX_DELETIONS + 1).fill({ projectId: '/a', path: '/b', state: 's' })],
+    ['a list with a hole', new Array(1)],
+    ['a path alone', ['/dev/a-wt']],
+    ['no project', [{ path: '/b', state: 's' }]],
+    ['an empty path', [{ projectId: '/a', path: '', state: 's' }]],
+    ['no state', [{ projectId: '/a', path: '/b' }]],
+    ['a branch without a tip', [{ projectId: '/a', path: '/b', state: 's', branch: { branch: 'x' } }]]
+  ])('rejects a deletion of worktrees with %s without calling the service', (_name, targets) => {
+    const { cockpit, call } = setup()
+    expect(() => call(CHANNELS.deleteWorktrees, targets)).toThrow(TypeError)
+    expect(cockpit.deleteWorktrees).not.toHaveBeenCalled()
   })
 
   it('forwards the settings channels, and never a path to add', async () => {

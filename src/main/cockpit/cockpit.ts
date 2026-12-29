@@ -15,22 +15,33 @@ import type {
   SessionView,
   SessionsRead,
   Snapshot,
-  Snooze
+  Snooze,
+  Worktree
 } from '@shared/model'
 import { canDelete, type BranchAtTip, type BranchDeletion, type LostCommits } from '@shared/deletion'
 import { forgeOf } from '@shared/forge'
 import { canKeepAsReference, MAX_REFERENCE_NOTE, type ReferenceMarks } from '@shared/references'
 import { DEFAULT_AUTO_FETCH_MINUTES, DEFAULT_SCAN_DEPTH, type AutoFetchMinutes, type BranchRules } from '@shared/settings'
 import { canSnooze, snoozeEnd, snoozeHolds, type SnoozeChoice } from '@shared/snooze'
+import {
+  isUnder,
+  worktreeProtection,
+  type WorktreeDeletion,
+  type WorktreeInspection,
+  type WorktreeRef,
+  type WorktreeTarget
+} from '@shared/worktree-deletion'
 import type { ReferenceStore } from '../references'
-import type { PerimeterDiscovery } from '../scan/git'
+import type { PerimeterDiscovery, WorktreeStateRead } from '../scan/git'
 import { mapLimit } from '../scan/git/concurrency'
 import type { IssuesRead } from '../scan/network/issues'
 import type { MergeRequestRead } from '../scan/network/merge-requests'
 import { chooseAgeRef, placeDigest } from './digest-join'
+import type { AppWorktrees } from '../sessions/app-worktrees'
 import type { SnoozeStore } from '../snoozes'
 import {
   checkoutsOf,
+  followAppWorktrees,
   isActiveProject,
   isCloudSessionId,
   isInside,
@@ -80,17 +91,30 @@ export interface GitReaders {
     longLived: Pick<BranchRules, 'longLivedNames' | 'longLivedPrefixes'>
   ): Promise<ProjectFacts>
   readGraph(project: ClassifiedProject, now: Millis, withKept: boolean): Promise<ProjectGraph>
-  /** `git fetch --prune`. Called by the network refresh and nowhere else. With `deleteBranch`, the only writing call. */
+  /** `git fetch --prune`. Called by the network refresh and nowhere else. With `deleteBranch` and `removeWorktree`, the only writing calls. */
   fetchPrune(projectPath: string): Promise<{ code: number; stderr: string }>
   /**
    * Deletes a local branch that is on `tip`, merged or not. Null when it was deleted, otherwise why it
-   * was not. Called by `deleteBranches` and nowhere else.
+   * was not. Called by `deleteBranches` and `deleteWorktrees` and nowhere else.
    */
   deleteBranch(projectPath: string, branch: string, tip: string): Promise<string | null>
   /** Commits reachable from `to` and not from `from`; null when git fails, e.g. `from` is not in the repository. Never throws. */
   countCommits(projectPath: string, from: string, to: string): Promise<number | null>
   /** Commits reachable from `tip` that no ref would reach any more without the branches of `deleted`; null when git fails. */
   countLostCommits(projectPath: string, tip: string, deleted: readonly string[]): Promise<number | null>
+  /** What is in an extra worktree now, or why it cannot be deleted. */
+  readWorktreeState(projectPath: string, path: string): Promise<WorktreeStateRead>
+  /**
+   * Removes an extra worktree that still is what `state` stands for, its changes included. `refusal`
+   * is null when it was removed. Called by `deleteWorktrees` and nowhere else.
+   */
+  removeWorktree(projectPath: string, path: string, state: string): Promise<{ refusal: string | null; head: string | null }>
+  /** Commits reachable from `tip` that nothing would hold without the worktrees and branches of `gone`; null when git fails. */
+  countCommitsLostWith(
+    projectPath: string,
+    tip: string,
+    gone: { worktrees: readonly string[]; branches: readonly string[] }
+  ): Promise<number | null>
 }
 
 /** What the service needs from glab. Absent when there is no glab binary. */
@@ -145,6 +169,8 @@ export interface CockpitDeps {
     marks: ReferenceMarks
   ): ClassifiedProject
   sessionReader: { read(): Promise<SessionsRead> }
+  /** The Claude app's own list of its worktrees; null when it cannot be read. Never rejects. */
+  appWorktreeReader: { read(): Promise<AppWorktrees | null> }
   /** `root` is the absolute path of the knowledge folder. */
   digestReader: { read(root: string): Promise<DigestsRead> }
   mergeRequestStore: MergeRequestStorage
@@ -187,6 +213,10 @@ export interface Cockpit {
   countLostCommits(projectId: string, branches: readonly BranchAtTip[]): Promise<LostCommits[]>
   /** As `CockpitApi.deleteBranches`; rejects for an unknown project, before anything is deleted. */
   deleteBranches(projectId: string, branches: readonly BranchAtTip[]): Promise<BranchDeletion[]>
+  /** As `CockpitApi.inspectWorktrees`; rejects for an unknown project. */
+  inspectWorktrees(worktrees: readonly WorktreeRef[]): Promise<WorktreeInspection[]>
+  /** As `CockpitApi.deleteWorktrees`; rejects for an unknown project, before anything is deleted. */
+  deleteWorktrees(targets: readonly WorktreeTarget[]): Promise<WorktreeDeletion[]>
   /** As `CockpitApi.snoozeSession`. */
   snoozeSession(sessionId: string, choice: SnoozeChoice): Promise<void>
   /** As `CockpitApi.unsnoozeSession`. */
@@ -328,7 +358,8 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   let perimeterRead: Promise<void> | null = null
   /** The read of the perimeter that waits for the running one to finish. */
   let nextPerimeterRead: Promise<void> | null = null
-  let sessionsBusy = false
+  /** The read of the sessions that is running; it resolves with whether it succeeded. */
+  let sessionsInflight: Promise<boolean> | null = null
   let digestsBusy = false
   /** The last graph asked for each project; `withKept` says which of its two graphs it is. */
   const graphCache = new Map<string, { readAt: Millis; withKept: boolean; promise: Promise<ProjectGraph> }>()
@@ -557,7 +588,11 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     try {
       const saved = await loadSavedMergeRequests(path)
       const now = deps.now()
-      const facts = await git.readFacts(path, saved, now, branches)
+      const facts = followAppWorktrees(
+        await git.readFacts(path, saved, now, branches),
+        await deps.appWorktreeReader.read(),
+        mayBeOpen
+      )
       // Loaded after the facts, so that a mark saved while git ran is followed.
       const marks = await loadMarks(path)
       const data = deps.classify(facts, now, branches, marks)
@@ -935,15 +970,178 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
   }
 
   // ---------------------------------------------------------------------------
+  // Deleting worktrees
+  // ---------------------------------------------------------------------------
+
+  /** The projects of the worktrees, each once. Throws for an unknown one. */
+  function projectsOf(worktrees: readonly WorktreeRef[]): string[] {
+    const ids = [...new Set(worktrees.map(({ projectId }) => projectId))]
+    ids.forEach(requireProject)
+    return ids
+  }
+
+  function findWorktree({ projectId, path }: WorktreeRef): Worktree | undefined {
+    return entries.get(projectId)?.data.worktrees.find((candidate) => candidate.path === path)
+  }
+
+  /** A checkout of any project inside the worktree, which would be deleted with it; those of `gone` do not count. */
+  function checkoutInside(path: string, gone: ReadonlySet<string>): string | null {
+    const inside = allCheckouts().find(
+      (checkout) => !checkout.missing && checkout.path !== path && !gone.has(checkout.path) && isUnder(checkout.path, path)
+    )
+    return inside?.path ?? null
+  }
+
+  /** Why the cockpit does not let the worktree go, or null. What git refuses is not known here. */
+  function worktreeRefusal(worktree: Worktree, sessionsRead: boolean, gone: ReadonlySet<string>): string | null {
+    const protection = worktreeProtection(worktree, rawSessions)
+    if (protection !== null) return protection
+    // A session that started since the last read would not be seen.
+    if (!sessionsRead) return 'the open sessions could not be read'
+    const inside = checkoutInside(worktree.path, gone)
+    return inside === null ? null : `another checkout is inside it: ${inside}`
+  }
+
+  async function inspectWorktrees(worktrees: readonly WorktreeRef[]): Promise<WorktreeInspection[]> {
+    if (git === null) throw new Error('git was not found')
+    const reader = git
+    await mapLimit(projectsOf(worktrees), LOCAL_CONCURRENCY, readAfterChange)
+    const sessionsRead = await readSessionsNow()
+    const selected = new Set(worktrees.map(({ path }) => path))
+
+    const inspected = await mapLimit(worktrees, LOCAL_CONCURRENCY, async ({ projectId, path }) => {
+      const none = { names: [], total: 0 }
+      const inspection: WorktreeInspection = {
+        projectId,
+        path,
+        refusal: null,
+        verdict: null,
+        state: '',
+        modified: 0,
+        untracked: 0,
+        ops: [],
+        ignoredFiles: none,
+        ignoredFolders: none,
+        lostCommits: null,
+        branch: null,
+        lostCommitsWithBranches: null
+      }
+      const worktree = findWorktree({ projectId, path })
+      if (worktree === undefined) {
+        return { head: null, inspection: { ...inspection, refusal: 'it is no longer a worktree of this project' } }
+      }
+      const { verdict } = worktree
+      const read = await reader
+        .readWorktreeState(projectId, path)
+        .catch((error: unknown) => ({ ok: false as const, refusal: shortMessage(error) }))
+      const refusal = worktreeRefusal(worktree, sessionsRead, selected) ?? (read.ok ? null : read.refusal)
+      if (refusal !== null || !read.ok) return { head: null, inspection: { ...inspection, verdict, refusal } }
+      const { head, modified, untracked, ops, ignoredFiles, ignoredFolders, state } = read
+      const found = worktree.branch === null ? undefined : findBranch(projectId, worktree.branch)
+      const branch = found !== undefined && canDelete(found) ? { branch: found.name, tip: found.sha } : null
+      return {
+        head,
+        inspection: { ...inspection, verdict, state, modified, untracked, ops, ignoredFiles, ignoredFolders, branch }
+      }
+    })
+
+    // Counted once it is known which ones can go: what the others hold is not lost.
+    return mapLimit(inspected, LOCAL_CONCURRENCY, async ({ head, inspection }): Promise<WorktreeInspection> => {
+      if (inspection.refusal !== null) return inspection
+      const { projectId, path, branch } = inspection
+      const going = inspected.map((other) => other.inspection).filter((o) => o.projectId === projectId && o.refusal === null)
+      const paths = going.map((other) => other.path)
+      const branches = going.flatMap((other) => (other.branch === null ? [] : [other.branch.branch]))
+      const count = (tip: string, gone: string[]): Promise<number | null> =>
+        reader.countCommitsLostWith(projectId, tip, { worktrees: paths, branches: gone }).catch(() => null)
+
+      const onBranch = findWorktree({ projectId, path })?.branch ?? null
+      const found = onBranch === null ? undefined : findBranch(projectId, onBranch)
+      if (found !== undefined) {
+        // The branch holds its commits. After a squash merge they exist nowhere else, but their work is merged.
+        const lost = branch === null || !found.unmerged ? 0 : await count(found.sha, branches)
+        return { ...inspection, lostCommits: 0, lostCommitsWithBranches: lost }
+      }
+      if (head === null) return { ...inspection, lostCommits: 0, lostCommitsWithBranches: 0 }
+      const [lostCommits, lostCommitsWithBranches] = await Promise.all([count(head, []), count(head, branches)])
+      return { ...inspection, lostCommits, lostCommitsWithBranches }
+    })
+  }
+
+  async function deleteOneWorktree(
+    reader: GitReaders,
+    target: WorktreeTarget,
+    gone: ReadonlySet<string>
+  ): Promise<WorktreeDeletion> {
+    const { projectId, path, state, branch } = target
+    const refused = (refusal: string): WorktreeDeletion => ({ projectId, path, refusal, head: null, branch: null })
+    const worktree = findWorktree(target)
+    if (worktree === undefined) return refused('it is no longer a worktree of this project')
+    // Read for each one: the removal before it may have taken long enough for a session to start.
+    const refusal = worktreeRefusal(worktree, await readSessionsNow(), gone)
+    if (refusal !== null) return refused(refusal)
+    let head: string | null
+    try {
+      const removed = await reader.removeWorktree(projectId, path, state)
+      if (removed.refusal !== null) return refused(removed.refusal)
+      head = removed.head
+    } catch (error) {
+      return refused(shortMessage(error))
+    }
+    if (branch === null) return { projectId, path, refusal: null, head, branch: null }
+    const branchRefusal =
+      branch.branch === worktree.branch
+        ? await deleteOne(reader, projectId, branch)
+        : 'it is not the branch the worktree was on'
+    return { projectId, path, refusal: null, head, branch: { ...branch, refusal: branchRefusal } }
+  }
+
+  async function deleteWorktrees(targets: readonly WorktreeTarget[]): Promise<WorktreeDeletion[]> {
+    if (git === null) throw new Error('git was not found')
+    const projects = projectsOf(targets)
+    await mapLimit(projects, LOCAL_CONCURRENCY, readAfterChange)
+    const deletions = new Map<WorktreeTarget, WorktreeDeletion>()
+    const gone = new Set<string>()
+    // One by one, and one inside another before the one around it.
+    for (const target of [...targets].sort((a, b) => b.path.length - a.path.length)) {
+      const deletion = await deleteOneWorktree(git, target, gone)
+      if (deletion.refusal === null) gone.add(target.path)
+      deletions.set(target, deletion)
+    }
+    await mapLimit(projects, LOCAL_CONCURRENCY, readAfterChange)
+    return targets.map((target) => deletions.get(target) as WorktreeDeletion)
+  }
+
+  // ---------------------------------------------------------------------------
   // Sessions
   // ---------------------------------------------------------------------------
 
-  async function readSessions(): Promise<void> {
-    if (sessionsBusy || stopped) return
-    sessionsBusy = true
+  /** True unless a complete read of the sessions did not find it. */
+  function mayBeOpen(sessionId: string): boolean {
+    const { readAt, storeFound, warnings } = sessionsInfo
+    const complete = readAt !== null && storeFound && warnings.length === 0
+    return !complete || rawSessions.some((session) => session.id === sessionId)
+  }
+
+  /** Resolves with false when the sessions could not be read. A read that is running is not doubled. */
+  function readSessions(): Promise<boolean> {
+    if (stopped) return Promise.resolve(false)
+    sessionsInflight ??= doReadSessions().finally(() => {
+      sessionsInflight = null
+    })
+    return sessionsInflight
+  }
+
+  /** As `readSessions`, but what it gives was all read after the call. */
+  async function readSessionsNow(): Promise<boolean> {
+    await sessionsInflight
+    return readSessions()
+  }
+
+  async function doReadSessions(): Promise<boolean> {
     try {
       const read = await deps.sessionReader.read()
-      if (stopped) return
+      if (stopped) return false
       const { sessions, readAt, storeFound, warnings, cloud } = read
       sessionsInfo = { readAt, storeFound, warnings, cloud }
       rawSessions = sessions
@@ -953,10 +1151,10 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
         sessionsSignature = signature
         requestEmit()
       }
+      return true
     } catch {
       // Keep the sessions of the previous read.
-    } finally {
-      sessionsBusy = false
+      return false
     }
   }
 
@@ -1202,6 +1400,8 @@ export function createCockpit(deps: CockpitDeps): Cockpit {
     stopKeeping,
     countLostCommits,
     deleteBranches,
+    inspectWorktrees,
+    deleteWorktrees,
     snoozeSession,
     unsnoozeSession,
     onWindowFocus

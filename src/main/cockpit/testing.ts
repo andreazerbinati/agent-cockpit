@@ -17,6 +17,7 @@ import type {
 } from '@shared/model'
 import type { ReferenceMark } from '@shared/references'
 import type { IssuesRead } from '../scan/network/issues'
+import type { AppWorktrees } from '../sessions/app-worktrees'
 import { systemTimers, type CockpitDeps, type PerimeterSettings } from './cockpit'
 import { isInside } from './session-join'
 import type { SnapshotStore } from './snapshot-store'
@@ -53,8 +54,10 @@ export function makeWorktree(path: string, overrides: Partial<Worktree> = {}): W
     branch: null,
     detached: true,
     locked: false,
+    lockReason: null,
     missing: false,
     origin: 'other',
+    appManaged: null,
     tree: { statusOk: true, modified: 0, untracked: 0, ops: [], activityAt: 0 },
     localOnlyCommits: 0,
     verdict: { class: 'keep', reason: 'locked' },
@@ -190,6 +193,8 @@ export interface World {
   pullRequestResult: { data: MergeRequestData | null; error: string | null }
   issuesResult: IssuesRead
   failSessions: boolean
+  /** What the Claude app's own list of worktrees holds; null when it cannot be read. */
+  appWorktrees: AppWorktrees | null
   digests: DigestsRead
   /** What the knowledge folder at each path holds; a path that is absent holds `digests`. */
   digestsByRoot: Map<string, DigestsRead>
@@ -281,6 +286,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     pullRequestResult: { data: makeMergeRequestData(), error: null },
     issuesResult: { kind: 'read', data: makeIssueData(), error: null },
     failSessions: false,
+    appWorktrees: null,
     digests: { digests: [], readAt: 1, folderFound: true, warnings: [] },
     digestsByRoot: new Map(),
     digestGates: new Map(),
@@ -381,6 +387,10 @@ export function createHarness(options: HarnessOptions = {}): Harness {
               calls.countLostCommits.push(`${path} ${tip} ${deleted.join(',')}`)
               return Promise.resolve(world.lost.has(tip) ? (world.lost.get(tip) ?? null) : 0)
             },
+            // Deleting worktrees is tested over real repositories: see `delete-worktrees.test.ts`.
+            readWorktreeState: () => Promise.reject(new Error('no worktrees here')),
+            removeWorktree: () => Promise.reject(new Error('no worktrees here')),
+            countCommitsLostWith: () => Promise.resolve(null),
             countCommits: async (path, from, to) => {
               const key = countKey(path, from, to)
               calls.countCommits.push(key)
@@ -421,6 +431,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
         return world.failSessions ? Promise.reject(new Error('no store')) : Promise.resolve(world.sessions)
       }
     },
+    appWorktreeReader: { read: () => Promise.resolve(world.appWorktrees) },
     digestReader: {
       read: async (root) => {
         calls.digestReads += 1

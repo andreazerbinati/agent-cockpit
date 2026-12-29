@@ -1,7 +1,8 @@
 import { normalize } from 'node:path'
-import type { ClassifiedProject, OpenSession, SessionWork } from '@shared/model'
+import type { ClassifiedProject, OpenSession, ProjectFacts, SessionWork } from '@shared/model'
 import { repositoryOf } from '@shared/forge'
 import { countsAsUnmerged } from '@shared/references'
+import type { AppWorktrees } from '../sessions/app-worktrees'
 
 /** A folder a session can work in: the main checkout or a worktree of a project. */
 export interface Checkout {
@@ -145,4 +146,28 @@ export function isActiveProject(project: ClassifiedProject, awakeSessions: numbe
     project.worktrees.some((worktree) => !worktree.missing) ||
     project.branches.some(countsAsUnmerged)
   )
+}
+
+/**
+ * The facts with what the Claude app's own list says of each worktree: the app created those it
+ * lists, and manages those an open session uses. `mayBeOpen` is asked with the id of that session.
+ * Without the list, the facts stay as the folder names gave them.
+ */
+export function followAppWorktrees(
+  facts: ProjectFacts,
+  listed: AppWorktrees | null,
+  mayBeOpen: (sessionId: string) => boolean
+): ProjectFacts {
+  if (listed === null) return facts
+  return {
+    ...facts,
+    worktrees: facts.worktrees.map((worktree) => {
+      const user = listed.get(worktree.path)
+      return {
+        ...worktree,
+        origin: user === undefined ? worktree.origin : 'claude-app',
+        appManaged: typeof user === 'string' && mayBeOpen(user) ? 'session' : null
+      }
+    })
+  }
 }
