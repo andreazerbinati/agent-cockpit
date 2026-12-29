@@ -10,15 +10,48 @@ Agent Cockpit is a macOS app that shows every git repository under the folders y
 
 To run it from the source instead, see [Run from the source](#run-from-the-source).
 
-## Requirements
+## Requirements and current limits
 
-- macOS.
-- Node 24, only to run from the source.
+### Requirements
+
+- macOS 13 or later.
 - `git`.
-- `glab`, optional. It is used only by "Fetch & merge requests" and the automatic fetch, to read the merge requests of the repositories whose remote host has `gitlab` in its name, and must be authenticated for that host.
+- The Claude desktop app, optional. Without it the cockpit shows only the sessions that have a running process on the computer, and "Open in Claude" and "Discuss in Claude" do not work.
 - `gh`, optional. It is used only by "Fetch & merge requests" and the automatic fetch, to read the pull requests and the open issues of the repositories on github.com, and must be authenticated for github.com.
+- `glab`, optional. It is used only by "Fetch & merge requests" and the automatic fetch, to read the merge requests of the repositories whose remote host has `gitlab` in its name, and must be authenticated for that host.
+- Node 24, only to run from the source.
 
-`git`, `glab` and `gh` are looked for in the folders of the `PATH`, in their order, then in `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. An entry of the `PATH` that is not an absolute path, or that lies inside a `node_modules` folder, is ignored. The launcher (see [Run from the source](#run-from-the-source)) starts from a login shell, so a folder added to the `PATH` in `~/.zprofile` counts.
+`git`, `glab` and `gh` are looked for in the folders of the `PATH`, in their order, then in `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. An entry of the `PATH` that is not an absolute path, or that lies inside a `node_modules` folder, is ignored. An app opened from the Finder or the Dock may not get the `PATH` of your shell: a tool installed elsewhere may then not be found. The launcher (see [Run from the source](#run-from-the-source)) starts from a login shell, so a folder added to the `PATH` in `~/.zprofile` counts.
+
+### Current limits
+
+Merge requests and merged branches:
+
+- **Only github.com and GitLab are read.** GitLab is recognised by `gitlab` in the name of the host. Merge requests are not read from GitHub Enterprise, from a GitLab on a host with another name, or from Bitbucket, Azure DevOps, Gitea and any other service. There is no setting to say which service a host runs.
+- **A squash merge is recognised only through its merge request.** The squash puts a new commit on the target branch, so git alone does not see the branch as merged. Where the merge request is not read, the branch stays unmerged and never becomes Safe to clean. The same holds for a rebase merge, when it rewrites the commits.
+- **Only the 1,000 merge requests updated last** are read for each project.
+- **Only the `origin` remote is read, and pull requests from a fork are left out.** If you contribute through a fork, your branches are shown without their pull requests.
+- **Issues are read only from github.com**, for the repositories you can push to.
+
+Sessions:
+
+- **Only Claude Code sessions are shown.** For Cursor and Codex the cockpit reads the skills, not the sessions.
+- **A session started in a terminal is shown only while its process runs**, and its "Open in Claude" button does not work.
+- **The formats it reads are not documented by Anthropic.** An update of the Claude app or of Claude Code can make sessions missing or wrong, not always with a warning: see [The Claude app's session records](#the-claude-apps-session-records) and [The cloud sessions](#the-cloud-sessions).
+- **Claude Code's data is read only from `~/.claude`**, also when Claude Code is set to use another folder.
+
+Repositories:
+
+- **Some repositories are not found:** bare ones, submodules, and those reached only through a symbolic link to a folder.
+- **The long-lived branches and the thresholds are the same for every project.**
+- **A worktree in `.claude/worktrees` whose name has the form `quick-owl-0a1b2c` is Keep as long as its folder exists**, whoever created it, because the cockpit takes it for one that the Claude app manages.
+- **Worktrees and stashes are only shown.** They cannot be removed from the cockpit.
+
+The app:
+
+- **It is not signed with an Apple Developer ID and does not update itself:** a new version is downloaded by hand and allowed again in the system settings.
+- **It sends no notifications**, for example when a session starts waiting for you.
+- **It does not create digests.** It shows those already in the knowledge folder, written by another tool.
 
 ## Run from the source
 
