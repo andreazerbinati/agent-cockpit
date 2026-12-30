@@ -14,6 +14,10 @@ export interface SelectionMode {
   toggle(key: string): void
 }
 
+function isTextField(target: EventTarget | null): boolean {
+  return target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type !== 'checkbox')
+}
+
 /** The selection mode of a table. `selectable` are the keys of the rows on the page that can be selected. */
 export function useSelectionMode(selectable: readonly string[], onStop: () => void): SelectionMode {
   const [selected, setSelected] = useState<ReadonlySet<string> | null>(null)
@@ -42,7 +46,8 @@ export function useSelectionMode(selectable: readonly string[], onStop: () => vo
   }
 
   const onEscape = useEffectEvent((event: KeyboardEvent): void => {
-    if (event.key !== 'Escape' || event.defaultPrevented) return
+    // In a text field, Escape is for the field.
+    if (event.key !== 'Escape' || event.defaultPrevented || isTextField(event.target)) return
     event.preventDefault()
     stop()
   })

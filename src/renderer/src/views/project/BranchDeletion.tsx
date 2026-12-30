@@ -9,7 +9,7 @@ import { plural } from '../../lib/format'
 import { rejectionText } from '../../lib/rejection'
 import { Button } from '../../components/Button'
 import { ClassBadge } from '../../components/ClassBadge'
-import { DeletionDialog, UnsafeWarning } from '../../components/DeletionDialog'
+import { ConfirmDialog, UnsafeWarning } from '../../components/ConfirmDialog'
 
 /** The commits that would be lost, by branch; null while they are being counted. */
 type Lost = ReadonlyMap<string, number | null> | null
@@ -86,7 +86,7 @@ export function DeleteDialog({
   }
 
   return (
-    <DeletionDialog
+    <ConfirmDialog
       title={branches.length === 1 ? 'Delete this local branch?' : `Delete ${branches.length} local branches?`}
       status={lost === null ? 'Counting the commits that would be lost…' : ''}
       confirmLabel={`Delete ${branches.length === 1 ? what : `${branches.length} ${what}`}`}
@@ -112,7 +112,7 @@ export function DeleteDialog({
           <BranchList branches={safe} lost={lost} />
         </section>
       )}
-    </DeletionDialog>
+    </ConfirmDialog>
   )
 }
 

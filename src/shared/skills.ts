@@ -53,6 +53,10 @@ export interface Skill {
   invocation: SkillInvocation
   /** Absolute path of the skill folder where the agent finds it; it may be a symbolic link. */
   path: string
+  /** True when `path` itself is a symbolic link. */
+  isLink: boolean
+  /** Real path of the skill folder: the same for the skills that are one folder on disk. */
+  folder: string
   /** Name of the project (scope `project`); null otherwise. */
   project: string | null
   /** Id of that project; null otherwise. */

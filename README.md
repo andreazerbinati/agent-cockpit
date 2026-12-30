@@ -1,6 +1,6 @@
 # Agent Cockpit
 
-Agent Cockpit is a macOS app that shows every git repository under the folders you choose that has open Claude Code sessions, on the computer or in the cloud, extra worktrees or unmerged branches, with the class of each branch and worktree. It changes a repository in three ways only, all on request: it fetches, it deletes the local branches you select, and it deletes the extra worktrees you select. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself. It is built with Electron, React and TypeScript.
+Agent Cockpit is a macOS app that shows every git repository under the folders you choose that has open Claude Code sessions, on the computer or in the cloud, extra worktrees or unmerged branches, with the class of each branch and worktree. It changes a repository in three ways only, all on request: it fetches, it deletes the local branches you select, and it deletes the extra worktrees you select. Its skill inspector lists the skills of Claude Code, Cursor and Codex found on the computer, with what each does and whether the agent starts it by itself, deletes the personal ones you select, and updates the installed ones. It is built with Electron, React and TypeScript.
 
 ## Install
 
@@ -222,6 +222,7 @@ It reads:
 - the Claude desktop app's list of the worktrees it created (see [The Claude app's session records](#the-claude-apps-session-records));
 - the list of cloud sessions in the cache of the Claude desktop app (see [The cloud sessions](#the-cloud-sessions));
 - the front matter of the Markdown files in the knowledge folder (the digests); the rest of each file is never read;
+- when "Check for updates" is pressed in the skill inspector, the skills lock file and the repositories it names (see [Skill inspector](#skill-inspector));
 - when the skill inspector is opened or refreshed, the skill folders of the three agents, and the skill uses in `~/.claude.json` (see below).
 
 It runs `git fetch --prune`, reads merge requests through `glab`, and reads pull requests and open issues through `gh`, only when "Fetch & merge requests" is pressed or the automatic fetch, off by default, is due.
@@ -232,9 +233,11 @@ The issues it reads are those of the repositories on github.com that the account
 
 It deletes local branches with `git branch -D`, only when "Delete" is confirmed in the dialog that names them.
 
+It deletes personal skills, and updates installed ones, only when "Delete" or "Update" is confirmed in the dialog that names them (see [Skill inspector](#skill-inspector)).
+
 It deletes extra worktrees, with every file in them, with `git worktree remove`, only when the deletion is confirmed in the dialog that names them.
 
-It changes nothing else: no main checkout, no worktree that stays, no stash, remote branch, session or skill. The only files it writes on request are its own: `settings.json`, when a setting is changed on the settings page, `references.json`, when a branch is kept as reference or no longer kept, and `snoozes.json`, when a session is snoozed or brought back; it also removes from `snoozes.json` the snoozes that have ended.
+It changes nothing else: no main checkout, no worktree that stays, no stash, remote branch or session, and no skill of a project, a plugin, the Claude account or an agent. The only files it writes on request are its own: `settings.json`, when a setting is changed on the settings page, `references.json`, when a branch is kept as reference or no longer kept, and `snoozes.json`, when a session is snoozed or brought back; it also removes from `snoozes.json` the snoozes that have ended.
 
 From a commit selected in the lane graph, "Discuss in Claude" asks the Claude desktop app for a new Claude Code session about the branch of that commit, in the checkout of the branch and with a prompt ready to send. The cockpit only opens the link; what the session then does is outside it.
 
@@ -318,6 +321,23 @@ Whether the agent may start a skill by itself comes from `disable-model-invocati
 
 "Last used" comes from the uses Claude Code records in `~/.claude.json`: for each skill name, how many and when the last one was. Nothing else of that file is kept or shown. The column shows a bracket: Last 7 days, Last 30 days, 1–3 months ago (up to 90 days), Over 3 months ago, or Never when no use is recorded; the tooltip has the exact date and the number of uses. Two skills with the same name share the record. The uses of Cursor and Codex are not read.
 
+"Check for updates" compares the installed skills with the repositories they came from, and only when it is pressed. It runs `skills check --global --json` of the [`skills`](https://github.com/vercel-labs/skills) package, which reads GitHub without a token and clones the other repositories with your own git credentials; it installs nothing and leaves the lock file as it is. Each installed skill then shows one of:
+
+- Update available: the repository has another version. "Changed locally" is added when the files are not those the hash in the lock file was computed from, so that an update would overwrite your changes; it is also there when this cannot be told;
+- Up to date;
+- No longer in its repository: it cannot be updated;
+- Not checked: the tooltip has the reason, when there is one.
+
+For a repository outside GitHub the lock file holds a hash that versions of the package compute in different ways, so a skill installed by an earlier one would always look outdated. The cockpit clones such a repository once more and compares the files: when they are the same, the skill is up to date. A skill whose `SKILL.md` changes after the check loses its state until the next one.
+
+"Select" turns on a checkbox on the personal skills. "Update…" acts on the selected skills that the last check found behind, and the button before it selects them all. The dialog lists apart the skills with local changes: a copy of each goes to the Trash before the update overwrites it. A skill that changed after the check is left as it is, with the reason on its row. The update runs `skills update <names> --global --yes --json`, which installs the latest version, not one you can choose, and writes the new hash in the lock file; the skills of some public GitHub repositories are downloaded from skills.sh. It keeps the links of each agent, except those in the folders that an agent no longer needs because it reads `~/.agents/skills` by itself, such as `~/.pi/agent/skills`: these are removed.
+
+"Delete…" acts on every selected skill. Only personal skills can be deleted: those of a project belong to its repository, and the others are managed by the Claude account, a plugin or the agent. Skills that are the same folder on disk are deleted together, so that no agent is left with a broken link. What a deletion does depends on the skill:
+
+- a folder of your own goes to the Trash, and the links to it are removed;
+- a link to a folder outside the personal skill folders is removed, and the folder stays;
+- an installed skill is removed from `~/.agents/skills`, from `~/.agents/.skill-lock.json` and from every agent it was linked for, also those the inspector does not list, by the [`skills`](https://github.com/vercel-labs/skills) package, called with its telemetry off. The package deletes for good, so a copy goes to the Trash first. It also deletes by name: when an agent has another folder or link with the name of the skill, the skill is not deleted and the reason names that path.
+
 Not shown: the skills built into Claude Code itself, which are not files; the commands of a plugin; whether a plugin or an account skill is enabled, which is not recorded in these folders.
 
 ## Layout
@@ -328,7 +348,7 @@ Not shown: the skills built into Claude Code itself, which are not files; the co
 - `src/main/scan/network`: merge requests through `glab` and pull requests of github.com repositories through `gh`, saved per project, and open issues through `gh`.
 - `src/main/sessions`: session reader, and the Claude app's list of its worktrees; `src/main/sessions/cloud`: the cloud sessions, from the cache of the Claude app.
 - `src/main/digests`: digest reader.
-- `src/main/skills`: skill reader.
+- `src/main/skills`: skill reader, check for updates, update of installed skills, and deletion of personal skills.
 - `src/main/cockpit`: builds the snapshot.
 - `src/main/references.ts`, `src/main/snoozes.ts`: read and write `references.json` and `snoozes.json`, through `src/main/list-file.ts`.
 - `src/main/settings.ts`: reads and writes `settings.json`; `src/main/settings-actions.ts`: what the settings page can ask for.

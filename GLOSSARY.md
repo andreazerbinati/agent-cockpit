@@ -203,3 +203,15 @@ _Avoid_: frequency (how often a skill is used is not shown)
 
 **Installed skill**:
 A personal skill whose folder is in the shared store `~/.agents/skills` and in its lock file, which names the repository it came from. A personal skill that is not in the lock file was written or copied by hand.
+
+**Skill update**:
+Another version of an installed skill in the repository it came from, found by the last check for updates. An installed skill is Update available, Up to date, No longer in its repository or Not checked. Other skills have no update: nothing says where they came from.
+_Avoid_: upgrade, new version (the lock file does not order versions), outdated
+
+**Changed locally**:
+Said of an installed skill whose files are not those that were installed: the developer edited them, or nothing says what was installed. An update overwrites the changes, after a copy goes to the Trash.
+_Avoid_: modified, dirty (used of a working tree)
+
+**Deleted skill**:
+A personal skill the developer removed from the skill inspector. The skills that are the same folder on disk are deleted, and counted, as one. Its folder is in the Trash, unless only a link to a folder elsewhere was removed.
+_Avoid_: uninstalled (it holds for an installed skill only), disabled

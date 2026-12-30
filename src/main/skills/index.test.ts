@@ -58,6 +58,8 @@ describe('createSkillReader', () => {
         project: null,
         projectId: null,
         plugin: null,
+        isLink: false,
+        folder: dir,
         installedFrom: null,
         updatedAt: 2_000_000,
         usage: null
@@ -103,6 +105,8 @@ describe('createSkillReader', () => {
     const claude = named(skills, 'claude', 'tdd')
     expect(claude.path).toBe(join(home, '.claude', 'skills', 'tdd'))
     expect(claude.installedFrom).toBe('mattpocock/skills')
+    expect(claude).toMatchObject({ isLink: true, folder: join(store, 'tdd') })
+    expect(named(skills, 'codex', 'tdd')).toMatchObject({ isLink: false, folder: join(store, 'tdd') })
     // Codex reads the shared store itself.
     expect(named(skills, 'codex', 'tdd')).toMatchObject({ scope: 'personal', installedFrom: 'mattpocock/skills' })
     expect(named(skills, 'codex', 'unlocked').installedFrom).toBeNull()

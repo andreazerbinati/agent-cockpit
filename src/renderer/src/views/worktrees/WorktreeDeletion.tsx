@@ -9,7 +9,7 @@ import { plural, relativeTo } from '../../lib/format'
 import { rejectionText } from '../../lib/rejection'
 import { Button } from '../../components/Button'
 import { ClassBadge } from '../../components/ClassBadge'
-import { DeletionDialog, UnsafeWarning } from '../../components/DeletionDialog'
+import { ConfirmDialog, UnsafeWarning } from '../../components/ConfirmDialog'
 import { CheckedOut, OPERATION_LABEL } from '../../components/WorktreeCells'
 
 /** What the main process read of each worktree, by key; null while it reads. */
@@ -171,7 +171,7 @@ export function DeleteWorktreesDialog({
     <WorktreeList rows={some} inspections={inspections} withBranches={withBranches} />
   )
   return (
-    <DeletionDialog
+    <ConfirmDialog
       title={rows.length === 1 ? 'Delete this worktree?' : `Delete ${rows.length} worktrees?`}
       status={inspections === null && failure === null ? 'Reading what would be lost…' : ''}
       confirmLabel={`Delete ${what}`}
@@ -225,7 +225,7 @@ export function DeleteWorktreesDialog({
           </div>
         </div>
       )}
-    </DeletionDialog>
+    </ConfirmDialog>
   )
 }
 

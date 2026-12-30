@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { MAX_DELETIONS } from '@shared/deletion'
 import { CHANNELS } from '@shared/ipc'
 import { MAX_LONG_LIVED, MAX_SCAN_EXCLUDE } from '@shared/settings'
+import { MAX_SKILL_DELETIONS } from '@shared/skill-deletion'
+import { MAX_SKILL_UPDATES } from '@shared/skill-updates'
 import type { Cockpit } from './cockpit'
 import {
   isFromMainFrame,
@@ -207,16 +209,23 @@ describe('registerIpc', () => {
       showSettingsFile: vi.fn().mockResolvedValue(undefined)
     }
     const readSkills = vi.fn().mockResolvedValue('skills')
+    const skillUpdates = {
+      check: vi.fn().mockResolvedValue('updates'),
+      updateSkills: vi.fn().mockResolvedValue('updated')
+    }
+    const skillDeleter = { deleteSkills: vi.fn().mockResolvedValue('deleted') }
     registerIpc({
       ipcMain: ipcMain as never,
       cockpit: cockpit as unknown as Cockpit,
       opener: opener as Opener,
       settings: settings as SettingsActions,
       readSkills,
+      skillDeleter,
+      skillUpdates,
       isTrustedSender: () => trusted
     })
     const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({} as never, ...args)
-    return { handlers, cockpit, opener, settings, readSkills, call }
+    return { handlers, cockpit, opener, settings, readSkills, skillDeleter, skillUpdates, call }
   }
 
   it('registers one handler per invokable channel', () => {
@@ -226,10 +235,12 @@ describe('registerIpc', () => {
   })
 
   it('forwards validated arguments', async () => {
-    const { cockpit, opener, readSkills, call } = setup()
+    const { cockpit, opener, readSkills, skillUpdates, call } = setup()
     expect(call(CHANNELS.getSnapshot)).toBe('snapshot')
     expect(await call(CHANNELS.getSkills, 'ignored')).toBe('skills')
     expect(readSkills).toHaveBeenCalledWith()
+    expect(await call(CHANNELS.checkSkillUpdates, 'ignored')).toBe('updates')
+    expect(skillUpdates.check).toHaveBeenCalledWith()
     await call(CHANNELS.refreshLocal)
     expect(cockpit.refreshLocal).toHaveBeenCalledWith(undefined)
     await call(CHANNELS.refreshNetwork, '/dev/a')
@@ -350,6 +361,49 @@ describe('registerIpc', () => {
     const { cockpit, call } = setup()
     expect(() => call(CHANNELS.deleteWorktrees, targets)).toThrow(TypeError)
     expect(cockpit.deleteWorktrees).not.toHaveBeenCalled()
+  })
+
+  it('forwards the skills to delete with their two fields only', async () => {
+    const { skillDeleter, call } = setup()
+    const targets = [{ folder: '/s/a', ids: ['claude:/c/a', 'codex:/s/a'] }]
+    expect(await call(CHANNELS.deleteSkills, targets.map((target) => ({ ...target, force: true })))).toBe('deleted')
+    expect(skillDeleter.deleteSkills).toHaveBeenCalledWith(targets)
+  })
+
+  it.each([
+    ['no list', undefined],
+    ['an empty list', []],
+    ['a list that is too long', new Array(MAX_SKILL_DELETIONS + 1).fill({ folder: '/s/a', ids: [] })],
+    ['a list with a hole', new Array(1)],
+    ['paths alone', ['/s/a']],
+    ['an empty folder', [{ folder: '', ids: [] }]],
+    ['no ids', [{ folder: '/s/a' }]],
+    ['ids with a hole', [{ folder: '/s/a', ids: new Array(1) }]]
+  ])('rejects a deletion of skills with %s without calling the service', (_name, value) => {
+    const { skillDeleter, call } = setup()
+    expect(() => call(CHANNELS.deleteSkills, value)).toThrow(TypeError)
+    expect(skillDeleter.deleteSkills).not.toHaveBeenCalled()
+  })
+
+  it('forwards an update of skills', async () => {
+    const { skillUpdates, call } = setup()
+    const targets = [{ folder: '/s/a', overwrite: true }, { folder: '/s/b', overwrite: false }]
+    expect(await call(CHANNELS.updateSkills, targets.map((target) => ({ ...target, name: 'x' })))).toBe('updated')
+    expect(skillUpdates.updateSkills).toHaveBeenCalledWith(targets)
+  })
+
+  it.each([
+    ['no list', undefined],
+    ['an empty list', []],
+    ['a list that is too long', new Array(MAX_SKILL_UPDATES + 1).fill({ folder: '/s/a', overwrite: false })],
+    ['a list with a hole', new Array(1)],
+    ['paths alone', ['/s/a']],
+    ['an empty folder', [{ folder: '', overwrite: false }]],
+    ['no word on the changes', [{ folder: '/s/a' }]]
+  ])('rejects an update of skills with %s without calling the service', (_name, value) => {
+    const { skillUpdates, call } = setup()
+    expect(() => call(CHANNELS.updateSkills, value)).toThrow(TypeError)
+    expect(skillUpdates.updateSkills).not.toHaveBeenCalled()
   })
 
   it('forwards the settings channels, and never a path to add', async () => {

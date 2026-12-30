@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import type { Millis } from '@shared/model'
@@ -149,13 +149,16 @@ async function readSkillFolder(root: Root, folder: string, context: Context): Pr
   const description = frontMatter?.get('description') || null
   if (description === null) context.warnings.push({ code: 'no-description', agent: root.agent, path: file })
 
-  let installedFrom: string | null = null
+  let isLink: boolean
+  let real: string
   try {
-    const real = await realpath(folder)
-    if (dirname(real) === context.storeDir) installedFrom = context.installedFrom.get(basename(real)) ?? null
+    isLink = (await lstat(folder)).isSymbolicLink()
+    real = await realpath(folder)
   } catch {
-    // Removed between listing and reading: it stays not installed.
+    // Removed since it was read.
+    return
   }
+  const installedFrom = dirname(real) === context.storeDir ? (context.installedFrom.get(basename(real)) ?? null) : null
 
   const identity = {
     agent: root.agent,
@@ -167,6 +170,8 @@ async function readSkillFolder(root: Root, folder: string, context: Context): Pr
   context.skills.push({
     ...identity,
     id: `${root.agent}:${folder}`,
+    isLink,
+    folder: real,
     description,
     invocation: await invocationOf(root.agent, folder, frontMatter),
     project: root.project?.name ?? null,

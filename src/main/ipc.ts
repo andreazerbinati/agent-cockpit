@@ -12,12 +12,16 @@ import {
   type OpenApplications,
   type ScanOptions
 } from '@shared/settings'
+import { MAX_SKILL_DELETIONS, type SkillFolder } from '@shared/skill-deletion'
+import { MAX_SKILL_UPDATES, type SkillToUpdate } from '@shared/skill-updates'
 import type { SkillsRead } from '@shared/skills'
 import { isSnoozeChoice, SNOOZE_CHOICES, type SnoozeChoice } from '@shared/snooze'
 import type { WorktreeRef, WorktreeTarget } from '@shared/worktree-deletion'
 import type { Cockpit } from './cockpit'
 import type { Opener } from './open'
 import type { SettingsActions } from './settings-actions'
+import type { SkillDeleter } from './skills/delete'
+import type { SkillUpdateChecker, SkillUpdater } from './skills/updates'
 
 const TARGETS: readonly OpenTarget[] = ['editor', 'terminal', 'finder']
 const MAX_LIST_ENTRY_LENGTH = 255
@@ -136,6 +140,30 @@ export function parseWorktreeTargets(value: unknown): WorktreeTarget[] {
   }))
 }
 
+/** The shape only: whether each skill can be deleted is checked against the disk. */
+export function parseSkillFolders(value: unknown): SkillFolder[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_SKILL_DELETIONS) {
+    throw new TypeError(`skills must be a list of 1 to ${MAX_SKILL_DELETIONS} skills`)
+  }
+  return Array.from(value, (entry: unknown) => {
+    const { folder, ids } = parseObject(entry, 'skills')
+    if (!Array.isArray(ids) || ids.length > MAX_SKILL_DELETIONS) throw new TypeError('ids must be a list')
+    return { folder: parseText(folder, 'folder'), ids: Array.from(ids, (id: unknown) => parseText(id, 'ids')) }
+  })
+}
+
+/** The shape only: whether each skill can be updated is checked against the disk. */
+export function parseSkillsToUpdate(value: unknown): SkillToUpdate[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_SKILL_UPDATES) {
+    throw new TypeError(`skills must be a list of 1 to ${MAX_SKILL_UPDATES} skills`)
+  }
+  return Array.from(value, (entry: unknown) => {
+    const { folder, overwrite } = parseObject(entry, 'skills')
+    if (typeof overwrite !== 'boolean') throw new TypeError('overwrite must be a boolean')
+    return { folder: parseText(folder, 'folder'), overwrite }
+  })
+}
+
 /** The shape only: which depths and names are allowed is checked by the settings store. */
 export function parseScanOptions(value: unknown): ScanOptions {
   const { maxDepth, exclude } = parseObject(value, 'options')
@@ -196,12 +224,23 @@ export interface IpcDeps {
   settings: SettingsActions
   /** Reads the skills of every agent and of the projects of the current snapshot. */
   readSkills(): Promise<SkillsRead>
+  skillDeleter: SkillDeleter
+  skillUpdates: SkillUpdateChecker & SkillUpdater
   /** True when the message comes from the app's own window. */
   isTrustedSender(event: IpcMainInvokeEvent): boolean
 }
 
 /** One handler per channel of `CHANNELS` that the renderer invokes (`snapshot` is the push channel). */
-export function registerIpc({ ipcMain, cockpit, opener, settings, readSkills, isTrustedSender }: IpcDeps): void {
+export function registerIpc({
+  ipcMain,
+  cockpit,
+  opener,
+  settings,
+  readSkills,
+  skillDeleter,
+  skillUpdates,
+  isTrustedSender
+}: IpcDeps): void {
   const handle = (
     channel: string,
     handler: (...args: unknown[]) => unknown
@@ -238,6 +277,9 @@ export function registerIpc({ ipcMain, cockpit, opener, settings, readSkills, is
   handle(CHANNELS.inspectWorktrees, (worktrees) => cockpit.inspectWorktrees(parseWorktreeRefs(worktrees)))
   handle(CHANNELS.deleteWorktrees, (targets) => cockpit.deleteWorktrees(parseWorktreeTargets(targets)))
   handle(CHANNELS.getSkills, () => readSkills())
+  handle(CHANNELS.checkSkillUpdates, () => skillUpdates.check())
+  handle(CHANNELS.updateSkills, (skills) => skillUpdates.updateSkills(parseSkillsToUpdate(skills)))
+  handle(CHANNELS.deleteSkills, (skills) => skillDeleter.deleteSkills(parseSkillFolders(skills)))
   handle(CHANNELS.openSession, (sessionId) => opener.openSession(parseText(sessionId, 'sessionId')))
   handle(CHANNELS.snoozeSession, (sessionId, choice) =>
     cockpit.snoozeSession(parseText(sessionId, 'sessionId'), parseSnoozeChoice(choice))

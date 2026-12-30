@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, net, session, shell } f
 import { join } from 'node:path'
 import { CHANNELS } from '@shared/ipc'
 import type { Snapshot } from '@shared/model'
+import type { SkillsRead } from '@shared/skills'
 import { createDefaultCockpit } from './cockpit'
 import { isFromMainFrame, registerIpc } from './ipc'
 import { createOpener } from './open'
@@ -9,6 +10,9 @@ import { findTool } from './scan/git'
 import { createSettingsStore } from './settings'
 import { createSettingsActions } from './settings-actions'
 import { createSkillReader } from './skills'
+import { createSkillDeleter } from './skills/delete'
+import { createSkillInstaller } from './skills/installer'
+import { createSkillUpdateChecker, createSkillUpdater } from './skills/updates'
 import { blockNavigation, denyAllPermissions } from './window-security'
 import appIcon from '../../resources/icon.png?asset'
 
@@ -85,14 +89,22 @@ async function main(): Promise<void> {
   })
 
   const skillReader = createSkillReader()
+  const readSkills = (): Promise<SkillsRead> =>
+    skillReader.read(cockpit.getSnapshot().projects.map(({ id, name, path }) => ({ id, name, path })))
+  const skillFiles = {
+    readSkills: async () => (await readSkills()).skills,
+    trash: (path: string) => shell.trashItem(path)
+  }
+  const skillDeleter = createSkillDeleter({ ...skillFiles, installer: createSkillInstaller() })
 
   registerIpc({
     ipcMain,
     cockpit,
     opener,
     settings: settingsActions,
-    readSkills: () =>
-      skillReader.read(cockpit.getSnapshot().projects.map(({ id, name, path }) => ({ id, name, path }))),
+    readSkills,
+    skillDeleter,
+    skillUpdates: { ...createSkillUpdateChecker({ gitPath }), ...createSkillUpdater({ ...skillFiles, gitPath }) },
     isTrustedSender: (event) =>
       mainWindow !== null &&
       !mainWindow.webContents.isDestroyed() &&

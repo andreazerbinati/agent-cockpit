@@ -15,6 +15,8 @@ import {
   MAX_SCAN_EXCLUDE,
   type SettingsView
 } from '@shared/settings'
+import { canDeleteSkill, deletableSkills } from '@shared/skill-deletion'
+import type { SkillUpdate } from '@shared/skill-updates'
 import type { SkillsRead } from '@shared/skills'
 import { canSnooze, snoozeEnd } from '@shared/snooze'
 import { worktreeProtection, type WorktreeInspection, type WorktreeRef } from '@shared/worktree-deletion'
@@ -274,6 +276,13 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
     })
   }
 
+  const deletedFolders = new Set<string>()
+  const updatedSkills = new Set<string>()
+  function readSkills(): SkillsRead {
+    const read = createMockSkills(clock())
+    return { ...read, skills: read.skills.filter((s) => !(canDeleteSkill(s) && deletedFolders.has(s.folder))) }
+  }
+
   const idsOf = (projectId?: string): string[] =>
     projectId === undefined ? current.projects.map((p) => p.id) : [projectId]
 
@@ -307,7 +316,31 @@ export function createMockApi(options: MockOptions = {}): CockpitApi {
     },
     async getSkills(): Promise<SkillsRead> {
       await sleep(step)
-      return createMockSkills(clock())
+      return readSkills()
+    },
+    async checkSkillUpdates() {
+      const checkedAt = clock()
+      await sleep(step * 3)
+      const installed = readSkills().skills.filter((s) => s.installedFrom !== null)
+      const updates = [...new Set(installed.map((s) => s.folder))].map((folder): SkillUpdate => {
+        const behind = folder.endsWith('/test-first') && !updatedSkills.has(folder)
+        return { folder, state: behind ? 'available' : 'current', reason: null, changedLocally: behind, asOf: checkedAt }
+      })
+      return { updates, checkedAt }
+    },
+    async updateSkills(targets) {
+      await sleep(step * 3)
+      for (const { folder } of targets) updatedSkills.add(folder)
+      return targets.map(({ folder, overwrite }) => ({ folder, refusal: null, copyInTrash: overwrite }))
+    },
+    async deleteSkills(targets) {
+      await sleep(step)
+      const deletable = deletableSkills(readSkills().skills)
+      return targets.map(({ folder }) => {
+        if (!deletable.has(folder)) return { folder, refusal: 'it is no longer among the personal skills' }
+        deletedFolders.add(folder)
+        return { folder, refusal: null }
+      })
     },
     async openSession(sessionId) {
       announce(`Would open session ${sessionId} in the Claude app`)
