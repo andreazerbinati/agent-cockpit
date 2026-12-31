@@ -12,11 +12,13 @@ export function UnsafeWarning({ children }: { children: ReactNode }) {
   )
 }
 
-/** The dialog that confirms a deletion: `children` say what would go. It cannot be closed while it deletes. */
-export function DeletionDialog({
+/** The dialog that confirms a deletion, or an update: `children` say what would change. It cannot be closed while it runs. */
+export function ConfirmDialog({
   title,
   status,
   confirmLabel,
+  variant = 'danger',
+  busyText = 'Deleting…',
   ready,
   busy,
   failure,
@@ -28,9 +30,12 @@ export function DeletionDialog({
   /** What the dialog waits for; empty when it waits for nothing. */
   status: string
   confirmLabel: string
-  /** What would be lost is known, and there is something to delete. */
+  variant?: 'danger' | 'primary'
+  /** Shown while the operation runs. */
+  busyText?: string
+  /** What would be lost is known, and there is something to do. */
   ready: boolean
-  /** The deletion is running. */
+  /** The operation is running. */
   busy: boolean
   failure: string | null
   onConfirm: () => void
@@ -80,7 +85,7 @@ export function DeletionDialog({
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-3">{children}</div>
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">
         <p aria-live="polite" className="m-0 mr-auto text-muted">
-          {busy ? 'Deleting…' : status}
+          {busy ? busyText : status}
         </p>
         {failure !== null && (
           <p role="alert" className="m-0 mr-auto text-danger">
@@ -90,7 +95,7 @@ export function DeletionDialog({
         <Button variant="ghost" disabled={busy} onClick={onClose}>
           Cancel
         </Button>
-        <Button variant="danger" disabled={busy || !ready} onClick={confirm}>
+        <Button variant={variant} disabled={busy || !ready} onClick={confirm}>
           {confirmLabel}
         </Button>
       </div>

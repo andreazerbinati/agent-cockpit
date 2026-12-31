@@ -1,5 +1,6 @@
 // Pure functions over a skills read: labels, counts and filtering for the skill inspector.
 import type { Millis } from '@shared/model'
+import type { SkillUpdateState } from '@shared/skill-updates'
 import {
   SKILL_AGENTS,
   type Skill,
@@ -67,6 +68,20 @@ export const INVOCATION_HINT: Record<SkillInvocation, string> = {
   auto: 'The agent may start it by itself when the description fits the task; you can also name it',
   manual: 'It starts only when you name it',
   'agent-only': 'Only the agent starts it; you cannot name it'
+}
+
+export const UPDATE_LABEL: Record<SkillUpdateState, string> = {
+  available: 'Update available',
+  current: 'Up to date',
+  gone: 'No longer in its repository',
+  unknown: 'Not checked'
+}
+
+export const UPDATE_HINT: Record<SkillUpdateState, string> = {
+  available: 'The repository has another version of this skill',
+  current: 'The installed version is the one of the repository',
+  gone: 'The repository no longer has this skill: it cannot be updated',
+  unknown: 'This skill could not be compared with its repository'
 }
 
 const DAY = 24 * 3_600_000

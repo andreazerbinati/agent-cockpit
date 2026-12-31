@@ -6,7 +6,7 @@ import reactHooks from 'eslint-plugin-react-hooks'
 const processImports = ['child_process', 'node:child_process'].map((name) => ({
   name,
   message:
-    'Only src/main/scan/git/runner.ts, src/main/scan/network/glab.ts, src/main/scan/network/gh.ts and src/main/open.ts may start processes.'
+    'Only src/main/scan/git/runner.ts, src/main/scan/network/glab.ts, src/main/scan/network/gh.ts, src/main/skills/runner.ts and src/main/open.ts may start processes.'
 }))
 
 export default tseslint.config(
@@ -23,8 +23,8 @@ export default tseslint.config(
     files: ['src/main/**/*.ts', 'src/preload/**/*.ts', '*.ts', '*.mjs'],
     languageOptions: { globals: globals.node }
   },
-  // Read-only by construction: only the git runner, the glab runner, the gh runner and the module that opens other
-  // applications may start a process.
+  // Read-only by construction: only the git runner, the glab runner, the gh runner, the runner of the check for
+  // skill updates and the module that opens other applications may start a process.
   {
     files: ['src/**/*.{ts,tsx}'],
     rules: {
@@ -39,6 +39,7 @@ export default tseslint.config(
       'src/main/scan/git/runner.ts',
       'src/main/scan/network/glab.ts',
       'src/main/scan/network/gh.ts',
+      'src/main/skills/runner.ts',
       'src/main/open.ts',
       'src/main/scan/git/testRepos.ts'
     ],

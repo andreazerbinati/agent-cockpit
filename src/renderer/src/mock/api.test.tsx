@@ -297,6 +297,35 @@ describe('mock deletions', () => {
   })
 })
 
+describe('mock updates of skills', () => {
+  it('has an installed skill with an update and one without, and nothing on the others', async () => {
+    const api = createMockApi({ initialReadMs: null, stepMs: 1 })
+    const { skills } = await api.getSkills()
+    const { updates } = await api.checkSkillUpdates()
+    expect(new Set(updates.map((u) => u.state))).toEqual(new Set(['available', 'current']))
+    expect(updates.every((u) => skills.some((s) => s.folder === u.folder && s.installedFrom !== null))).toBe(true)
+    const behind = updates.filter((u) => u.state === 'available')
+    await api.updateSkills(behind.map(({ folder }) => ({ folder, overwrite: true })))
+    expect((await api.checkSkillUpdates()).updates.every((u) => u.state === 'current')).toBe(true)
+  })
+})
+
+describe('mock deletions of skills', () => {
+  it('deletes a personal skill for every agent that finds the folder, and refuses the others', async () => {
+    const api = createMockApi({ initialReadMs: null, stepMs: 1 })
+    const { skills } = await api.getSkills()
+    const grill = skills.filter((s) => s.name === 'grill')
+    expect(grill.map((s) => s.agent)).toEqual(['claude', 'codex'])
+    const pdf = skills.find((s) => s.name === 'pdf')!
+    const deletions = await api.deleteSkills([
+      { folder: grill[0]!.folder, ids: grill.map((s) => s.id) },
+      { folder: pdf.folder, ids: [pdf.id] }
+    ])
+    expect(deletions.map((d) => d.refusal)).toEqual([null, expect.stringMatching(/personal/)])
+    expect((await api.getSkills()).skills).toHaveLength(skills.length - 2)
+  })
+})
+
 describe('mock settings', () => {
   const DEV = '/Users/alex/dev'
 

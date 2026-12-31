@@ -1,4 +1,4 @@
-import type { Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { Button } from './Button'
 
 /** The bar of a selection mode: how many rows are selected, and what can be done with them. */
@@ -6,8 +6,10 @@ export function SelectionBar({
   ref,
   label,
   selected,
-  safe,
+  safe = 0,
   onSelectSafe,
+  children,
+  actions,
   onDelete,
   onCancel
 }: {
@@ -16,8 +18,12 @@ export function SelectionBar({
   /** How many rows are selected. */
   selected: number
   /** How many Safe to clean rows can be selected. */
-  safe: number
-  onSelectSafe: () => void
+  safe?: number
+  onSelectSafe?: () => void
+  /** Other ways to select, after the count. */
+  children?: ReactNode
+  /** What else can be done with the selected rows, before "Delete…". */
+  actions?: ReactNode
   onDelete: () => void
   onCancel: () => void
 }) {
@@ -35,7 +41,9 @@ export function SelectionBar({
           Select all safe to clean ({safe})
         </Button>
       )}
+      {children}
       <div className="ml-auto flex gap-2">
+        {actions}
         <Button variant="danger" disabled={selected === 0} onClick={onDelete}>
           Delete…
         </Button>

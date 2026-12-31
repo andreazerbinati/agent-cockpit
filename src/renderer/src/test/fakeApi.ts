@@ -38,6 +38,13 @@ export function createFakeApi(
       )
     ),
     getSkills: vi.fn(() => Promise.resolve(skills ?? { skills: [], readAt: 0, warnings: [] })),
+    checkSkillUpdates: vi.fn<CockpitApi['checkSkillUpdates']>(() => Promise.resolve({ updates: [], checkedAt: 0 })),
+    updateSkills: vi.fn<CockpitApi['updateSkills']>((skills) =>
+      Promise.resolve(skills.map(({ folder, overwrite }) => ({ folder, refusal: null, copyInTrash: overwrite })))
+    ),
+    deleteSkills: vi.fn<CockpitApi['deleteSkills']>((targets) =>
+      Promise.resolve(targets.map(({ folder }) => ({ folder, refusal: null })))
+    ),
     openSession: vi.fn(() => Promise.resolve()),
     snoozeSession: vi.fn(() => Promise.resolve()),
     unsnoozeSession: vi.fn(() => Promise.resolve()),

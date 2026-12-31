@@ -2,6 +2,8 @@ import type { BranchAtTip, BranchDeletion, LostCommits } from './deletion'
 import type { DiscussAction } from './discussion'
 import type { ProjectGraph, Snapshot } from './model'
 import type { AutoFetchMinutes, BranchRules, OpenApplications, ScanOptions, SettingsView } from './settings'
+import type { SkillDeletion, SkillFolder } from './skill-deletion'
+import type { SkillToUpdate, SkillUpdateOutcome, SkillUpdatesRead } from './skill-updates'
 import type { SkillsRead } from './skills'
 import type { SnoozeChoice } from './snooze'
 import type { WorktreeDeletion, WorktreeInspection, WorktreeRef, WorktreeTarget } from './worktree-deletion'
@@ -14,7 +16,8 @@ export type OpenTarget = 'editor' | 'terminal' | 'finder'
  * The cockpit changes a repository in three ways only: `refreshNetwork` updates its remote-tracking
  * branches, `deleteBranches` deletes local branches, and `deleteWorktrees` deletes extra worktrees with
  * the files in them and, when asked, their local branches. Nothing here changes a main checkout, a
- * worktree that stays, a stash or a session. The only files it writes on request are its own
+ * worktree that stays, a stash or a session. Outside the repositories, `updateSkills` and
+ * `deleteSkills` change personal skills. The only files it writes on request are its own
  * `settings.json`, `references.json` and `snoozes.json`.
  */
 export interface CockpitApi {
@@ -36,6 +39,29 @@ export interface CockpitApi {
    * and those of the projects of the snapshot. Each call reads the disk again; nothing is cached.
    */
   getSkills(): Promise<SkillsRead>
+  /**
+   * Compares the installed skills with the repositories they came from, over the network. Changes
+   * nothing. Rejects when nothing could be compared; a single repository that does not answer makes its
+   * skills `unknown`.
+   */
+  checkSkillUpdates(): Promise<SkillUpdatesRead>
+  /**
+   * Installs the latest version of installed skills, for every agent that has them. When the files are
+   * not those that were installed, a copy goes to the Trash first; without `overwrite` the skill is
+   * left as it is. A skill that is not updated has the reason in its `refusal`; the others are updated
+   * all the same. Resolves in the order of `skills`; rejects when the package gave no result, and then
+   * some may have been updated.
+   */
+  updateSkills(skills: SkillToUpdate[]): Promise<SkillUpdateOutcome[]>
+  /**
+   * Deletes personal skills one by one. The developer has confirmed each folder with the skills it is.
+   * The folder goes to the Trash with the links to it; an installed one also leaves the skills lock
+   * file and every agent it was linked for. When the folder is outside the personal skills folders,
+   * only the links go. A skill stays, with the reason in its `refusal`, when it is no longer what was
+   * shown and when it cannot be removed; the others are deleted all the same. Resolves in the order of
+   * `skills`.
+   */
+  deleteSkills(skills: SkillFolder[]): Promise<SkillDeletion[]>
   /** Opens an open session in the Claude desktop app. */
   openSession(sessionId: string): Promise<void>
   /**
@@ -143,6 +169,9 @@ export const CHANNELS = {
   refreshNetwork: 'cockpit:refresh-network',
   getGraph: 'cockpit:get-graph',
   getSkills: 'cockpit:get-skills',
+  checkSkillUpdates: 'cockpit:check-skill-updates',
+  updateSkills: 'cockpit:update-skills',
+  deleteSkills: 'cockpit:delete-skills',
   openSession: 'cockpit:open-session',
   snoozeSession: 'cockpit:snooze-session',
   unsnoozeSession: 'cockpit:unsnooze-session',

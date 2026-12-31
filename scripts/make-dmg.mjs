@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import console from 'node:console'
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { packager } from '@electron/packager'
 
@@ -14,9 +14,18 @@ const root = resolve(import.meta.dirname, '..')
 const dist = join(root, 'dist')
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
-/** electron-vite bundles every dependency into `out`, so the app needs nothing else. */
-const INCLUDED = ['/out', '/package.json', '/LICENSE']
-const isIncluded = (path) => path === '' || INCLUDED.some((entry) => path === entry || path.startsWith(`${entry}/`))
+/**
+ * electron-vite bundles into `out` the packages in `devDependencies`; those in `dependencies` are
+ * loaded when the app runs, so it needs their folders, and those of the packages they depend on.
+ */
+const dependencies = execFileSync('npm', ['ls', '--omit=dev', '--all', '--parseable'], { cwd: root, encoding: 'utf8' })
+  .split('\n')
+  .filter((path) => path.startsWith(join(root, 'node_modules')))
+  .map((path) => `/${relative(root, path)}`)
+const INCLUDED = ['/out', '/package.json', '/LICENSE', ...dependencies]
+/** Also the folders that lead to an entry: without them the packager would not look inside. */
+const isIncluded = (path) =>
+  path === '' || INCLUDED.some((entry) => path === entry || path.startsWith(`${entry}/`) || entry.startsWith(`${path}/`))
 
 const run = (command, args) => execFileSync(command, args, { stdio: ['ignore', 'ignore', 'inherit'] })
 
